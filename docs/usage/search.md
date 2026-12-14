@@ -185,6 +185,18 @@ When readable text is available, semantic-only results include the matched
 chunk as their excerpt. A direct-file-only embedding can produce a match
 without an excerpt, because Docbank kept no readable text to quote.
 
+Each hit reports the raw score from every lane that returned it, next to the
+fused `score`. `lexical_score` is the keyword (BM25) relevance and
+`semantic_score` is the vector similarity. The fused `score` only orders the
+list, so use the lane scores to compare hits or to decide that nothing is
+relevant. A nearest-neighbor search always returns its closest vectors, even
+for a topic your vault lacks. Set `min_similarity` (`--min-similarity` on the
+CLI) to drop vector matches below a similarity you choose. It works with
+`semantic` and `hybrid` only. A hybrid search keeps its keyword matches. When
+a hybrid request runs as keyword search, `degradations` names the reason
+(`semantic_unavailable` or `semantic_index_building`), and `requested_mode`
+still shows what you asked for.
+
 HTTP and embedded callers can
 [prefer content matches over filenames](../architecture/http-api.md#coverage-and-source-fenced-search)
 by passing `content_first: true` or `ContentFirst: true`.

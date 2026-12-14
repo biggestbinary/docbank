@@ -3804,3 +3804,26 @@ func TestSearchPageLeadingContentMatchesGrouped(t *testing.T) {
 		})
 	}
 }
+
+func checkSearchExplainedLexicalCandidatesReportsRawScores(t *testing.T, open func(*testing.T) *Store) {
+	t.Helper()
+	t.Parallel()
+	s := open(t)
+	ctx := t.Context()
+	_, err := s.CreateFile(ctx, s.RootID(), "mercury-notes.txt", fakeHash("a1"), 1, "text/plain")
+	require.NoError(t, err)
+	_, err = s.CreateFile(ctx, s.RootID(), "plain.txt", fakeHash("a2"), 1, "text/plain")
+	require.NoError(t, err)
+	require.NoError(t, s.RecordExtraction(ctx, ExtractionResult{
+		BlobHash: fakeHash("a2"), Extractor: "plain-text", ExtractorVersion: 1,
+		Status: ExtractionOK, Text: "mercury mercury mercury",
+	}))
+	hits, _, err := s.SearchExplainedLexicalCandidates(ctx, "mercury", 10, SearchOptions{}, false)
+	require.NoError(t, err)
+	require.Len(t, hits, 2)
+	require.Equal(t, "node_name", hits[0].EvidenceKind)
+	for _, hit := range hits {
+		require.NotNil(t, hit.Score, hit.Path)
+		require.Positive(t, *hit.Score, hit.Path) // Higher is better for both name and content hits.
+	}
+}

@@ -277,6 +277,9 @@ type DocumentSearchRequest struct {
 	Profile      string               `json:"profile" minLength:"1" maxLength:"128" pattern:"^[a-z][a-z0-9_-]*$"`
 	BindingID    string               `json:"binding_id,omitzero" maxLength:"128"`
 	Fence        DocumentSourceFence  `json:"fence,omitzero"`
+	// MinSimilarity drops vector candidates whose raw similarity is below it
+	// before fusion. Valid only for semantic and hybrid modes.
+	MinSimilarity *float64 `json:"min_similarity,omitzero"`
 
 	Explain      bool `json:"explain,omitzero"`
 	Rerank       bool `json:"rerank,omitzero"`
@@ -339,9 +342,10 @@ type DocumentSearchValidationRequest struct {
 	Profile   string `json:"profile" minLength:"1" maxLength:"128" pattern:"^[a-z][a-z0-9_-]*$"`
 	BindingID string `json:"binding_id,omitzero" maxLength:"128"`
 
-	Explain      bool `json:"explain,omitzero"`
-	Rerank       bool `json:"rerank,omitzero"`
-	ContentFirst bool `json:"content_first,omitzero"`
+	MinSimilarity *float64 `json:"min_similarity,omitzero"`
+	Explain       bool     `json:"explain,omitzero"`
+	Rerank        bool     `json:"rerank,omitzero"`
+	ContentFirst  bool     `json:"content_first,omitzero"`
 }
 
 type DocumentSearchValidation struct {
@@ -432,18 +436,23 @@ type DocumentValiditySuccessor struct {
 }
 
 type DocumentSearchResult struct {
-	Validity         *DocumentResultValidity     `json:"validity,omitzero"`
-	VaultUID         string                      `json:"vault_uid" format:"uuid"`
-	NodeID           int64                       `json:"node_id" minimum:"1"`
-	ContentVersionID string                      `json:"content_version_id" format:"uuid"`
-	Rank             int                         `json:"rank" minimum:"1"`
-	Score            float64                     `json:"score"`
-	RerankRelevance  *float64                    `json:"rerank_relevance,omitzero"`
-	Path             string                      `json:"path" minLength:"2" maxLength:"16384" pattern:"^/"`
-	Excerpt          string                      `json:"excerpt,omitzero" maxLength:"512"`
-	LexicalRank      int                         `json:"lexical_rank,omitzero"`
-	SemanticRank     int                         `json:"semantic_rank,omitzero"`
-	Evidence         []DocumentEvidenceReference `json:"evidence"`
+	Validity         *DocumentResultValidity `json:"validity,omitzero"`
+	VaultUID         string                  `json:"vault_uid" format:"uuid"`
+	NodeID           int64                   `json:"node_id" minimum:"1"`
+	ContentVersionID string                  `json:"content_version_id" format:"uuid"`
+	Rank             int                     `json:"rank" minimum:"1"`
+	Score            float64                 `json:"score"`
+	RerankRelevance  *float64                `json:"rerank_relevance,omitzero"`
+	Path             string                  `json:"path" minLength:"2" maxLength:"16384" pattern:"^/"`
+	Excerpt          string                  `json:"excerpt,omitzero" maxLength:"512"`
+	LexicalRank      int                     `json:"lexical_rank,omitzero"`
+	SemanticRank     int                     `json:"semantic_rank,omitzero"`
+	// LexicalScore is the raw keyword relevance (BM25; higher is better) and
+	// SemanticScore the raw vector similarity. Each appears only when its lane
+	// returned the result. Scores from different queries are not comparable.
+	LexicalScore  *float64                    `json:"lexical_score,omitzero"`
+	SemanticScore *float64                    `json:"semantic_score,omitzero"`
+	Evidence      []DocumentEvidenceReference `json:"evidence"`
 }
 
 type DocumentSearchCoverage struct {

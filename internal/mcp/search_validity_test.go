@@ -17,10 +17,15 @@ type validityDocumentClient struct {
 	resolution    api.DocumentSourceFenceResolution
 	report        api.DocumentSearchReport
 	searchRequest api.DocumentSearchRequest
+	queryBinding  string // when set, the profile can search by meaning
 }
 
 func (c *validityDocumentClient) ListDocumentProcessingProfiles(context.Context) ([]api.ProcessingProfileSummary, error) {
-	return []api.ProcessingProfileSummary{{Name: "local", Fingerprint: testProfileID}}, nil
+	profile := api.ProcessingProfileSummary{Name: "local", Fingerprint: testProfileID}
+	if c.queryBinding != "" {
+		profile.EmbeddingBindings, profile.QueryEmbeddingBindings = []string{c.queryBinding}, []string{c.queryBinding}
+	}
+	return []api.ProcessingProfileSummary{profile}, nil
 }
 
 func (c *validityDocumentClient) ResolveDocumentSourceFence(context.Context, api.DocumentSourceFenceResolveRequest) (api.DocumentSourceFenceResolution, error) {
@@ -202,5 +207,44 @@ func TestSearchValidityDateInputValidation(t *testing.T) {
 		}
 		wireErr := decodeWireError(t, callToolWire(t, "search_documents", invalid))
 		assert.Equal(t, int64(jsonrpc.CodeInvalidParams), wireErr.Code, "as_of=%q", value)
+	}
+}
+
+func TestSearchDocumentsPassesSimilarityFloorAndReturnsLaneScores(t *testing.T) {
+	inputSchema, outputSchema := searchDocumentsSchemas()
+	arguments := validityArgs()
+	arguments["mode"], arguments["min_similarity"] = "hybrid", 0.42
+	assertSchemaAccepts(t, inputSchema, arguments)
+
+	client := validityClient()
+	client.queryBinding = "query"
+	client.report.RequestedMode, client.report.ActualMode = "hybrid", "hybrid"
+	client.report.Results = []api.DocumentSearchResult{{
+		VaultUID: testVaultID, NodeID: 7, ContentVersionID: testVersionID, Rank: 1, Score: 0.03,
+		Path: "/both.txt", LexicalRank: 1, SemanticRank: 1,
+		LexicalScore: new(5.5), SemanticScore: new(0.75), Evidence: []api.DocumentEvidenceReference{},
+	}}
+	output, err := runValiditySearch(t, client, arguments)
+	require.NoError(t, err)
+	require.NotNil(t, client.searchRequest.MinSimilarity)
+	assert.InDelta(t, 0.42, *client.searchRequest.MinSimilarity, 1e-12)
+	require.Len(t, output.Results, 1)
+	require.NotNil(t, output.Results[0].LexicalScore)
+	assert.InDelta(t, 5.5, *output.Results[0].LexicalScore, 1e-12)
+	require.NotNil(t, output.Results[0].SemanticScore)
+	assert.InDelta(t, 0.75, *output.Results[0].SemanticScore, 1e-12)
+	encoded, err := json.Marshal(output)
+	require.NoError(t, err)
+	var wire any
+	require.NoError(t, json.Unmarshal(encoded, &wire))
+	assertSchemaAccepts(t, outputSchema, wire)
+}
+
+func TestSearchDocumentsRejectsSimilarityFloorWithoutVectorLane(t *testing.T) {
+	for _, mode := range []string{"lexical", "auto"} {
+		arguments := validityArgs() // an explicit profile makes auto lexical
+		arguments["mode"], arguments["min_similarity"] = mode, 0.4
+		_, err := runValiditySearch(t, validityClient(), arguments)
+		require.Error(t, err, mode)
 	}
 }

@@ -711,7 +711,7 @@ func fromDocumentSearchReport(report processing.SearchReport, explain bool) Docu
 		converted := DocumentSearchResult{VaultUID: item.Document.VaultID, NodeID: item.Document.NodeID,
 			ContentVersionID: item.Document.ContentVersionID, Rank: item.Rank, Score: item.Score,
 			RerankRelevance: item.RerankRelevance, Path: item.Path, Excerpt: item.Excerpt, LexicalRank: item.LexicalRank,
-			SemanticRank: item.SemanticRank, Evidence: make([]DocumentEvidenceReference, len(item.Evidence))}
+			SemanticRank: item.SemanticRank, LexicalScore: item.LexicalScore, SemanticScore: item.SemanticScore, Evidence: make([]DocumentEvidenceReference, len(item.Evidence))}
 		if v := item.Validity; v != nil {
 			converted.Validity = &DocumentResultValidity{State: string(v.State), EffectiveFrom: v.EffectiveFrom, EffectiveTo: v.EffectiveTo, SupersededBy: make([]DocumentValiditySuccessor, 0, len(v.SupersededBy))}
 			for _, next := range v.SupersededBy {
@@ -830,6 +830,9 @@ func fromProcessingError(err error) error {
 	if retained, ok := errors.AsType[*processing.LocalTextRetainedError](err); ok {
 		return NewError(http.StatusUnprocessableEntity, "processing_profile_unavailable", retained.Error())
 	}
+	if errors.Is(err, retrieval.ErrInvalidSearchRequest) {
+		return NewError(http.StatusUnprocessableEntity, "validation", err.Error())
+	}
 	detailPrefix := ""
 	if errors.Is(err, processing.ErrConsentSaved) {
 		detailPrefix = "processing consent was saved: "
@@ -932,7 +935,8 @@ func validateDocumentSearch(ctx context.Context, service *processing.Service, in
 	err := service.ValidateSearch(ctx, processing.SearchRequest{Query: input.Query,
 		ContentFirst: input.ContentFirst,
 		Mode:         input.Mode, Limit: input.Limit, Profile: input.Profile,
-		BindingID: input.BindingID, Explain: input.Explain, Rerank: input.Rerank})
+		BindingID: input.BindingID, Explain: input.Explain, Rerank: input.Rerank,
+		MinSimilarity: input.MinSimilarity})
 	if err != nil {
 		return fromProcessingError(err)
 	}
@@ -952,7 +956,7 @@ func searchDocuments(ctx context.Context, service *processing.Service, input Doc
 		AsOf:         input.AsOf,
 		ContentFirst: input.ContentFirst,
 		Mode:         input.Mode, Limit: input.Limit, Profile: input.Profile,
-		BindingID: input.BindingID, Explain: input.Explain,
+		BindingID: input.BindingID, Explain: input.Explain, MinSimilarity: input.MinSimilarity,
 		Rerank: input.Rerank, MediaSources: toMediaSearchSources(input.MediaSources),
 		Fence: processing.SourceFence{VaultUID: input.Fence.VaultUID,
 			ContentVersionIDs: input.Fence.ContentVersionIDs}})

@@ -14,6 +14,13 @@ later are within the
 
 ### New features
 
+- Processing search results report the raw score of each lane that returned
+  them (`lexical_score` for keyword relevance and `semantic_score` for vector
+  similarity) beside the fused score. The new `min_similarity` option
+  (`--min-similarity` on the CLI) drops vector matches below a similarity, so
+  semantic search can return nothing for a topic your vault lacks. A hybrid
+  request that runs as keyword search now names the reason in `degradations`.
+
 - Local MCP agents (over stdio or a direct loopback HTTP listener) can list,
   search, browse, and read hosted vaults with `list_hosted_vaults`,
   `search_hosted_vault`, `list_hosted_folder`, and `read_hosted_document`,

@@ -445,6 +445,15 @@ keeps Huma's defaults for its own routes.
 Document search forwards `content_first` through `retrieval.Query` to the store's
 lexical search, following the [HTTP search ordering contract](../architecture/http-api.md#coverage-and-source-fenced-search).
 
+Document search also forwards `min_similarity` to the vector lane only: the
+searcher drops sorted neighbors below it before candidate resolution, so lexical
+candidates and fusion stay unchanged and the lane stops paging earlier. Each lane
+carries its raw score (negated FTS5 BM25 on SQLite, `ts_rank` on PostgreSQL,
+vector similarity from the generation) through fusion on the result as
+`lexical_score` and `semantic_score`. The fused reciprocal-rank `score` is
+unchanged. Query variants keep the best raw score per lane. The retrieval error
+`ErrInvalidSearchRequest` maps to `422 validation`.
+
 Document search accepts `rerank: true` as an explicit opt-in. The daemon checks
 the separate provider grant for `query_text_and_excerpt` before it sends the
 query and bounded excerpts to ZeroEntropy or Cohere. The searcher revalidates
