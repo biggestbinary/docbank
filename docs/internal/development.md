@@ -354,6 +354,28 @@ chosen floor shows the mechanism and not a value for a real model: calibrate a
 production floor against that model's own scores. Edit `fixture.json` to change
 the cases. `python3 -m unittest` in that directory checks the metric functions.
 
+### PDF OCR fallback eval
+
+`scripts/pdf-ocr-eval` measures per-page PDF text extraction over six synthetic
+documents: text-only, mixed text and image-only pages, a page whose OCR fails
+once, a page whose OCR always fails, an all-scan document, and an all-scan
+document with one bad page. A stand-in renderer and a stand-in local OCR service
+(5 ms per request, invented pseudo-words) replace Poppler and the model, so the
+run needs no network and finishes in about ten seconds. It reports, per document
+and in total: documents aborted, pages with text, placeholder pages, omitted
+pages, OCR requests, per-word text recall against the goldens, receipt warnings,
+and extraction time per page.
+
+```sh
+go run -tags fts5 ./scripts/pdf-ocr-eval                      # base: text layer only
+EVAL_BASE=whole-ocr go run -tags fts5 ./scripts/pdf-ocr-eval  # base: whole-document OCR
+go run -tags fts5,ocr ./scripts/pdf-ocr-eval                  # branch: per-page fallback
+```
+
+On a base checkout, copy the directory there and delete `after.go`; that file
+needs `pdftext.OCRProfile`. Add `-json` for machine-readable output. Edit
+`scenarios()` in `main.go` to change the cases.
+
 ### Backend support and drift checks
 
 `store.Store` is the database API boundary. Operations keep their validation,

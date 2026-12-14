@@ -49,7 +49,7 @@ renditions; for the optional pinned local page runtime, see
 
 | Provider package | Where it runs | Contract and scope |
 |------------------|---------------|--------------------|
-| `document/pdftext` | In process | PDF text-layer pages and exact `no_text_layer` omissions |
+| `document/pdftext` | In process | PDF text-layer pages and exact `no_text_layer` omissions, with optional local per-page OCR |
 | `document/epub` | In process | EPUB XHTML spine text and virtual usage |
 | [`document/plaintext`](https://github.com/kenn-io/docbank/tree/main/document/plaintext) | In process | UTF-8 text, including declared source, structured-text, CSV, and mail formats; one generic unit with degraded provenance |
 | [`document/suppliedtranscript`](https://github.com/kenn-io/docbank/tree/main/document/suppliedtranscript) | In process | Caller-held transcript text for bounded WAV, MP3, and M4A, plus supplied SubRip captions for WAV, MP3, M4A, and MP4 originals; captions produce timed segment units with supplied provenance |
@@ -127,6 +127,56 @@ and tab. The retained Markdown keeps its frontmatter envelope even when its
 body is empty. Older binaries refuse omission-only evidence or its empty
 Markdown body. Use a version that supports local PDF text to read these
 results.
+
+### Read scanned pages with local OCR
+
+Set `Profile.OCR` to fall back to local OCR for the pages that have no text.
+Embedded text always wins: Docbank reads every page's text layer first and
+renders only the pages that lack readable text.
+
+```go
+runtime, err := pagerender.New(ctx, pageRuntimeProfile) // pinned Poppler runtime
+processor := glmocrClient                               // loopback GLM-OCR client
+provider, err := pdftext.New(pdftext.Profile{
+    MaxDocumentBytes: 16 << 20, MaxPages: 1000,
+    OCR: &pdftext.OCRProfile{Renderer: runtime, Processor: processor},
+})
+```
+
+`Renderer` is any `pdftext.PageRenderer`; `*pagerender.Runtime` implements it
+with `RenderPages`, which renders chosen one-based page numbers at 300 DPI. The
+processor must implement `ocr.LocalProcessor`, whose `LocalOnly` method says that
+every request stays on the local host. `*glmocr.Client` does: `glmocr.NewPolicy`
+rejects any endpoint that is not an explicit loopback HTTP URL. `pdftext.New`
+refuses a processor that reports `LocalOnly() == false`. The OCR choice, renderer,
+DPI, and attempt count become part of the provider's policy fingerprint, so
+changing them creates a new rendition identity.
+
+Each missing page gets one attempt plus at most one retry. Docbank retries a
+transient or capacity failure and an attempt that exceeds `PageTimeout`
+(default two minutes). It does not retry a permanent rejection. A page that
+still fails does not fail the rendition. It becomes a unit with the text
+`[OCR failed for page N]`, the page locator `N`, and a `text` omission with the
+reason `ocr_failed`. Evidence for such a document is `partial`. If the page
+cannot be rendered, it fails the same way and never reaches the OCR service.
+Cancellation and authorization expiry still end the whole call.
+
+The receipt warns about machine text and any failure:
+
+| Situation | `Receipt.Warnings` |
+| --- | --- |
+| At least one page used OCR | `machine_ocr` |
+| At least one page is a placeholder | `partial_ocr_failure`, `degraded_provenance` |
+
+OCR text is machine-read and can be wrong. Treat `machine_ocr` pages as lower
+confidence than native text. When the authorization allows a structured
+artifact, the receipt also retains a `pdftext-evidence/v1` artifact that lists
+each page as `native_text`, `ocr`, or `ocr_failed_placeholder`, plus
+`failed_ocr_pages`. `Usage.Requests` counts the OCR requests and
+`Usage.Retries` counts retries. Without `Profile.OCR`, behavior is unchanged.
+
+The daemon's `docbank-pdftext-rendition/v1` adapter does not configure OCR yet.
+Use the Go package to enable it.
 
 Text-only admission accepts DCT, JBIG2, and JPX image streams without decoding
 pixels and permits external references, though extraction opens no external
