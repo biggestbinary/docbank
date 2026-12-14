@@ -1,0 +1,410 @@
+{
+ "description": "Synthetic fixture for scripts/search-floor-eval. Every word is a made-up pseudo-word. 'synonyms' lists [word, same-meaning word] pairs that the stand-in embedding server maps to one vector.",
+ "limit": 10,
+ "synonyms": [
+  [
+   "darutub",
+   "sokagat"
+  ],
+  [
+   "rezezib",
+   "misozin"
+  ],
+  [
+   "gulelaf",
+   "sebadig"
+  ],
+  [
+   "zimuvot",
+   "rulizev"
+  ],
+  [
+   "kuzikir",
+   "movidin"
+  ]
+ ],
+ "docs": [
+  {
+   "name": "t1-doc-1.txt",
+   "topic": "t1",
+   "text": "dilabef sakubub darutub vodiral dazedek"
+  },
+  {
+   "name": "t1-doc-2.txt",
+   "topic": "t1",
+   "text": "sakubub darutub pofafaf dazedek fitolaf"
+  },
+  {
+   "name": "t1-doc-3.txt",
+   "topic": "t1",
+   "text": "darutub pofafaf dilabef fitolaf vodiral"
+  },
+  {
+   "name": "t2-doc-1.txt",
+   "topic": "t2",
+   "text": "buvaves gusalot rezezib vodiral dazedek"
+  },
+  {
+   "name": "t2-doc-2.txt",
+   "topic": "t2",
+   "text": "gusalot rezezib koguluf dazedek fitolaf"
+  },
+  {
+   "name": "t2-doc-3.txt",
+   "topic": "t2",
+   "text": "rezezib koguluf buvaves fitolaf vodiral"
+  },
+  {
+   "name": "t3-doc-1.txt",
+   "topic": "t3",
+   "text": "fetumap keliras gulelaf vodiral dazedek"
+  },
+  {
+   "name": "t3-doc-2.txt",
+   "topic": "t3",
+   "text": "keliras gulelaf bulisir dazedek fitolaf"
+  },
+  {
+   "name": "t3-doc-3.txt",
+   "topic": "t3",
+   "text": "gulelaf bulisir fetumap fitolaf vodiral"
+  },
+  {
+   "name": "t4-doc-1.txt",
+   "topic": "t4",
+   "text": "simekug valukir zimuvot vodiral dazedek"
+  },
+  {
+   "name": "t4-doc-2.txt",
+   "topic": "t4",
+   "text": "valukir zimuvot fodomeb dazedek fitolaf"
+  },
+  {
+   "name": "t4-doc-3.txt",
+   "topic": "t4",
+   "text": "zimuvot fodomeb simekug fitolaf vodiral"
+  },
+  {
+   "name": "t5-doc-1.txt",
+   "topic": "t5",
+   "text": "kitofek vomorur kuzikir vodiral dazedek"
+  },
+  {
+   "name": "t5-doc-2.txt",
+   "topic": "t5",
+   "text": "vomorur kuzikir modilim dazedek fitolaf"
+  },
+  {
+   "name": "t5-doc-3.txt",
+   "topic": "t5",
+   "text": "kuzikir modilim kitofek fitolaf vodiral"
+  },
+  {
+   "name": "t6-doc-1.txt",
+   "topic": "t6",
+   "text": "fufegub sesegup gogevef vodiral dazedek"
+  },
+  {
+   "name": "t6-doc-2.txt",
+   "topic": "t6",
+   "text": "sesegup gogevef molipuz dazedek fitolaf"
+  },
+  {
+   "name": "t6-doc-3.txt",
+   "topic": "t6",
+   "text": "gogevef molipuz fufegub fitolaf vodiral"
+  },
+  {
+   "name": "t7-doc-1.txt",
+   "topic": "t7",
+   "text": "suvigop bunusam duvabop vodiral dazedek"
+  },
+  {
+   "name": "t7-doc-2.txt",
+   "topic": "t7",
+   "text": "bunusam duvabop zazelip dazedek fitolaf"
+  },
+  {
+   "name": "t7-doc-3.txt",
+   "topic": "t7",
+   "text": "duvabop zazelip suvigop fitolaf vodiral"
+  },
+  {
+   "name": "t8-doc-1.txt",
+   "topic": "t8",
+   "text": "ledusuv nilomaf rotumev vodiral dazedek"
+  },
+  {
+   "name": "t8-doc-2.txt",
+   "topic": "t8",
+   "text": "nilomaf rotumev pepagel dazedek fitolaf"
+  },
+  {
+   "name": "t8-doc-3.txt",
+   "topic": "t8",
+   "text": "rotumev pepagel ledusuv fitolaf vodiral"
+  }
+ ],
+ "queries": [
+  {
+   "id": "present-exact-1",
+   "kind": "present",
+   "shape": "exact",
+   "text": "darutub",
+   "relevant": [
+    "t1-doc-1.txt",
+    "t1-doc-2.txt",
+    "t1-doc-3.txt"
+   ]
+  },
+  {
+   "id": "present-exact-2",
+   "kind": "present",
+   "shape": "exact",
+   "text": "rezezib",
+   "relevant": [
+    "t2-doc-1.txt",
+    "t2-doc-2.txt",
+    "t2-doc-3.txt"
+   ]
+  },
+  {
+   "id": "present-exact-3",
+   "kind": "present",
+   "shape": "exact",
+   "text": "gulelaf",
+   "relevant": [
+    "t3-doc-1.txt",
+    "t3-doc-2.txt",
+    "t3-doc-3.txt"
+   ]
+  },
+  {
+   "id": "present-exact-4",
+   "kind": "present",
+   "shape": "exact",
+   "text": "zimuvot",
+   "relevant": [
+    "t4-doc-1.txt",
+    "t4-doc-2.txt",
+    "t4-doc-3.txt"
+   ]
+  },
+  {
+   "id": "present-exact-5",
+   "kind": "present",
+   "shape": "exact",
+   "text": "kuzikir",
+   "relevant": [
+    "t5-doc-1.txt",
+    "t5-doc-2.txt",
+    "t5-doc-3.txt"
+   ]
+  },
+  {
+   "id": "present-exact-6",
+   "kind": "present",
+   "shape": "exact",
+   "text": "gogevef",
+   "relevant": [
+    "t6-doc-1.txt",
+    "t6-doc-2.txt",
+    "t6-doc-3.txt"
+   ]
+  },
+  {
+   "id": "present-exact-7",
+   "kind": "present",
+   "shape": "exact",
+   "text": "duvabop",
+   "relevant": [
+    "t7-doc-1.txt",
+    "t7-doc-2.txt",
+    "t7-doc-3.txt"
+   ]
+  },
+  {
+   "id": "present-exact-8",
+   "kind": "present",
+   "shape": "exact",
+   "text": "rotumev",
+   "relevant": [
+    "t8-doc-1.txt",
+    "t8-doc-2.txt",
+    "t8-doc-3.txt"
+   ]
+  },
+  {
+   "id": "present-synonym-1",
+   "kind": "present",
+   "shape": "synonym",
+   "text": "sokagat",
+   "relevant": [
+    "t1-doc-1.txt",
+    "t1-doc-2.txt",
+    "t1-doc-3.txt"
+   ]
+  },
+  {
+   "id": "present-synonym-2",
+   "kind": "present",
+   "shape": "synonym",
+   "text": "misozin",
+   "relevant": [
+    "t2-doc-1.txt",
+    "t2-doc-2.txt",
+    "t2-doc-3.txt"
+   ]
+  },
+  {
+   "id": "present-synonym-3",
+   "kind": "present",
+   "shape": "synonym",
+   "text": "sebadig",
+   "relevant": [
+    "t3-doc-1.txt",
+    "t3-doc-2.txt",
+    "t3-doc-3.txt"
+   ]
+  },
+  {
+   "id": "present-synonym-4",
+   "kind": "present",
+   "shape": "synonym",
+   "text": "rulizev",
+   "relevant": [
+    "t4-doc-1.txt",
+    "t4-doc-2.txt",
+    "t4-doc-3.txt"
+   ]
+  },
+  {
+   "id": "present-synonym-5",
+   "kind": "present",
+   "shape": "synonym",
+   "text": "movidin",
+   "relevant": [
+    "t5-doc-1.txt",
+    "t5-doc-2.txt",
+    "t5-doc-3.txt"
+   ]
+  },
+  {
+   "id": "present-weak-1",
+   "kind": "present",
+   "shape": "weak",
+   "text": "molipuz porelug",
+   "relevant": [
+    "t6-doc-1.txt",
+    "t6-doc-2.txt",
+    "t6-doc-3.txt"
+   ]
+  },
+  {
+   "id": "present-weak-2",
+   "kind": "present",
+   "shape": "weak",
+   "text": "zazelip ditagod",
+   "relevant": [
+    "t7-doc-1.txt",
+    "t7-doc-2.txt",
+    "t7-doc-3.txt"
+   ]
+  },
+  {
+   "id": "present-weak-3",
+   "kind": "present",
+   "shape": "weak",
+   "text": "pepagel giditud",
+   "relevant": [
+    "t8-doc-1.txt",
+    "t8-doc-2.txt",
+    "t8-doc-3.txt"
+   ]
+  },
+  {
+   "id": "absent-1",
+   "kind": "absent",
+   "shape": "absent",
+   "text": "sotikis kizebav",
+   "relevant": []
+  },
+  {
+   "id": "absent-2",
+   "kind": "absent",
+   "shape": "absent",
+   "text": "gisidub zosoruv",
+   "relevant": []
+  },
+  {
+   "id": "absent-3",
+   "kind": "absent",
+   "shape": "absent",
+   "text": "vigenel burebaz",
+   "relevant": []
+  },
+  {
+   "id": "absent-4",
+   "kind": "absent",
+   "shape": "absent",
+   "text": "saratiz rebibek",
+   "relevant": []
+  },
+  {
+   "id": "absent-5",
+   "kind": "absent",
+   "shape": "absent",
+   "text": "belopib vafolod",
+   "relevant": []
+  },
+  {
+   "id": "absent-6",
+   "kind": "absent",
+   "shape": "absent",
+   "text": "daromeg tenubon",
+   "relevant": []
+  },
+  {
+   "id": "absent-7",
+   "kind": "absent",
+   "shape": "absent",
+   "text": "feledov vofopob",
+   "relevant": []
+  },
+  {
+   "id": "absent-8",
+   "kind": "absent",
+   "shape": "absent",
+   "text": "lokodub dazegub",
+   "relevant": []
+  },
+  {
+   "id": "absent-9",
+   "kind": "absent",
+   "shape": "absent",
+   "text": "farosun mabotot",
+   "relevant": []
+  },
+  {
+   "id": "absent-10",
+   "kind": "absent",
+   "shape": "absent",
+   "text": "gikadik mekineb",
+   "relevant": []
+  },
+  {
+   "id": "absent-11",
+   "kind": "absent",
+   "shape": "absent",
+   "text": "tesezab sevodit",
+   "relevant": []
+  },
+  {
+   "id": "absent-12",
+   "kind": "absent",
+   "shape": "absent",
+   "text": "munerul topedik",
+   "relevant": []
+  }
+ ]
+}

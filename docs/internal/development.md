@@ -331,6 +331,29 @@ the delta. Default mode must match exactly, and substrate mode must list only
 its allowlist with search results unchanged. The script needs only Python 3 and
 leaves no files behind.
 
+### Search floor eval
+
+`scripts/search-floor-eval/eval.py` measures per-lane raw scores, the
+`min_similarity` floor and the reported mode black-box against a built binary.
+It seeds a scratch vault with 24 synthetic documents (made-up pseudo-words only,
+in `fixture.json`) and replaces the shared embedding server with a stand-in that
+returns deterministic hash vectors, so it needs no model, network or download.
+`eval.py run --bin PATH` records:
+
+- absent-topic accuracy: the share of 12 absent-topic queries that return no hit;
+- present-topic recall@10 and MRR for lexical, semantic and hybrid search;
+- a sweep of floors from 0.05 to 0.5, with the lowest floor that rejects every
+  absent query while keeping semantic recall within 0.05 of the unfloored run;
+- the share of hits that carry the raw score of each lane that returned them;
+- requests whose actual mode differs from the requested mode, with the reasons.
+
+A binary without the floor reports every swept floor as `HTTP 422`. Run it on
+the base commit and on the branch, then `eval.py compare before.json after.json`
+prints the delta tables. The stand-in vectors set the similarity scale, so the
+chosen floor shows the mechanism and not a value for a real model: calibrate a
+production floor against that model's own scores. Edit `fixture.json` to change
+the cases. `python3 -m unittest` in that directory checks the metric functions.
+
 ### Backend support and drift checks
 
 `store.Store` is the database API boundary. Operations keep their validation,
