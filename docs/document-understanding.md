@@ -145,12 +145,18 @@ provider, err := pdftext.New(pdftext.Profile{
 
 `Renderer` is any `pdftext.PageRenderer`; `*pagerender.Runtime` implements it
 with `RenderPages`, which renders chosen one-based page numbers at 300 DPI. The
-processor must implement `ocr.LocalProcessor`, whose `LocalOnly` method says that
-every request stays on the local host. `*glmocr.Client` does: `glmocr.NewPolicy`
-rejects any endpoint that is not an explicit loopback HTTP URL. `pdftext.New`
-refuses a processor that reports `LocalOnly() == false`. The OCR choice, renderer,
-DPI, and attempt count become part of the provider's policy fingerprint, so
-changing them creates a new rendition identity.
+processor must implement `ocr.LocalProcessor`. `LocalOnly` says that every
+request stays on the local host, `PolicyFingerprint` covers the settings that
+change its output, and `InternalRetries` must be zero so the page budget below
+is exact. Build the GLM-OCR client with
+`glmocr.NewClient(policy, glmocr.ClientConfig{DisableRetries: true})`.
+`glmocr.NewPolicy` rejects any endpoint that is not an explicit loopback HTTP
+URL, and the client reports `LocalOnly` only when it built its own loopback-only
+transport; a client given its own `HTTPClient` is refused. `pdftext.New` rejects
+a processor that is not local-only or retries on its own. The renderer, the
+processor identity and policy, DPI, page timeout, retry delay, and attempt count
+become part of the provider's policy fingerprint, so changing any of them
+creates a new rendition identity.
 
 Each missing page gets one attempt plus at most one retry. Docbank retries a
 transient or capacity failure and an attempt that exceeds `PageTimeout`
@@ -173,7 +179,9 @@ confidence than native text. When the authorization allows a structured
 artifact, the receipt also retains a `pdftext-evidence/v1` artifact that lists
 each page as `native_text`, `ocr`, or `ocr_failed_placeholder`, plus
 `failed_ocr_pages`. `Usage.Requests` counts the OCR requests and
-`Usage.Retries` counts retries. Without `Profile.OCR`, behavior is unchanged.
+`Usage.Retries` counts retries. Docbank drops this optional artifact when it
+would push the encoded result past `MaxTotalResultBytes`; the page text is kept.
+Without `Profile.OCR`, behavior is unchanged.
 
 The daemon's `docbank-pdftext-rendition/v1` adapter does not configure OCR yet.
 Use the Go package to enable it.

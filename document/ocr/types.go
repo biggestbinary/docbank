@@ -34,8 +34,16 @@ type Processor interface {
 // cannot be attached to them by mistake.
 type LocalProcessor interface {
 	Processor
-	// LocalOnly reports whether every request stays on the local host.
+	// LocalOnly reports whether every request stays on the local host. It is
+	// true only when the processor enforces that destination itself, not when
+	// a caller supplied the transport.
 	LocalOnly() bool
+	// PolicyFingerprint identifies every setting that changes the processor's
+	// output, beyond the model identity (bounds, normalization, endpoint).
+	PolicyFingerprint() string
+	// InternalRetries is how many times one Process call retries on its own.
+	// Callers that own the retry budget require zero.
+	InternalRetries() int
 }
 
 // Source describes one authoritative document stream. NewSource validates the

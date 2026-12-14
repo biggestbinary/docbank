@@ -53,6 +53,9 @@ type ClientConfig struct {
 	MaxRetries    int
 	MaxRetryDelay time.Duration
 	HTTPClient    *http.Client
+	// DisableRetries makes every Process call a single request. Use it when the
+	// caller owns the retry budget. MaxRetries must then be zero.
+	DisableRetries bool
 }
 
 // Client calls the local GLM-OCR document service.
@@ -61,6 +64,8 @@ type Client struct {
 	http          *http.Client
 	maxRetries    int
 	maxRetryDelay time.Duration
+	// enforcedLoopback is true when NewClient built the loopback-only transport.
+	enforcedLoopback bool
 }
 
 var _ ocr.LocalProcessor = (*Client)(nil)
@@ -79,7 +84,10 @@ func NewClient(policy Policy, config ClientConfig) (*Client, error) {
 	if config.MaxRetries < 0 || config.MaxRetries > MaxRetries {
 		return nil, errors.New("GLM-OCR max retries is outside package bounds")
 	}
-	if config.MaxRetries == 0 {
+	if config.DisableRetries && config.MaxRetries != 0 {
+		return nil, errors.New("GLM-OCR retries cannot be both disabled and set")
+	}
+	if config.MaxRetries == 0 && !config.DisableRetries {
 		config.MaxRetries = DefaultMaxRetries
 	}
 	if config.MaxRetryDelay == 0 {
@@ -89,6 +97,7 @@ func NewClient(policy Policy, config ClientConfig) (*Client, error) {
 		return nil, errors.New("GLM-OCR retry delay is outside package bounds")
 	}
 	httpClient := config.HTTPClient
+	enforcedLoopback := httpClient == nil
 	if httpClient == nil {
 		endpoint, err := url.Parse(policy.values.Endpoint)
 		if err != nil {
@@ -118,7 +127,7 @@ func NewClient(policy Policy, config ClientConfig) (*Client, error) {
 			httpClient.Timeout = config.Timeout
 		}
 	}
-	return &Client{policy: policy, http: httpClient, maxRetries: config.MaxRetries, maxRetryDelay: config.MaxRetryDelay}, nil
+	return &Client{policy: policy, http: httpClient, maxRetries: config.MaxRetries, maxRetryDelay: config.MaxRetryDelay, enforcedLoopback: enforcedLoopback}, nil
 }
 
 // Identity returns the pinned local provider/model identity.
@@ -129,10 +138,30 @@ func (c *Client) Identity() ocr.Identity {
 	return c.policy.identity
 }
 
-// LocalOnly reports that every request stays on the loopback host: NewPolicy
-// rejects any other endpoint and the default transport dials only loopback
-// addresses.
-func (c *Client) LocalOnly() bool { return c != nil }
+// LocalOnly reports whether every request provably stays on the loopback host.
+// NewPolicy rejects any other endpoint, and the default transport dials only
+// loopback addresses without a proxy. A client built with a caller-supplied
+// HTTPClient is not local-only, because that transport can proxy or dial
+// elsewhere.
+func (c *Client) LocalOnly() bool { return c != nil && c.enforcedLoopback }
+
+// PolicyFingerprint returns the stable digest of endpoint, artifacts, bounds
+// and normalization.
+func (c *Client) PolicyFingerprint() string {
+	if c == nil {
+		return ""
+	}
+	return c.policy.fingerprint
+}
+
+// InternalRetries reports how many times one Process call retries transient
+// failures by itself.
+func (c *Client) InternalRetries() int {
+	if c == nil {
+		return 0
+	}
+	return c.maxRetries
+}
 
 // Process verifies a bounded source, calls the structured document endpoint,
 // and normalizes ordered page evidence entirely in memory.

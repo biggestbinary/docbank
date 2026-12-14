@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"image/color"
+	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -64,6 +66,9 @@ type fakeProcessor struct {
 	script   map[int][]error // errors per attempt; nil entry or missing means success
 	local    bool
 	delay    time.Duration
+	policy   string
+	// internalRetries is what the fake reports about its own retry budget.
+	internalRetries int
 }
 
 func newFakeProcessor(script map[int][]error) *fakeProcessor {
@@ -76,6 +81,15 @@ func (p *fakeProcessor) Identity() ocr.Identity {
 }
 
 func (p *fakeProcessor) LocalOnly() bool { return p.local }
+
+func (p *fakeProcessor) PolicyFingerprint() string {
+	if p.policy != "" {
+		return p.policy
+	}
+	return strings.Repeat("b", 64)
+}
+
+func (p *fakeProcessor) InternalRetries() int { return p.internalRetries }
 
 func (p *fakeProcessor) Process(ctx context.Context, source ocr.Source) (ocr.Result, error) {
 	data := make([]byte, 0, source.Size)
@@ -263,6 +277,13 @@ func TestOCRProfileIsPartOfProviderIdentity(t *testing.T) {
 	require.NotEqual(t, plain.Descriptor().PolicyFingerprint, withOCR.Descriptor().PolicyFingerprint)
 }
 
+func TestOCRRejectsProcessorWithOwnRetries(t *testing.T) {
+	processor := newFakeProcessor(nil)
+	processor.internalRetries = 2
+	_, err := New(Profile{MaxDocumentBytes: 1 << 20, MaxPages: 5, OCR: &OCRProfile{Renderer: &fakeRenderer{}, Processor: processor}})
+	require.ErrorContains(t, err, "retry")
+}
+
 func TestOCRProfileValidation(t *testing.T) {
 	good := func() OCRProfile {
 		return OCRProfile{Renderer: &fakeRenderer{}, Processor: newFakeProcessor(nil)}
@@ -302,10 +323,76 @@ func TestOCRLocalOnlyProcessorRejectsNonLoopbackEndpoints(t *testing.T) {
 	}
 	policy, err := glmocr.NewPolicy(glmocr.PolicyConfig{MaxDocumentBytes: 1 << 20, MaxResponseBytes: 1 << 20, MaxUnits: 4, NormalizePolicy: normalize})
 	require.NoError(t, err)
-	client, err := glmocr.NewClient(policy, glmocr.ClientConfig{})
+
+	single, err := glmocr.NewClient(policy, glmocr.ClientConfig{DisableRetries: true})
 	require.NoError(t, err)
-	_, err = New(Profile{MaxDocumentBytes: 1 << 20, MaxPages: 5, OCR: &OCRProfile{Renderer: &fakeRenderer{}, Processor: client}})
-	require.NoError(t, err, "the loopback GLM-OCR client is a local processor")
+	_, err = New(Profile{MaxDocumentBytes: 1 << 20, MaxPages: 5, OCR: &OCRProfile{Renderer: &fakeRenderer{}, Processor: single}})
+	require.NoError(t, err, "the enforced-loopback single-attempt GLM-OCR client is accepted")
+
+	retrying, err := glmocr.NewClient(policy, glmocr.ClientConfig{})
+	require.NoError(t, err)
+	_, err = New(Profile{MaxDocumentBytes: 1 << 20, MaxPages: 5, OCR: &OCRProfile{Renderer: &fakeRenderer{}, Processor: retrying}})
+	require.ErrorContains(t, err, "retry", "a client with its own retries would break the one-retry page budget")
+
+	// A caller-supplied transport can proxy or dial off-host, so it is not
+	// certified local even when its endpoint is loopback.
+	supplied, err := glmocr.NewClient(policy, glmocr.ClientConfig{DisableRetries: true, HTTPClient: &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(&url.URL{Scheme: "http", Host: "198.51.100.7:3128"})}}})
+	require.NoError(t, err)
+	require.False(t, supplied.LocalOnly())
+	_, err = New(Profile{MaxDocumentBytes: 1 << 20, MaxPages: 5, OCR: &OCRProfile{Renderer: &fakeRenderer{}, Processor: supplied}})
+	require.ErrorContains(t, err, "local-only")
+}
+
+func TestOCRPolicyIdentityTracksOutputAffectingSettings(t *testing.T) {
+	identity := func(mutate func(*OCRProfile)) string {
+		profile := OCRProfile{Renderer: &fakeRenderer{}, Processor: newFakeProcessor(nil), PageTimeout: time.Minute, RetryDelay: time.Second}
+		mutate(&profile)
+		p, err := New(Profile{MaxDocumentBytes: 1 << 20, MaxPages: 5, OCR: &profile})
+		require.NoError(t, err)
+		return p.Descriptor().PolicyFingerprint
+	}
+	base := identity(func(*OCRProfile) {})
+	require.Equal(t, base, identity(func(*OCRProfile) {}), "an equivalent profile keeps its identity")
+	require.Equal(t, base, identity(func(o *OCRProfile) { o.DPI = 300 }), "defaults are normalized")
+	require.NotEqual(t, base, identity(func(o *OCRProfile) { o.PageTimeout = 2 * time.Minute }))
+	require.NotEqual(t, base, identity(func(o *OCRProfile) { o.RetryDelay = 2 * time.Second }))
+	require.NotEqual(t, base, identity(func(o *OCRProfile) { o.DPI = 150 }))
+	other := newFakeProcessor(nil)
+	other.policy = strings.Repeat("c", 64)
+	require.NotEqual(t, base, identity(func(o *OCRProfile) { o.Processor = other }), "processor output policy is part of identity")
+}
+
+func TestOCRProvenanceArtifactIsDroppedWhenItWouldOverflowTheResult(t *testing.T) {
+	render := func(limit int) (document.RenditionResult, error) {
+		p := newOCRProvider(t, &fakeRenderer{}, newFakeProcessor(nil))
+		upload := newTestUpload(mediatest.PDFTextPages([]string{"", "synthetic native text"}, false))
+		authorization := mediatest.Authorization(p.Descriptor(), upload.Metadata())
+		authorization.AllowedArtifactRoles = []document.EvidenceArtifactRole{document.EvidenceArtifactStructured}
+		authorization.MaxArtifacts, authorization.MaxArtifactBytes = 1, 1<<16
+		authorization.MaxTotalResultBytes = limit
+		return document.RenderRendition(t.Context(), p, upload, authorization)
+	}
+	full, err := render(1 << 20)
+	require.NoError(t, err)
+	require.Len(t, full.Artifacts, 1)
+	// Binary-search the smallest limit that still admits the page text.
+	low, high := 1, 1<<14
+	for low < high {
+		mid := (low + high) / 2
+		if _, err := render(mid); err == nil {
+			high = mid
+		} else {
+			low = mid + 1
+		}
+	}
+	result, err := render(low)
+	require.NoError(t, err)
+	require.Empty(t, result.Artifacts, "at limit %d the text fits but the optional artifact does not", low)
+	require.Equal(t, []string{WarningMachineOCR}, result.Receipt.Warnings)
+	require.Len(t, result.Evidence.Units, 2)
+	require.Empty(t, result.Evidence.Artifacts)
+	_, err = render(low - 1)
+	require.Error(t, err, "the boundary is exact")
 }
 
 func mustEvidencePolicy(t *testing.T) document.EvidencePolicy {

@@ -3,7 +3,9 @@ package pdftext
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -182,32 +184,41 @@ func (p *Provider) Render(ctx context.Context, upload document.AuthorizedUpload,
 	}
 	outputBytes := int64(authorization.MaxTotalResultBytes - remaining)
 	var warnings []string
-	var artifacts []document.RenditionArtifact
 	if ocrPages > 0 {
 		warnings = append(warnings, WarningMachineOCR)
 	}
 	if failedPages > 0 {
 		warnings = append(warnings, WarningPartialOCRFailure, WarningDegradedProvenance)
 	}
+	newReceipt := func(outputBytes int64) (document.RenditionReceipt, error) {
+		return providerutil.NewReceipt(provider, providerutil.Receipt{Descriptor: p.descriptor, Authorization: authorization, SourceSHA256: metadata.SHA256, UploadSHA256: uploadSHA256,
+			OperationID: "pdftext-" + authorization.RenditionRequestFingerprint, StartedAt: started, CompletedAt: time.Now().UTC(), Warnings: warnings,
+			Usage: document.RenditionUsage{Requests: 1 + stats.requests, Retries: stats.retries, InputBytes: int64(len(data)), OutputBytes: outputBytes, Units: pages},
+		})
+	}
+	receipt, err := newReceipt(outputBytes)
+	if err != nil {
+		return document.RenditionResult{}, err
+	}
+	result := document.RenditionResult{Evidence: evidence, Receipt: receipt}
 	if p.profile.OCR != nil && (ocrPages > 0 || failedPages > 0) && providerutil.AllowsStructured(authorization) {
 		artifact, reference, err := p.provenanceArtifact(entries)
 		if err != nil {
 			return document.RenditionResult{}, provider.Malformed("PDF text provenance cannot be encoded", err)
 		}
-		if len(artifact.Payload) <= authorization.MaxArtifactBytes && len(artifact.Payload) <= authorization.MaxTotalResultBytes-int(outputBytes) {
-			outputBytes += int64(len(artifact.Payload))
-			artifacts = append(artifacts, artifact)
-			evidence.Artifacts = append(evidence.Artifacts, reference)
+		// The optional artifact is kept only when the whole encoded result,
+		// including base64 expansion and its evidence reference, still fits.
+		candidate := result
+		candidate.Evidence.Artifacts = append(slices.Clone(evidence.Artifacts), reference)
+		candidate.Artifacts = []document.RenditionArtifact{artifact}
+		if candidate.Receipt, err = newReceipt(outputBytes + int64(len(artifact.Payload))); err != nil {
+			return document.RenditionResult{}, err
+		}
+		encoded, err := json.Marshal(candidate)
+		if err == nil && len(artifact.Payload) <= authorization.MaxArtifactBytes && len(encoded) <= authorization.MaxTotalResultBytes {
+			result = candidate
 		}
 	}
-	receipt, err := providerutil.NewReceipt(provider, providerutil.Receipt{Descriptor: p.descriptor, Authorization: authorization, SourceSHA256: metadata.SHA256, UploadSHA256: uploadSHA256,
-		OperationID: "pdftext-" + authorization.RenditionRequestFingerprint, StartedAt: started, CompletedAt: time.Now().UTC(), Warnings: warnings,
-		Usage: document.RenditionUsage{Requests: 1 + stats.requests, Retries: stats.retries, InputBytes: int64(len(data)), OutputBytes: outputBytes, Units: pages},
-	})
-	if err != nil {
-		return document.RenditionResult{}, err
-	}
-	result := document.RenditionResult{Evidence: evidence, Artifacts: artifacts, Receipt: receipt}
 	if err := operation.Check(); err != nil {
 		return document.RenditionResult{}, err
 	}

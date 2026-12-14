@@ -81,7 +81,7 @@ func TestOCRMixedPDFWithRealRendererAndLoopbackService(t *testing.T) {
 	require.NoError(t, err)
 	policy, err := glmocr.NewPolicy(glmocr.PolicyConfig{Endpoint: server.URL + "/glmocr/parse", MaxDocumentBytes: 8 << 20, MaxResponseBytes: 1 << 20, MaxUnits: 1, NormalizePolicy: normalize})
 	require.NoError(t, err)
-	client, err := glmocr.NewClient(policy, glmocr.ClientConfig{Timeout: 10 * time.Second, MaxRetries: 1, MaxRetryDelay: time.Millisecond})
+	client, err := glmocr.NewClient(policy, glmocr.ClientConfig{Timeout: 10 * time.Second, DisableRetries: true})
 	require.NoError(t, err)
 	p, err := New(Profile{MaxDocumentBytes: 4 << 20, MaxPages: 10, OCR: &OCRProfile{Renderer: pages, Processor: client, DPI: 72, RetryDelay: time.Millisecond}})
 	require.NoError(t, err)
@@ -94,6 +94,10 @@ func TestOCRMixedPDFWithRealRendererAndLoopbackService(t *testing.T) {
 	require.Equal(t, "[OCR failed for page 3]", result.Evidence.Units[2].Text)
 	require.Equal(t, []string{WarningMachineOCR, WarningPartialOCRFailure, WarningDegradedProvenance}, result.Receipt.Warnings)
 	require.Equal(t, []int{3}, provenance(t, result).FailedOCRPages)
+	// Page 2: one request. Page 3: the first attempt and one retry, never more.
+	require.Equal(t, int32(3), pagePosts.Load(), "the page budget is one retry, with no hidden client retries")
+	require.Equal(t, int64(1+1+2), result.Receipt.Usage.Requests)
+	require.Equal(t, int64(1), result.Receipt.Usage.Retries)
 	_, err = document.NormalizeEvidenceV1(result.Evidence, mustEvidencePolicy(t))
 	require.NoError(t, err)
 }

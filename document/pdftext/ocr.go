@@ -80,11 +80,14 @@ func (o OCRProfile) normalize() (OCRProfile, error) {
 	if !o.Processor.LocalOnly() {
 		return OCRProfile{}, errors.New("pdftext: OCR processor must be local-only")
 	}
+	if o.Processor.InternalRetries() != 0 {
+		return OCRProfile{}, errors.New("pdftext: OCR processor must not retry on its own; the page budget is one retry")
+	}
 	if o.Renderer.Fingerprint() == "" {
 		return OCRProfile{}, errors.New("pdftext: OCR page renderer is unavailable")
 	}
-	if o.Processor.Identity().Fingerprint == "" {
-		return OCRProfile{}, errors.New("pdftext: OCR processor identity is invalid")
+	if o.Processor.Identity().Fingerprint == "" || o.Processor.PolicyFingerprint() == "" {
+		return OCRProfile{}, errors.New("pdftext: OCR processor identity and policy are required")
 	}
 	if o.DPI == 0 {
 		o.DPI = defaultOCRDPI
@@ -109,8 +112,9 @@ func (o OCRProfile) normalize() (OCRProfile, error) {
 
 // identity binds output-affecting OCR choices to the provider policy.
 func (o OCRProfile) identity() string {
-	return strings.Join([]string{"ocr/v1", o.Renderer.Fingerprint(), o.Processor.Identity().Fingerprint,
-		strconv.FormatFloat(o.DPI, 'f', -1, 64), strconv.Itoa(ocrAttempts)}, "\x00")
+	return strings.Join([]string{"ocr/v2", o.Renderer.Fingerprint(), o.Processor.Identity().Fingerprint, o.Processor.PolicyFingerprint(),
+		strconv.FormatFloat(o.DPI, 'f', -1, 64), strconv.Itoa(ocrAttempts),
+		o.PageTimeout.String(), o.RetryDelay.String()}, "\x00")
 }
 
 // PageProvenanceV1 records where one page's text came from.

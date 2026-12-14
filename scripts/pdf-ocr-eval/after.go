@@ -30,6 +30,10 @@ func (renderer) RenderPages(_ context.Context, _ []byte, _ document.PageSource, 
 // LocalOnly marks the stand-in service as local, as the OCR profile requires.
 func (*processor) LocalOnly() bool { return true }
 
+func (*processor) PolicyFingerprint() string { return "eval-policy" }
+
+func (*processor) InternalRetries() int { return 0 }
+
 func newProvider(s scenario) document.RenditionProvider {
 	provider, err := pdftext.New(pdftext.Profile{MaxDocumentBytes: 4 << 20, MaxPages: 20, OCR: &pdftext.OCRProfile{
 		Renderer: renderer{}, Processor: newProcessor(s.OCRFailures), RetryDelay: time.Millisecond,
