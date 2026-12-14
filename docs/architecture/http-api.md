@@ -3000,6 +3000,26 @@ cap at the declared size plus bounded multipart overhead. The route is exempt
 from the ordinary timeout, so a large upload follows client cancellation rather
 than a one-minute deadline.
 
+## Addendum: substrate mode
+
+`GET /api/v1/substrate` returns `{enabled, mcp_tools}`. When the daemon runs
+with `[substrate] enabled = true` (see
+[substrate mode](../configuration.md#substrate-mode)), `mcp_tools` lists the
+only MCP tools it offers. When disabled, `mcp_tools` is absent and
+every tool stays available.
+
+In substrate mode the daemon refuses built-in intake after authentication
+with `403` and the stable problem code `intake_disabled`. The refused routes are
+every method under `/api/v1/ingest`, `/api/v1/push`, `/api/v1/mailbox`,
+`/api/v1/packages/containers`, `/api/v1/packages/preflights`,
+`/api/v1/packages/imports`, `/api/v1/photos/imports`,
+`/api/v1/photos/browser-imports`, `/api/v1/photos/checkouts`, and the browser
+upload socket; `POST /api/v1/uploads` with an `X-Docbank-URL-Fetch` header;
+and `POST`, `PUT`, and `DELETE` on `/api/v1/settings/watches`. Clients branch
+on the `code`, not on `detail`. `daemonconn.ErrIntakeDisabled` matches the code
+for Go callers. Adding this route bumped the daemon protocol revision, so
+an older running daemon is replaced before a data call.
+
 ## Addendum: folder push
 
 `GET /push/sources?push_name=<name>&after=<source_ref>&limit=<1-1000>` pages

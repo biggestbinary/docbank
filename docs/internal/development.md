@@ -286,6 +286,38 @@ fixture. Three checks enforce this:
   binary, so bumping the schema fails until the released version has a cutover
   adapter.
 
+### API stability for consumers
+
+An application that uses Docbank only through the HTTP API (for example, a
+qualification layer that publishes reviewed documents and reads them back)
+depends on the wire contract, not on the database layout. Keep these rules in
+mind when you change either.
+
+- **Schema cutovers do not change the wire contract.** A released-schema JSONL
+  cutover rebuilds the database behind the same HTTP routes. Node IDs, content
+  version UUIDs, and the vault ID survive it, so identifiers a client stored
+  stay valid. A cutover runs while the daemon starts. Until it finishes, the
+  daemon answers `/api/ping` and `/health` and returns `503` with `Retry-After`
+  on vault data routes, so clients retry instead of failing.
+- **Restores and moves change `vault_path`, not `vault_id`.** Clients key on
+  `vault_id`.
+- **Derived data can be rebuilt.** Search indexes, renditions, and embeddings
+  derive from retained bytes. After a cutover or an index change, search scores
+  and rendition anchors can shift until rebuilds finish. Cite the content
+  version and the exact retained text, not a cached score.
+- **A newer daemon replaces an older one.** The daemon protocol revision in
+  `internal/daemonconn/runtime.go` makes `Ensure` replace an incompatible
+  running daemon before a data call. Bump it when an older daemon could
+  misread a new request. A client that
+  talks to its own daemon address must check `version` from `/api/ping` and
+  handle `503` during an upgrade.
+- **Refusals carry stable codes.** Problem responses have a machine-readable
+  `code`. Substrate mode refuses built-in intake with `intake_disabled`. Branch
+  on `code`, never on `detail`.
+- **Older binaries refuse newer vaults.** After a cutover, an older Docbank
+  binary does not open the vault. The recovery copy
+  (`<database>.schema-vN.bak`) is the rollback path.
+
 ### Backend support and drift checks
 
 `store.Store` is the database API boundary. Operations keep their validation,

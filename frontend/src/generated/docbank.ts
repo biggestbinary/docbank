@@ -9268,6 +9268,13 @@ export interface StorageRepackRequest {
   min_dead_bytes?: number;
 }
 
+export interface SubstrateStatus {
+  /** A URL to the JSON Schema for this object. */
+  readonly $schema?: string;
+  enabled: boolean;
+  mcp_tools?: string[];
+}
+
 export interface Summary {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
@@ -23264,6 +23271,30 @@ export const detachBlobStore = async (storeId: string, options?: Parameters<type
   {
     ...options,
     method: 'POST'
+
+
+  }
+);}
+
+
+
+export const getGetSubstrateStatusUrl = () => {
+
+
+
+
+  return `/api/v1/substrate`
+}
+
+/**
+ * @summary Report whether substrate mode disables built-in intake and which MCP tools it offers
+ */
+export const getSubstrateStatus = async ( options?: Parameters<typeof sessionJSON>[1]): Promise<SubstrateStatus> => {
+
+  return sessionJSON<SubstrateStatus>(getGetSubstrateStatusUrl(),
+  {
+    ...options,
+    method: 'GET'
 
 
   }

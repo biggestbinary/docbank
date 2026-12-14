@@ -196,6 +196,9 @@ func serveDaemon(ctx context.Context, ready func(serveReady)) (retErr error) {
 	if err := cfg.Validate(); err != nil {
 		return fmt.Errorf("%w: %w", daemonconn.ErrDaemonConfigInvalid, err)
 	}
+	if err := checkSubstrateMCPTools(cfg.Substrate); err != nil {
+		return fmt.Errorf("%w: %w", daemonconn.ErrDaemonConfigInvalid, err)
+	}
 
 	// An explicit enable requires the credential. The default enable hosts MCP
 	// only when the credential resolves and otherwise starts without it.
@@ -347,6 +350,7 @@ func serveDaemon(ctx context.Context, ready func(serveReady)) (retErr error) {
 		}
 		mcpServer := docmcp.NewServerWithConnection(connection, docmcp.ServerOptions{
 			DisableHostedVaults: !docmcp.LocalOnlyHTTP(mcpListenHost, cfg.MCP.HTTP.AllowedHosts, cfg.MCP.HTTP.PublicOrigin),
+			ToolAllowlist:       cfg.Substrate.MCPToolAllowlist(),
 			Logger:              logger,
 		})
 		options := docmcp.HTTPOptions{

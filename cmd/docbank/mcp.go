@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -68,7 +69,19 @@ func runMCP(cmd *cobra.Command) (retErr error) {
 	ctx, cancel := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
+	layout, err := home.Resolve()
+	if err != nil {
+		return err
+	}
+	substrate, err := config.LoadSubstrate(layout.Root)
+	if err == nil {
+		err = checkSubstrateMCPTools(substrate)
+	}
+	if err != nil {
+		return err
+	}
 	serverOptions := docmcp.ServerOptions{
+		ToolAllowlist:   substrate.MCPToolAllowlist(),
 		AllowProcessing: mcpAllowProcessing, AllowPackageWrites: mcpAllowPackageWrites,
 		AllowPhotoEdits: mcpAllowPhotoEdits, AllowExportWrites: mcpAllowExportWrites,
 		AllowReportWrites: mcpAllowReportWrites, AllowKataWrites: mcpAllowKataWrites, Logger: logger,
@@ -98,10 +111,6 @@ func runMCP(cmd *cobra.Command) (retErr error) {
 		defer func() { _ = ownedOutput.Close() }()
 		return docmcp.ServeStdio(ctx, server, ownedInput, ownedOutput, logger)
 	case "http":
-		layout, err := home.Resolve()
-		if err != nil {
-			return err
-		}
 		cfg, token, err := loadMCPHTTPConfig(layout.Root)
 		if err != nil {
 			return err
@@ -121,6 +130,18 @@ func runMCP(cmd *cobra.Command) (retErr error) {
 	default:
 		panic("validated MCP transport became invalid")
 	}
+}
+
+// checkSubstrateMCPTools rejects an allowlist naming a tool no catalog offers,
+// so a typo cannot silently remove a tool the consumer expects.
+func checkSubstrateMCPTools(substrate config.SubstrateConfig) error {
+	known := docmcp.ToolNames()
+	for _, name := range substrate.MCPTools {
+		if !slices.Contains(known, name) {
+			return fmt.Errorf("[substrate] mcp_tools entry %q is not a Docbank MCP tool", name)
+		}
+	}
+	return nil
 }
 
 func validateMCPCommandOptions(transport, listen string) error {
