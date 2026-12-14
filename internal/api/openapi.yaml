@@ -22088,6 +22088,29 @@ components:
       x-go-type-import:
         path: go.kenn.io/docbank/internal/api
         name: api
+    SubstrateStatus:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - https://example.com/schemas/SubstrateStatus.json
+          format: uri
+          readOnly: true
+          type: string
+        enabled:
+          type: boolean
+        mcp_tools:
+          items:
+            type: string
+          type: array
+      required:
+        - enabled
+      type: object
+      x-go-type: api.SubstrateStatus
+      x-go-type-import:
+        path: go.kenn.io/docbank/internal/api
+        name: api
     Summary:
       additionalProperties: false
       properties:
@@ -35321,6 +35344,23 @@ paths:
                 $ref: "#/components/schemas/Error"
           description: Error
       summary: Detach one empty secondary store from runtime use
+  /api/v1/substrate:
+    get:
+      operationId: getSubstrateStatus
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubstrateStatus"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Error
+      summary: Report whether substrate mode disables built-in intake and which MCP tools it offers
   /api/v1/tags:
     get:
       operationId: listTags

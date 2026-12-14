@@ -156,6 +156,10 @@ trust_private_network = false  # explicit trust for non-loopback HTTP
 session_lifetime = "24h"       # key-login lifetime, 1m..2160h; 0 = 24h
 timeline_timezone = ""         # default zone for document date searches; empty = UTC
 
+[substrate]
+enabled = false         # true = disable built-in intake and limit MCP to mcp_tools
+mcp_tools = []          # MCP tools offered in substrate mode; empty = none
+
 [mcp.http]
 # enabled = true        # unset = hosted for a loopback API once the bearer resolves
 port = 0                # 0 = serve /mcp on the API port; otherwise a loopback port
@@ -2062,6 +2066,54 @@ cached. On provider failures, Docbank logs only a status code or error class,
 never the URL. Choose a provider that permits this setup; the
 [public OpenStreetMap tile service requires a Referer](https://operations.osmfoundation.org/policies/tiles/)
 and is incompatible with this policy.
+
+## Substrate mode
+
+Substrate mode is for an application that qualifies documents itself and uses
+Docbank as its storage, extraction, and search layer through the HTTP API. It
+is off by default.
+
+```toml
+[substrate]
+enabled = true
+mcp_tools = ["search_documents", "get_document", "read_rendition_text"]
+```
+
+When `enabled = true`, the daemon:
+
+- Refuses every built-in intake route with `403` and the problem code
+  `intake_disabled`: server-path ingest (`/api/v1/ingest*`), folder push
+  (`/api/v1/push/*`), mailbox and EML import (`/api/v1/mailbox/*`), load-file
+  package containers and imports, photo folder imports and checkouts, the
+  browser upload socket, and any upload that carries URL-fetch evidence.
+  Saving or removing a watched folder through the settings API is refused too.
+- Refuses to start while `config.toml` has a `[[watch]]` table. Remove the
+  watches first.
+- Keeps `POST /api/v1/uploads` without URL-fetch evidence open as the
+  consuming application's publication path. Authentication is unchanged. Read
+  routes and the rest of the API are unchanged.
+- Offers only the MCP tools named in `mcp_tools`, on daemon-hosted MCP HTTP,
+  `docbank mcp` over stdio, and `docbank mcp --transport http`. An empty or
+  missing list offers no tools. The list only narrows what the `--allow-*`
+  flags enable; it never turns on a write family. `read_rendition_text` also
+  controls the rendition text resource, and `docbank_skills` controls the
+  bundled guides.
+
+Each `mcp_tools` entry is a tool name of 1–64 lowercase letters, digits, or
+underscores. The list holds at most 128 distinct names. The daemon and
+`docbank mcp` reject a name that no Docbank MCP tool uses, so a typo cannot
+silently remove a tool. `mcp_tools` without `enabled = true` is an error.
+
+The daemon reads `[substrate]` at startup; run `docbank daemon restart` after
+changing it. Check the effective policy with `docbank daemon status`, or call
+`GET /api/v1/substrate`:
+
+```json
+{"enabled": true, "mcp_tools": ["search_documents", "get_document"]}
+```
+
+`docbank daemon status --json` reports the same fields under `substrate` with
+`state` set to `on`, `off`, or `unreadable`.
 
 ## Private search miss log
 

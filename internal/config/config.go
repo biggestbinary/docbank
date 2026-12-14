@@ -548,6 +548,7 @@ type Config struct {
 	Server             ServerConfig                       `toml:"server"`
 	Web                WebConfig                          `toml:"web"`
 	MCP                MCPConfig                          `toml:"mcp"`
+	Substrate          SubstrateConfig                    `toml:"substrate"`
 	Backup             BackupConfig                       `toml:"backup"`
 	MissLog            MissLogConfig                      `toml:"miss_log"`
 	Storage            StorageConfig                      `toml:"storage"`
@@ -926,6 +927,12 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := validateMCPConfig(c); err != nil {
+		return err
+	}
+	if err := validateSubstrate(c.Substrate); err != nil {
+		return err
+	}
+	if err := validateSubstrateWatches(c); err != nil {
 		return err
 	}
 	if err := validateMediaOrigins(c); err != nil {

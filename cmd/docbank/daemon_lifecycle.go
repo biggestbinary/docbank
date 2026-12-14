@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -93,6 +94,7 @@ var daemonStatusCmd = &cobra.Command{
 			}
 			if ok || live {
 				out["search_by_meaning"] = readMeaningStatus(cmd.Context(), ok)
+				out["substrate"] = readSubstrateStatus(cmd.Context(), ok)
 			}
 		}
 		switch {
@@ -105,6 +107,9 @@ var daemonStatusCmd = &cobra.Command{
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "running: pid %d at %s (%s), up %s\n", rec.PID, rec.Address, info.Version, time.Since(rec.StartedAt).Round(time.Second))
 			if lifetime := daemonLifetime(rec); lifetime != "" {
 				_, _ = fmt.Fprintln(cmd.OutOrStdout(), lifetime)
+			}
+			if status := readSubstrateStatus(cmd.Context(), true); status.State == substrateOn {
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "substrate mode: on; built-in intake disabled; MCP tools: %s\n", mcpToolSummary(status.MCPTools))
 			}
 			return nil
 		case ok:
@@ -127,6 +132,45 @@ type meaningStatus struct {
 	Provider        string `json:"provider,omitempty"`
 	Server          string `json:"server,omitempty"`
 	RestartRequired bool   `json:"restart_required,omitempty"`
+}
+
+const (
+	substrateOn         = "on"
+	substrateOff        = "off"
+	substrateUnreadable = "unreadable"
+)
+
+// substrateStatus is the `daemon status --json` view of substrate mode.
+type substrateStatus struct {
+	State    string   `json:"state"`
+	MCPTools []string `json:"mcp_tools,omitempty"`
+}
+
+func readSubstrateStatus(ctx context.Context, discovered bool) substrateStatus {
+	unreadable := substrateStatus{State: substrateUnreadable}
+	if !discovered {
+		return unreadable
+	}
+	connection, found, err := daemonconn.Running(ctx)
+	if err != nil || !found {
+		return unreadable
+	}
+	defer func() { _ = connection.Close() }()
+	status, err := connection.API().GetSubstrateStatus(ctx)
+	if err != nil || status == nil {
+		return unreadable
+	}
+	if !status.Enabled {
+		return substrateStatus{State: substrateOff}
+	}
+	return substrateStatus{State: substrateOn, MCPTools: status.MCPTools}
+}
+
+func mcpToolSummary(tools []string) string {
+	if len(tools) == 0 {
+		return "none"
+	}
+	return strings.Join(tools, ", ")
 }
 
 func readMeaningStatus(ctx context.Context, discovered bool) meaningStatus {

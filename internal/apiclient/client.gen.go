@@ -16364,6 +16364,51 @@ func (c *Client) DetachBlobStore(ctx context.Context, options *DetachBlobStoreRe
 	return responseParser(ctx, resp)
 }
 
+// GetSubstrateStatus Report whether substrate mode disables built-in intake and which MCP tools it offers
+func (c *Client) GetSubstrateStatus(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetSubstrateStatusResponse, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/v1/substrate",
+		Method:     "GET",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	responseParser := func(_ context.Context, resp *runtime.Response) (*GetSubstrateStatusResponse, error) {
+		switch resp.StatusCode {
+
+		case 200:
+
+			target := new(GetSubstrateStatusResponse)
+			if err := json.Unmarshal(resp.Content, target); err != nil {
+				return nil, &runtime.ResponseDecodeError{
+					StatusCode: resp.StatusCode, ContentType: resp.Headers.Get("Content-Type"),
+					ContentLength: len(resp.Content), TargetType: "GetSubstrateStatusResponse", Body: resp.Content, Err: err,
+				}
+			}
+
+			return target, nil
+
+		default:
+
+			return nil, decodeAPIError[GetSubstrateStatusErrorResponse](resp, "GetSubstrateStatusErrorResponse")
+
+		}
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/substrate")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+	if resp.Streaming {
+		return nil, c.acceptStream(resp, 200)
+	}
+	return responseParser(ctx, resp)
+}
+
 // ListTags List tag definitions by name
 func (c *Client) ListTags(ctx context.Context, options *ListTagsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListTagsResponse, error) {
 	var err error
@@ -32797,6 +32842,10 @@ type DetachBlobStoreResponse = api.BlobStore
 
 type DetachBlobStoreErrorResponse = Error
 
+type GetSubstrateStatusResponse = api.SubstrateStatus
+
+type GetSubstrateStatusErrorResponse = Error
+
 type ListTagsResponse = api.TagPage
 
 type ListTagsErrorResponse = Error
@@ -34723,6 +34772,8 @@ type StorageRepackRequest struct {
 type StorageStatus = api.StorageStatus
 
 type StorageStoreStatus = api.StorageStoreStatus
+
+type SubstrateStatus = api.SubstrateStatus
 
 type Summary = report.Summary
 

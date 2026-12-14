@@ -1309,8 +1309,12 @@ func TestRunLocalTextPhase(t *testing.T) {
 
 func TestDaemonStatusRunningProviderNeedsRestart(t *testing.T) {
 	setupFakeDaemon(t, func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "/api/v1/processing/local/status", r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/substrate" {
+			_, _ = fmt.Fprint(w, `{"enabled":false}`)
+			return
+		}
+		assert.Equal(t, "/api/v1/processing/local/status", r.URL.Path)
 		_, _ = fmt.Fprint(w, `{"state":"on","active":true,"provider":"configured","server":"embed.example.test","download_bytes":0,"restart_required":true}`)
 	})
 	out, err := runCLI(t, "daemon", "status", "--json")
@@ -1368,8 +1372,12 @@ func TestDaemonStatusMeaningWireValues(t *testing.T) {
 	for _, tc := range []struct{ state, provider string }{{"future", ""}, {"on", ""}, {"on", "local"}, {"on", "ollama"}, {"on", "configured"}, {"on", "future-provider"}} {
 		t.Run(tc.state+"/"+tc.provider, func(t *testing.T) {
 			setupFakeDaemon(t, func(w http.ResponseWriter, r *http.Request) {
-				assert.Equal(t, "/api/v1/processing/local/status", r.URL.Path)
 				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/api/v1/substrate" {
+					_, _ = fmt.Fprint(w, `{"enabled":false}`)
+					return
+				}
+				assert.Equal(t, "/api/v1/processing/local/status", r.URL.Path)
 				_, _ = fmt.Fprintf(w, `{"state":%q,"active":true,"provider":%q,"download_bytes":0,"restart_required":false}`, tc.state, tc.provider)
 			})
 			want := meaningStatus{State: "on", Provider: tc.provider}

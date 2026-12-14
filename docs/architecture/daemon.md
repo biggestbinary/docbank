@@ -63,7 +63,7 @@ The other lifecycle commands control that process:
 - `docbank daemon stop` asks the running daemon to shut down.
 - `docbank daemon restart` stops the daemon, tolerating it not already running,
   and starts it again.
-- `docbank daemon status` reports whether the daemon is running; its JSON output also reports search by meaning as `on`, `off`, `awaiting_restart`, `starting`, `failed`, or `unreadable`.
+- `docbank daemon status` reports whether the daemon is running; its JSON output also reports search by meaning as `on`, `off`, `awaiting_restart`, `starting`, `failed`, or `unreadable`. It also reports `substrate` as `on`, `off`, or `unreadable`; see [substrate mode](../configuration.md#substrate-mode).
 
 During graceful shutdown, the daemon:
 
