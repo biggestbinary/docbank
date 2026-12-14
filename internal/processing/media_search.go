@@ -80,6 +80,7 @@ func (service *Service) searchMediaSources(
 		candidateLimit := min(max(prepared.limit, profile.portable.Retrieval.LexicalLimit+profile.portable.Retrieval.VectorLimit), document.MaxRetrievalCandidateLimit)
 		query := retrieval.Query{Text: request.Query, Mode: mode, Limit: candidateLimit,
 			LexicalLimit: profile.portable.Retrieval.LexicalLimit, VectorLimit: profile.portable.Retrieval.VectorLimit, Scope: searchScope, ContentFirst: true,
+			MinVectorScore:               prepared.minSimilarity,
 			ProcessingProfileFingerprint: profile.record.Fingerprint, BindingID: prepared.bindingID, Authorization: prepared.authorization}
 		func() {
 			defer closeEgress()

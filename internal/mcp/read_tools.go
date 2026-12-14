@@ -410,6 +410,7 @@ type searchDocumentsInput struct {
 	BindingID         string                          `json:"binding_id"`
 	Explain           bool                            `json:"explain"`
 	Rerank            bool                            `json:"rerank"`
+	MinSimilarity     *float64                        `json:"min_similarity"`
 	ContentVersionIDs []string                        `json:"content_version_ids"`
 	Filters           *api.DocumentSourceFenceFilters `json:"filters"`
 }
@@ -421,6 +422,8 @@ type searchResultOutput struct {
 	Rank             int                         `json:"rank"`
 	Score            float64                     `json:"score"`
 	RerankRelevance  *float64                    `json:"rerank_relevance,omitempty"`
+	LexicalScore     *float64                    `json:"lexical_score,omitempty"`
+	SemanticScore    *float64                    `json:"semantic_score,omitempty"`
 	Path             string                      `json:"path"`
 	Excerpt          string                      `json:"excerpt,omitempty"`
 	EvidenceIDs      []string                    `json:"evidence_ids"`
@@ -464,6 +467,9 @@ func searchDocuments(
 		return searchDocumentsOutput{}, nil, err
 	}
 	input.Mode = effectiveSearchMode(input.Mode)
+	if input.MinSimilarity != nil && (input.Mode == "lexical" || input.Mode == "auto" && input.Profile != "") {
+		return searchDocumentsOutput{}, nil, invalidToolArgumentsError()
+	}
 
 	result, err := documentRead(ctx, session, func(ctx context.Context, c documentClient) (documentSearchResponse, error) {
 		var resolution api.DocumentSourceFenceResolution
@@ -492,6 +498,9 @@ func searchDocuments(
 		run := func(profile, binding, mode string) (documentSearchResponse, error) {
 			request := input
 			request.Profile, request.BindingID, request.Mode = profile, binding, mode
+			if mode == "lexical" {
+				request.MinSimilarity = nil // the keyword fallback has no vector lane to floor
+			}
 			return runDocumentSearch(ctx, c, request, false, &resolution)
 		}
 		mode := input.Mode
@@ -595,7 +604,7 @@ func searchDocuments(
 		output.Results[index] = searchResultOutput{Validity: item.Validity, NodeID: item.NodeID,
 			ContentVersionID: item.ContentVersionID, Rank: item.Rank, Score: item.Score,
 			Path: item.Path, Excerpt: item.Excerpt, EvidenceIDs: evidence,
-			RerankRelevance: item.RerankRelevance}
+			RerankRelevance: item.RerankRelevance, LexicalScore: item.LexicalScore, SemanticScore: item.SemanticScore}
 	}
 	return output, documentResourceLinks(result.vaultID, result.documents), nil
 }
@@ -611,7 +620,7 @@ type documentSearchResponse struct {
 
 func runDocumentSearch(ctx context.Context, c documentClient, input searchDocumentsInput, contentFirst bool, resolved *api.DocumentSourceFenceResolution) (documentSearchResponse, error) {
 	request := api.DocumentSearchRequest{Query: input.Query, Mode: input.Mode, Limit: input.Limit,
-		Profile: input.Profile, BindingID: input.BindingID, Explain: input.Explain, Rerank: input.Rerank, AsOf: input.AsOf, ContentFirst: contentFirst}
+		Profile: input.Profile, BindingID: input.BindingID, Explain: input.Explain, Rerank: input.Rerank, AsOf: input.AsOf, ContentFirst: contentFirst, MinSimilarity: input.MinSimilarity}
 	var resolution api.DocumentSourceFenceResolution
 	var report api.DocumentSearchReport
 	var callErr error
@@ -1081,6 +1090,7 @@ func searchResolvedDocuments(ctx context.Context, c documentClient, req api.Docu
 	err := c.ValidateDocumentSearch(ctx, api.DocumentSearchValidationRequest{
 		Query: req.Query, Mode: req.Mode, Limit: req.Limit, Profile: req.Profile,
 		BindingID: req.BindingID, Explain: req.Explain, Rerank: req.Rerank, ContentFirst: req.ContentFirst,
+		MinSimilarity: req.MinSimilarity,
 	})
 	var reranking *api.DocumentSearchRerankingReceipt
 	if req.Rerank {

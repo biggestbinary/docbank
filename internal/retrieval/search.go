@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"sort"
@@ -325,6 +326,8 @@ func mergeVariantReports(reports []Report, limit int) (Report, error) {
 				continue
 			}
 			current.Score += result.Score
+			current.LexicalScore = maxScore(current.LexicalScore, result.LexicalScore)
+			current.SemanticScore = maxScore(current.SemanticScore, result.SemanticScore)
 			current.Explanation = append(current.Explanation, result.Explanation...)
 			// ponytail: two lanes and eight variants bound this scan; use a set if those limits grow.
 			for _, reference := range result.Evidence {
@@ -349,6 +352,14 @@ func mergeVariantReports(reports []Report, limit int) (Report, error) {
 		merged.Results[index].Rank = index + 1
 	}
 	return merged, nil
+}
+
+// maxScore keeps the best raw lane score one document earned across query variants.
+func maxScore(a, b *float64) *float64 {
+	if a == nil || b != nil && *b > *a {
+		return b
+	}
+	return a
 }
 
 func compareResults(left, right Result) int {
@@ -483,7 +494,7 @@ func (searcher *Searcher) semantic(ctx context.Context, query Query) (_ []Candid
 	}
 	if query.MinVectorScore != nil {
 		if descriptor.Metric == document.VectorMetricL2 {
-			return nil, coverage, false, errors.New("minimum vector score requires cosine or dot_product metric")
+			return nil, coverage, false, fmt.Errorf("%w: min_similarity requires a cosine or dot_product vector space", ErrInvalidSearchRequest)
 		}
 		neighbors = neighbors[:sort.Search(len(neighbors), func(i int) bool {
 			return neighbors[i].Score < *query.MinVectorScore
@@ -540,7 +551,7 @@ func (searcher *Searcher) semantic(ctx context.Context, query Query) (_ []Candid
 				identity.BuildID = item.MediaEvidence.BuildID
 			}
 			candidates = append(candidates, Candidate{Document: identity, Lane: LaneSemantic,
-				Rank: len(candidates) + 1, Score: item.Score, Path: item.Path, VectorSpaceID: item.VectorSpaceID,
+				Rank: len(candidates) + 1, Score: item.Score, RawScore: new(item.Score), Path: item.Path, VectorSpaceID: item.VectorSpaceID,
 				Excerpt: item.Excerpt, Evidence: []EvidenceReference{reference}, photoBlobHash: photoFusionBlob(query.Scope, item.BlobHash)})
 		}
 		if len(candidates) == query.VectorLimit || !resolution.Truncated {
@@ -571,6 +582,9 @@ func normalizeQuery(query Query) (Query, error) {
 		query.Mode = ModeAuto
 	}
 	query.Limit = options.CandidateLimit
+	if query.MinVectorScore != nil && (math.IsNaN(*query.MinVectorScore) || math.IsInf(*query.MinVectorScore, 0)) {
+		return Query{}, fmt.Errorf("%w: min_similarity must be a finite number", ErrInvalidSearchRequest)
+	}
 	if query.LexicalLimit == 0 {
 		query.LexicalLimit = query.Limit
 	}
@@ -609,7 +623,7 @@ func (searcher *Searcher) collectLexical(ctx context.Context, query Query) ([]Ca
 		reference.TimeSpan = span
 		candidates[index] = Candidate{Document: DocumentIdentity{VaultID: searcher.backend.VaultID(),
 			NodeID: hit.Node.ID, ContentVersionID: hit.Node.CurrentVersionID}, Lane: LaneLexical,
-			Rank: index + 1, Path: hit.Path, Excerpt: hit.Excerpt, photoBlobHash: photoFusionBlob(query.Scope, hit.Node.BlobHash),
+			Rank: index + 1, RawScore: hit.Score, Path: hit.Path, Excerpt: hit.Excerpt, photoBlobHash: photoFusionBlob(query.Scope, hit.Node.BlobHash),
 			Evidence: []EvidenceReference{reference}}
 		if len(query.Scope.SelectedBuilds) != 0 {
 			candidates[index].Document.BuildID = hit.BuildID
@@ -629,9 +643,9 @@ func laneReport(requested, actual Mode, coverage Coverage,
 			Explanation: []Contribution{{Lane: candidate.Lane, Rank: candidate.Rank,
 				Contribution: contribution}}}
 		if candidate.Lane == LaneLexical {
-			result.LexicalRank = candidate.Rank
+			result.LexicalRank, result.LexicalScore = candidate.Rank, candidate.RawScore
 		} else {
-			result.SemanticRank = candidate.Rank
+			result.SemanticRank, result.SemanticScore = candidate.Rank, candidate.RawScore
 		}
 		results[index] = result
 	}

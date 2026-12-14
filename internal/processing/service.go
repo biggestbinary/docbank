@@ -440,6 +440,9 @@ type SearchRequest struct {
 	Explain                         bool
 	Rerank                          bool
 	ContentFirst                    bool
+	// MinSimilarity drops vector candidates scoring below it before fusion.
+	// It is valid only for semantic and hybrid requests.
+	MinSimilarity *float64
 }
 
 type SearchReport = retrieval.Report
@@ -1904,6 +1907,7 @@ func (service *Service) Search(ctx context.Context, request SearchRequest) (retr
 	if err != nil {
 		return retrieval.Report{}, err
 	}
+	prepared.minSimilarity = request.MinSimilarity
 	semantic := prepared.mode == retrieval.ModeSemantic || prepared.mode == retrieval.ModeHybrid
 	if request.AllLive != nil && semantic && len(profile.portable.Embeddings) != 0 {
 		exists, err := service.catalog.LiveSearchScopeExists(ctx, searchScope)
@@ -1938,9 +1942,12 @@ func (service *Service) Search(ctx context.Context, request SearchRequest) (retr
 		LexicalLimit: profile.portable.Retrieval.LexicalLimit, VectorLimit: profile.portable.Retrieval.VectorLimit,
 		Limit: candidateLimit, Scope: searchScope, ContentFirst: request.ContentFirst,
 		ProcessingProfileFingerprint: profile.record.Fingerprint, BindingID: prepared.bindingID,
-		Authorization: prepared.authorization})
+		MinVectorScore: prepared.minSimilarity, Authorization: prepared.authorization})
 	if err != nil {
 		return retrieval.Report{}, err
+	}
+	if prepared.degradation != retrieval.DegradationNone {
+		report.Degradations = append(report.Degradations, prepared.degradation)
 	}
 	err = service.applyValidity(ctx, &report, searchScope, asOf)
 	if err != nil {
@@ -2000,6 +2007,9 @@ type preparedSearch struct {
 	bindingID           string
 	authorization       document.EmbeddingAuthorization
 	rerankingAuthorizer *rerankingAuthorizer
+	minSimilarity       *float64
+	// degradation says why mode differs from the requested hybrid mode.
+	degradation retrieval.Degradation
 }
 
 func (service *Service) prepareSearch(
@@ -2016,8 +2026,20 @@ func (service *Service) prepareSearch(
 		mode = retrieval.ModeAuto
 	}
 	requestedMode := mode
+	if request.MinSimilarity != nil {
+		if mode != retrieval.ModeSemantic && mode != retrieval.ModeHybrid {
+			return preparedSearch{}, fmt.Errorf("%w: min_similarity requires semantic or hybrid mode", retrieval.ErrInvalidSearchRequest)
+		}
+		if math.IsNaN(*request.MinSimilarity) || math.IsInf(*request.MinSimilarity, 0) {
+			return preparedSearch{}, fmt.Errorf("%w: min_similarity must be a finite number", retrieval.ErrInvalidSearchRequest)
+		}
+	}
+	var degradation retrieval.Degradation
 	building := request.Profile == "local-text" && service.building.Load()
 	if building && (mode == retrieval.ModeHybrid || mode == retrieval.ModeAuto) {
+		if mode == retrieval.ModeHybrid {
+			degradation = retrieval.DegradationSemanticIndexBuilding
+		}
 		mode = retrieval.ModeLexical
 	}
 	if request.MediaSources != nil && request.Rerank {
@@ -2054,6 +2076,9 @@ func (service *Service) prepareSearch(
 		if selectedSemantic && errors.Is(bindingErr, ErrSemanticUnavailable) {
 			mode = retrieval.ModeLexical
 		} else if errors.Is(bindingErr, store.ErrNotFound) && request.BindingID == "" && mode != retrieval.ModeSemantic {
+			if mode == retrieval.ModeHybrid {
+				degradation = retrieval.DegradationSemanticUnavailable
+			}
 			mode = retrieval.ModeLexical
 		} else if bindingErr != nil {
 			return preparedSearch{}, bindingErr
@@ -2108,7 +2133,7 @@ func (service *Service) prepareSearch(
 	}
 	return preparedSearch{searcher: searcher, mode: mode, requestedMode: requestedMode, limit: limit,
 		bindingID: request.BindingID, authorization: authorization,
-		rerankingAuthorizer: rerankingAuth}, nil
+		rerankingAuthorizer: rerankingAuth, degradation: degradation}, nil
 }
 
 func (service *Service) runEmbeddings(ctx context.Context, version store.ContentVersion,

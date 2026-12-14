@@ -313,6 +313,8 @@ func cloneHelpFlags(cmd *cobra.Command) (*pflag.FlagSet, error) {
 			result.StringP(f.Name, f.Shorthand, "", f.Usage)
 		case "int":
 			result.IntP(f.Name, f.Shorthand, 0, f.Usage)
+		case "float64":
+			result.Float64P(f.Name, f.Shorthand, 0, f.Usage)
 		case "int64":
 			result.Int64P(f.Name, f.Shorthand, 0, f.Usage)
 		case "duration":

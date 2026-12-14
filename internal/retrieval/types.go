@@ -1,10 +1,16 @@
 package retrieval
 
 import (
+	"errors"
+
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/document/embedding"
 	"go.kenn.io/docbank/internal/store"
 )
+
+// ErrInvalidSearchRequest marks a search request whose options contradict its
+// mode or the active vector space, such as a similarity floor without a vector lane.
+var ErrInvalidSearchRequest = errors.New("invalid search request")
 
 const (
 	DefaultCandidateLimit = embedding.DefaultCandidateLimit
@@ -87,6 +93,9 @@ type Candidate struct {
 	Lane          Lane
 	Rank          int
 	Score         float64
+	// RawScore is the lane's own relevance (BM25 or vector similarity), or
+	// nil when the lane has none. It never feeds fusion.
+	RawScore      *float64
 	VectorSpaceID string
 	Path          string
 	Excerpt       string
@@ -120,9 +129,14 @@ type Result struct {
 	Excerpt         string
 	LexicalRank     int
 	SemanticRank    int
-	Evidence        []EvidenceReference
-	Explanation     []Contribution
-	rerankExcerpt   string
+	// LexicalScore and SemanticScore are the lanes' raw relevance: BM25 (higher
+	// is better, comparable only within one query) and the vector metric's
+	// similarity. Each is nil when its lane did not return the result.
+	LexicalScore  *float64
+	SemanticScore *float64
+	Evidence      []EvidenceReference
+	Explanation   []Contribution
+	rerankExcerpt string
 }
 
 type CoverageState string
@@ -144,10 +158,15 @@ type Coverage struct {
 type Degradation string
 
 const (
-	DegradationNone                Degradation = ""
+	DegradationNone Degradation = ""
+	// DegradationSemanticUnavailable reports that a hybrid or semantic request
+	// ran as keyword search because no embedding binding can serve it.
 	DegradationSemanticUnavailable Degradation = "semantic_unavailable"
-	DegradationExpansionDegraded   Degradation = "query_expansion_degraded"
-	DegradationRerankingDegraded   Degradation = "reranking_degraded"
+	// DegradationSemanticIndexBuilding reports that a hybrid request ran as
+	// keyword search while the built-in search-by-meaning index rebuilds.
+	DegradationSemanticIndexBuilding Degradation = "semantic_index_building"
+	DegradationExpansionDegraded     Degradation = "query_expansion_degraded"
+	DegradationRerankingDegraded     Degradation = "reranking_degraded"
 )
 
 type TraceCode string
