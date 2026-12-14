@@ -318,6 +318,19 @@ mind when you change either.
   binary does not open the vault. The recovery copy
   (`<database>.schema-vN.bak`) is the rollback path.
 
+### Substrate mode eval
+
+`scripts/substrate-eval/eval.py` measures a built binary black-box against a
+scratch vault of four synthetic documents. `eval.py run --bin PATH` records, for
+default and substrate mode, the MCP tools `docbank mcp` lists, how 17 intake
+probes respond (accepted, `refused:intake_disabled`, or `reached:<status>`), and
+the results of fixed search queries over HTTP and MCP. A binary without
+substrate mode reports `supported: false` for that mode. Run it on the base
+commit and on the branch, then `eval.py compare before.json after.json` prints
+the delta. Default mode must match exactly, and substrate mode must list only
+its allowlist with search results unchanged. The script needs only Python 3 and
+leaves no files behind.
+
 ### Backend support and drift checks
 
 `store.Store` is the database API boundary. Operations keep their validation,
