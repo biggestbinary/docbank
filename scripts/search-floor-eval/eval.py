@@ -163,7 +163,9 @@ class Vault:
                   "service": "kit-embed", "version": "2", "started_at": "2026-01-01T00:00:00Z"}
         with open(os.path.join(embeddings, "kit-embed.%d.json" % os.getpid()), "w") as f:
             json.dump(record, f)
-        self.env = dict(os.environ, DOCBANK_HOME=self.home, DOCBANK_API_KEY=API_KEY, DOCBANK_API_PORT="0",
+        # Keep the owner's own daemon settings out of the scratch daemon.
+        parent = {k: val for k, val in os.environ.items() if not k.startswith("DOCBANK_")}
+        self.env = dict(parent, DOCBANK_HOME=self.home, DOCBANK_API_KEY=API_KEY, DOCBANK_API_PORT="0",
                         HOME=self.user_home, USERPROFILE=self.user_home, DO_NOT_TRACK="1")
         self.addr = None
 
@@ -425,6 +427,7 @@ def cmd_compare(a):
     print("| Scenario | Request | Before: actual (reasons) | After: actual (reasons) |")
     print("| --- | --- | --- | --- |")
     differs = {"before": 0, "after": 0}
+    unreported = {"before": 0, "after": 0}
     total = 0
     for scenario, rows in after["modes"].items():
         for mode, row in rows.items():
@@ -438,13 +441,19 @@ def cmd_compare(a):
                 if r["status"] != 200:
                     cells.append("refused: HTTP %d %s" % (r["status"], r.get("code") or ""))
                     continue
+                if r["actual"] is None:
+                    unreported[side] += 1
+                    cells.append("not reported")
+                    continue
                 if r["actual"] != r["requested"]:
                     differs[side] += 1
                 cells.append("%s (%s)" % (r["actual"], ", ".join(r["degradations"]) or "no reason given"))
             print(f"| {scenario} | {mode} | {cells[0]} | {cells[1]} |")
     print(f"\nRequests run: {total}. Actual mode differs: before {differs['before']}, after {differs['after']}.")
+    if unreported["before"] or unreported["after"]:
+        print(f"Responses without an actual mode: before {unreported['before']}, after {unreported['after']} (not counted above).")
     named = lambda r: sum(1 for rows in r["modes"].values() for x in rows.values()
-                          if x["status"] == 200 and x["actual"] != x["requested"] and x["degradations"])
+                          if x["status"] == 200 and x["actual"] not in (None, x["requested"]) and x["degradations"])
     print(f"Of those, with a named reason: before {named(before)}, after {named(after)}.")
 
 
