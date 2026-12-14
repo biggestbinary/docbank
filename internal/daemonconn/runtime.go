@@ -1,7 +1,8 @@
 package daemonconn
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"net"
@@ -102,7 +103,7 @@ func WriteRecord(root string, rec kitdaemon.RuntimeRecord) (string, error) {
 	if err := safefileio.EnsurePrivateDir(root); err != nil {
 		return "", fmt.Errorf("prepare runtime dir: %w", err)
 	}
-	body, err := json.MarshalIndent(rec, "", "  ")
+	body, err := json.Marshal(rec, jsontext.WithIndent("  "))
 	if err != nil {
 		return "", fmt.Errorf("marshal runtime record: %w", err)
 	}
