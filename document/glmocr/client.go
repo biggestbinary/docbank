@@ -63,7 +63,7 @@ type Client struct {
 	maxRetryDelay time.Duration
 }
 
-var _ ocr.Processor = (*Client)(nil)
+var _ ocr.LocalProcessor = (*Client)(nil)
 
 // NewClient validates transport settings without making a request.
 func NewClient(policy Policy, config ClientConfig) (*Client, error) {
@@ -128,6 +128,11 @@ func (c *Client) Identity() ocr.Identity {
 	}
 	return c.policy.identity
 }
+
+// LocalOnly reports that every request stays on the loopback host: NewPolicy
+// rejects any other endpoint and the default transport dials only loopback
+// addresses.
+func (c *Client) LocalOnly() bool { return c != nil }
 
 // Process verifies a bounded source, calls the structured document endpoint,
 // and normalizes ordered page evidence entirely in memory.
