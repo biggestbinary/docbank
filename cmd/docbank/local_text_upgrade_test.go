@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -106,7 +108,7 @@ func (v *upgradeVault) earlier(cfg config.Config, build func(config.Config, stri
 }
 
 func syntheticOfficeConfig(cfg config.Config) config.Config {
-	cfg.OfficePDF = &config.OfficePDFConfig{LibreOffice: "/nonexistent/upgrade-test/soffice.bin", LibreOfficeSHA256: processingHashForRuntimeTest("upgrade-office")}
+	cfg.OfficePDF = &config.OfficePDFConfig{LibreOffice: filepath.Join(os.TempDir(), "docbank-upgrade-test", "soffice.bin"), LibreOfficeSHA256: processingHashForRuntimeTest("upgrade-office")}
 	return cfg
 }
 

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"go.kenn.io/docbank/document"
@@ -133,7 +135,8 @@ func localTextCompositeRendition(office bool) (RenditionProfileConfig, error) {
 // earlierLocalTextOffice stands in for [office_pdf] when a config needs the
 // other Office setting. It names no real file and opens nothing: the daemon
 // builds such a config only to read an earlier profile's consent requests.
-var earlierLocalTextOffice = OfficePDFConfig{LibreOffice: "/nonexistent/earlier-local-text/soffice.bin", LibreOfficeSHA256: strings.Repeat("0", 64)}
+// The path is absolute on every platform, so the Office runtime accepts it.
+var earlierLocalTextOffice = OfficePDFConfig{LibreOffice: filepath.Join(os.TempDir(), "docbank-earlier-local-text", "soffice.bin"), LibreOfficeSHA256: strings.Repeat("0", 64)}
 
 // EarlierLocalTextConfigs returns copies of the config under which the
 // built-in local-text profile held a different rendition identity: the
