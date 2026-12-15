@@ -169,3 +169,16 @@ func TestEveryLimitSentinelWrapsErrLimit(t *testing.T) {
 	}
 	assert.NotErrorIs(t, ErrNotArchive, ErrLimit)
 }
+
+func TestParseCountsCharsetExpandedHTMLAgainstTheExpandedBudget(t *testing.T) {
+	limits := testLimits
+	limits.MaxPartBytes, limits.MaxExpandedBytes = 20, 20
+	// Six Windows-1252 euro bytes become 18 UTF-8 bytes in each part.
+	part := "Content-Type: text/html; charset=windows-1252\r\nContent-Transfer-Encoding: 8bit\r\n\r\n" + strings.Repeat("\x80", 6)
+	_, err := Parse(archive(part, part), limits, IsHTML)
+	assert.ErrorIs(t, err, ErrExpandedLimit)
+
+	got, err := Parse(archive(part), limits, IsHTML)
+	require.NoError(t, err)
+	assert.Equal(t, int64(18), got.ExpandedBytes, "the text a provider reads is what counts")
+}

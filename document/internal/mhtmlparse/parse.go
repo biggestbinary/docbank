@@ -235,6 +235,11 @@ func (w *walker) part(part *multipart.Part, depth int) error {
 			return err
 		} else if err != nil {
 			leaf.Undecodable = true
+		} else {
+			// The text a provider reads is what the bounds count.
+			if written = int64(len(body)); written > remaining {
+				return ErrExpandedLimit
+			}
 		}
 	}
 	leaf.Size = written
