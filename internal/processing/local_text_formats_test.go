@@ -15,9 +15,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/document/localtext"
+	"go.kenn.io/docbank/document/media"
 	"go.kenn.io/docbank/document/media/mediatest"
+	"go.kenn.io/docbank/document/plaintext"
 	"go.kenn.io/docbank/document/renderpdf"
 	"go.kenn.io/docbank/internal/config"
+	"go.kenn.io/docbank/internal/retrieval"
 	"go.kenn.io/docbank/internal/store"
 )
 
@@ -157,6 +160,12 @@ func TestLocalTextIndexesEveryLocalFormat(t *testing.T) {
 			require.NoError(t, err)
 			require.ElementsMatch(t, tc.warnings, view.Build.Warnings)
 			require.ElementsMatch(t, tc.warnings, lexical.Results[0].Warnings, "search carries the rendition's warnings")
+			// A selected-media result cites its exact build, whatever the active head is.
+			byBuild, err := setup.Service.resultRenditionWarnings(t.Context(), retrieval.Result{
+				Document: retrieval.DocumentIdentity{ContentVersionID: node.CurrentVersionID},
+				Evidence: []retrieval.EvidenceReference{{BuildID: view.Build.ID}}}, processingHash("other-profile"))
+			require.NoError(t, err)
+			require.ElementsMatch(t, tc.warnings, byBuild)
 
 			window, err := setup.Service.RenditionTextWindow(t.Context(), RenditionWindowRequest{VaultUID: fixture.catalog.VaultID(),
 				NodeID: node.ID, ContentVersionID: node.CurrentVersionID, AttachmentID: view.Attachment.ID, MaxChars: 100})
@@ -188,4 +197,29 @@ func TestLocalTextDescriptorQualifiesTextCoverage(t *testing.T) {
 			require.Equal(t, document.CapabilityQualified, states[id], "%s text with office=%t", id, office)
 		}
 	}
+}
+
+// TestLocalTextAdmissionUsesThePerFormatCeiling shows planning refuses a source
+// the reader for its format would reject, while a PDF of that size stays admissible.
+func TestLocalTextAdmissionUsesThePerFormatCeiling(t *testing.T) {
+	t.Parallel()
+	fixture, setup := localTextFormatsFixture(t)
+	profile := setup.Service.profiles[config.LocalTextProfile]
+	large := bytes.Repeat([]byte("synthetic filler line\n"), (17<<20)/22+1)
+	require.Greater(t, int64(len(large)), int64(plaintext.MaxDocumentBytes))
+	admit := func(name, mime string, data []byte) media.CapabilityRecord {
+		written, err := fixture.blobs.WriteDetailedContext(t.Context(), bytes.NewReader(data))
+		require.NoError(t, err)
+		node, err := fixture.catalog.CreateFile(t.Context(), fixture.catalog.RootID(), name, written.Hash, written.Size, mime, processingBlobPhysical(t, written))
+		require.NoError(t, err)
+		version := store.ContentVersion{ID: node.CurrentVersionID, NodeID: node.ID, BlobHash: written.Hash, Size: written.Size, MimeType: mime}
+		record, err := inspectRenditionSource(t.Context(), fixture.blobs, node, version, profile, false)
+		require.NoError(t, err)
+		return record
+	}
+	oversized := admit("big.txt", "text/plain", large)
+	require.False(t, oversized.Eligible)
+	require.Equal(t, media.CapabilityReasonSourceBytes, oversized.Reason)
+	small := admit("small.txt", "text/plain", []byte("synthetic small text"))
+	require.True(t, small.Eligible, small.Reason)
 }

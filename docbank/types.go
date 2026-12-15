@@ -421,6 +421,8 @@ type EvidenceWindow struct {
 	EOF                   bool   `json:"eof"`
 	ResponseBytes         int    `json:"response_bytes"`
 	MediaType             string `json:"media_type"`
+	// Warnings are the rendition build's provenance and confidence tokens.
+	Warnings []string `json:"warnings,omitzero"`
 }
 
 type DocumentSourceFence struct {

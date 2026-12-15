@@ -138,6 +138,8 @@ type emlWalker struct {
 	ctx    context.Context
 	budget int
 	parts  int
+	// traversalLimit is set when depth or part bounds trip; it ends the message.
+	traversalLimit bool
 }
 
 func (w *emlWalker) entity(header textproto.MIMEHeader, body io.Reader, depth int) (string, error) {
@@ -145,10 +147,12 @@ func (w *emlWalker) entity(header textproto.MIMEHeader, body io.Reader, depth in
 		return "", err
 	}
 	if depth > emlMaxDepth {
+		w.traversalLimit = true
 		return "", errEMLLimit
 	}
 	w.parts++
 	if w.parts > emlMaxParts {
+		w.traversalLimit = true
 		return "", errEMLLimit
 	}
 	mediaType, params, err := mime.ParseMediaType(header.Get("Content-Type"))
@@ -159,7 +163,7 @@ func (w *emlWalker) entity(header textproto.MIMEHeader, body io.Reader, depth in
 		return "", nil
 	}
 	if strings.HasPrefix(mediaType, "multipart/") {
-		return w.multipart(mediaType, params["boundary"], body, depth)
+		return w.multipart(mediaType, params, body, depth)
 	}
 	if mediaType != "text/plain" && mediaType != "text/html" {
 		return "", nil
@@ -174,12 +178,17 @@ func (w *emlWalker) entity(header textproto.MIMEHeader, body io.Reader, depth in
 	return document.RenditionMarkdownFromHTML(raw, w.budget)
 }
 
-func (w *emlWalker) multipart(mediaType, boundary string, body io.Reader, depth int) (string, error) {
+func (w *emlWalker) multipart(mediaType string, params map[string]string, body io.Reader, depth int) (string, error) {
+	boundary := params["boundary"]
 	if boundary == "" {
 		return "", errors.New("multipart email has no boundary")
 	}
 	reader := multipart.NewReader(body, boundary)
-	var children []string
+	type child struct {
+		text, contentID string
+		err             error
+	}
+	var children []child
 	for {
 		part, err := reader.NextRawPart()
 		if errors.Is(err, io.EOF) {
@@ -189,20 +198,51 @@ func (w *emlWalker) multipart(mediaType, boundary string, body io.Reader, depth 
 			return "", err
 		}
 		text, err := w.entity(textproto.MIMEHeader(part.Header), part, depth+1)
-		if err != nil {
+		// Cancellation and the traversal bounds end the whole message.
+		if err != nil && (w.ctx.Err() != nil || w.traversalLimit) {
 			return "", err
 		}
-		if strings.TrimSpace(text) != "" {
-			children = append(children, text)
+		children = append(children, child{text: text, err: err,
+			contentID: strings.Trim(strings.TrimSpace(part.Header.Get("Content-Id")), "<>")})
+	}
+	switch mediaType {
+	case "multipart/alternative":
+		// Pick the richest readable alternative; a discarded one may be undecodable.
+		var firstErr error
+		for index := len(children) - 1; index >= 0; index-- {
+			if children[index].err == nil && strings.TrimSpace(children[index].text) != "" {
+				return children[index].text, nil
+			}
+			if firstErr == nil {
+				firstErr = children[index].err
+			}
+		}
+		return "", firstErr
+	case "multipart/related":
+		// The root is the start part, else the first; the rest are resources.
+		root := 0
+		if start := strings.Trim(params["start"], "<> "); start != "" {
+			for index, c := range children {
+				if c.contentID == start {
+					root = index
+				}
+			}
+		}
+		if len(children) == 0 {
+			return "", nil
+		}
+		return children[root].text, children[root].err
+	}
+	var texts []string
+	for _, c := range children {
+		if c.err != nil {
+			return "", c.err
+		}
+		if strings.TrimSpace(c.text) != "" {
+			texts = append(texts, c.text)
 		}
 	}
-	if len(children) == 0 {
-		return "", nil
-	}
-	if mediaType == "multipart/alternative" {
-		return children[len(children)-1], nil
-	}
-	return strings.Join(children, "\n\n"), nil
+	return strings.Join(texts, "\n\n"), nil
 }
 
 // decodeText undoes the transfer and character encodings, bounded by the budget.

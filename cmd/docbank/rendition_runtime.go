@@ -65,6 +65,25 @@ func (provider *configuredRenditionProvider) SupportsPDFPasswords() bool {
 	return provider.pdfPasswords
 }
 
+// SourceLimit forwards a composite provider's per-format source ceiling.
+func (provider *pdfTextPasswordsProvider) SourceLimit(mediaFamily, mediaType string) int64 {
+	return sourceLimit(provider.RenditionProvider, mediaFamily, mediaType)
+}
+
+// SourceLimit forwards a composite provider's per-format source ceiling.
+func (provider *configuredRenditionProvider) SourceLimit(mediaFamily, mediaType string) int64 {
+	return sourceLimit(provider.RenditionProvider, mediaFamily, mediaType)
+}
+
+func sourceLimit(inner document.RenditionProvider, mediaFamily, mediaType string) int64 {
+	if limiter, ok := inner.(interface {
+		SourceLimit(family, mediaType string) int64
+	}); ok {
+		return limiter.SourceLimit(mediaFamily, mediaType)
+	}
+	return 0
+}
+
 func (provider *pdfTextPasswordsProvider) PDFPasswords() ([]string, bool, error) {
 	passwords, supported, err := readPDFPasswords(provider.passwordFile)
 	if passwords == nil {

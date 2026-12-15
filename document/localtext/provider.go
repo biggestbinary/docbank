@@ -87,6 +87,8 @@ type Provider struct {
 type reader struct {
 	name     string
 	provider document.RenditionProvider
+	// limit is the largest source this reader accepts.
+	limit int64
 }
 
 // New builds the composite provider. A nil Office reader with OfficeEnabled
@@ -145,8 +147,8 @@ func buildReaders(profile Profile) ([]reader, error) {
 		return nil, err
 	}
 	readers := []reader{
-		{"plaintext", withoutMail{plain}}, {"eml", mail},
-		{"mhtml", web}, {"epub", book}, {"pdftext", pdf},
+		{"plaintext", withoutMail{plain}, plaintextMaxBytes}, {"eml", mail, emlMaxBytes},
+		{"mhtml", web, archiveMaxBytes}, {"epub", book, archiveMaxBytes}, {"pdftext", pdf, pdfMaxBytes},
 	}
 	switch {
 	case profile.Office != nil:
@@ -157,13 +159,13 @@ func buildReaders(profile Profile) ([]reader, error) {
 		if got := profile.Office.Descriptor(); got.Fingerprint != want.Fingerprint {
 			return nil, errors.New("localtext: Office reader does not use the expected limits")
 		}
-		readers = append(readers, reader{"renderpdf", profile.Office})
+		readers = append(readers, reader{"renderpdf", profile.Office, officeMaxBytes})
 	case profile.OfficeEnabled:
 		descriptor, err := renderpdf.ProviderDescriptor(DefaultOfficeProfile())
 		if err != nil {
 			return nil, err
 		}
-		readers = append(readers, reader{"renderpdf", unavailable{descriptor}})
+		readers = append(readers, reader{"renderpdf", unavailable{descriptor}, officeMaxBytes})
 	}
 	return readers, nil
 }
@@ -226,6 +228,16 @@ func (p *Provider) Render(
 	result.Receipt.PolicyFingerprint = p.descriptor.PolicyFingerprint
 	result.Receipt.AuthorizationFingerprint = fingerprint
 	return result, nil
+}
+
+// SourceLimit is the largest source the reader for a format accepts, or zero
+// when no reader handles the format. Admission uses it so a large file of a
+// small-limit format is refused before work queues.
+func (p *Provider) SourceLimit(mediaFamily, mediaType string) int64 {
+	if p == nil {
+		return 0
+	}
+	return p.readers[route{mediaFamily, mediaType}].limit
 }
 
 // PDFPasswords lets the daemon open encrypted PDFs for the PDF reader.

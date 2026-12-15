@@ -250,3 +250,39 @@ func TestQualifiedDescriptorsAreInTheManifest(t *testing.T) {
 		}
 	}
 }
+
+func TestEmailRendersTheRelatedRootAndSkipsUndecodableAlternatives(t *testing.T) {
+	t.Parallel()
+	p, err := New(Profile{})
+	require.NoError(t, err)
+	related := "From: a@example.test\r\nDate: Tue, 2 Jan 2024 03:04:05 -0700\r\nContent-Type: multipart/related; boundary=R; start=\"<root>\"\r\n\r\n" +
+		"--R\r\nContent-Type: text/plain\r\nContent-ID: <res>\r\n\r\nresource prose\r\n" +
+		"--R\r\nContent-Type: text/html\r\nContent-ID: <root>\r\n\r\n<p>root jasper body</p>\r\n--R--\r\n"
+	result, err := renderBytes(t, p, []byte(related), "r.eml", "mail", "message/rfc822")
+	require.NoError(t, err)
+	text := result.Evidence.Units[0].Text
+	assert.Contains(t, text, "jasper")
+	assert.NotContains(t, text, "resource prose")
+
+	alternative := "From: a@example.test\r\nDate: Tue, 2 Jan 2024 03:04:05 -0700\r\nContent-Type: multipart/alternative; boundary=A\r\n\r\n" +
+		"--A\r\nContent-Type: text/plain; charset=x-no-such-charset\r\n\r\nplain fallback\r\n" +
+		"--A\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>html onyx body</p>\r\n--A--\r\n"
+	result, err = renderBytes(t, p, []byte(alternative), "a.eml", "mail", "message/rfc822")
+	require.NoError(t, err)
+	assert.Contains(t, result.Evidence.Units[0].Text, "onyx")
+	reversed := strings.NewReplacer("x-no-such-charset", "utf-8", "plain fallback", "plain ruby body", "html onyx body", "html onyx body", "text/html; charset=utf-8", "text/html; charset=x-no-such-charset").Replace(alternative)
+	result, err = renderBytes(t, p, []byte(reversed), "b.eml", "mail", "message/rfc822")
+	require.NoError(t, err)
+	assert.Contains(t, result.Evidence.Units[0].Text, "ruby", "falls back when the preferred alternative cannot decode")
+}
+
+func TestSourceLimitFollowsTheReader(t *testing.T) {
+	t.Parallel()
+	p, err := New(Profile{Office: newOfficeStub(t)})
+	require.NoError(t, err)
+	assert.Equal(t, plaintextMaxBytes, p.SourceLimit("text", "text/plain"))
+	assert.Equal(t, pdfMaxBytes, p.SourceLimit("pdf", "application/pdf"))
+	assert.Equal(t, emlMaxBytes, p.SourceLimit("mail", "message/rfc822"))
+	assert.Equal(t, officeMaxBytes, p.SourceLimit("word", "application/msword"))
+	assert.Zero(t, p.SourceLimit("image", "image/png"))
+}
