@@ -74,6 +74,9 @@ var baseQualifications = []FormatQualification{
 	{CatalogID: "json", Capability: FormatCapabilityDetect, Evidence: documentDetectionEvidence, ImplementationID: documentDetectionID, InputKind: FormatInputOriginalFile},
 	{CatalogID: "jsonl", Capability: FormatCapabilityDetect, Evidence: documentDetectionEvidence, ImplementationID: documentDetectionID, InputKind: FormatInputOriginalFile},
 	{CatalogID: "latex", Capability: FormatCapabilityDetect, Evidence: documentDetectionEvidence, ImplementationID: documentDetectionID, InputKind: FormatInputOriginalFile},
+	{CatalogID: "mhtml", Capability: FormatCapabilityDetect, Evidence: documentDetectionEvidence, ImplementationID: documentDetectionID, InputKind: FormatInputOriginalFile},
+	{CatalogID: "mhtml", Capability: FormatCapabilityMetadata, Evidence: "TestExtractSourceMetadataFromSyntheticMHTML", ImplementationID: sourceMetadataExtractorID, InputKind: FormatInputOriginalFile},
+	{CatalogID: "mhtml", Capability: FormatCapabilityText, Evidence: "TestProviderExtractsSanitizedMarkdownWithoutFetching", DescriptorFingerprint: "78acac0a8d1af68255e8551933231ea688686d257b195e9fd66dc0fca1b44830", InputKind: FormatInputOriginalFile},
 	{CatalogID: "mp3", Capability: FormatCapabilityMetadata, Evidence: "TestExtractID3TextEncodingsAndFrameBoundary", ImplementationID: sourceMetadataExtractorID, InputKind: FormatInputOriginalFile},
 	{CatalogID: "mp4", Capability: FormatCapabilityDetect, Evidence: "TestDetectBytesRecognizesSupportedContainers", ImplementationID: mediaDetectionID, InputKind: FormatInputOriginalFile},
 	{CatalogID: "mp4", Capability: FormatCapabilityMetadata, Evidence: "TestExtractSourceMetadataReadsMP4CreationTime", ImplementationID: sourceMetadataExtractorID, InputKind: FormatInputOriginalFile},
@@ -94,7 +97,7 @@ var baseQualifications = []FormatQualification{
 
 var retainedCatalogIDs = []string{
 	"7z", "calendar", "csv", "doc", "docx", "dwf", "dwg", "dxf", "eml", "epub", "flac", "gif", "go",
-	"gzip", "html", "javascript", "jpeg", "json", "jsonl", "jsonl-alias", "latex", "m4a", "markdown", "mov",
+	"gzip", "html", "javascript", "jpeg", "json", "jsonl", "jsonl-alias", "latex", "m4a", "markdown", "mhtml", "mov",
 	"mp3", "mp4", "msg", "numbers", "ods", "odt", "ogg", "pdf", "png", "ppt", "pptx", "python", "rar",
 	"rst", "rtf", "svg", "tar", "tiff", "txt", "wav", "webm", "webp", "xhtml", "xls", "xlsx", "xml",
 	"yaml", "zip",

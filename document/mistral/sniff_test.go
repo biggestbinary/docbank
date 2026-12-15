@@ -55,6 +55,7 @@ func TestDetectFormatRecognizesBoundedDocumentFamilies(t *testing.T) {
 		{name: "XML", content: []byte(`<root><value>42</value></root>`), mediaType: "application/xml", wantID: "xml"},
 		{name: "YAML", content: []byte("---\nalpha: 42\n"), mediaType: "application/yaml", wantID: "yaml"},
 		{name: "LaTeX", content: []byte(`\documentclass{article}\begin{document}x\end{document}`), mediaType: "application/x-tex", wantID: "latex"},
+		{name: "MHTML", content: []byte("MIME-Version: 1.0\r\nContent-Type: multipart/related; type=\"text/html\"; boundary=\"B1\"\r\n\r\n--B1\r\nContent-Type: text/html\r\n\r\n<p>synthetic</p>\r\n--B1--\r\n"), mediaType: "multipart/related", wantID: "mhtml"},
 		{name: "EML", content: []byte("From: sender@example.test\r\nDate: Thu, 13 Aug 2026 00:00:00 +0000\r\nSubject: Synthetic\r\n\r\nBody"), mediaType: "message/rfc822", wantID: "eml"},
 	}
 	for _, test := range tests {
@@ -69,6 +70,32 @@ func TestDetectFormatRecognizesBoundedDocumentFamilies(t *testing.T) {
 				InputKind:        canonical.FormatInputOriginalFile,
 			})
 			assert.True(t, qualified, "executed document detector format %s is absent from the qualification manifest", test.wantID)
+		})
+	}
+}
+
+func TestDetectFormatSeparatesLegacyDocFromMHTML(t *testing.T) {
+	mhtml := []byte("MIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=B1\r\n\r\n--B1\r\nContent-Type: text/html\r\n\r\n<p>synthetic</p>\r\n--B1--\r\n")
+	compound := compoundDocument(t, "WordDocument")
+	for _, test := range []struct {
+		name      string
+		content   []byte
+		mediaType string
+		wantID    string
+	}{
+		{"OLE2 doc is doc", compound, "application/msword", "doc"},
+		{"MHTML is mhtml", mhtml, "multipart/related", "mhtml"},
+		{"OLE2 doc is not MHTML", compound, "multipart/related", ""},
+		{"MHTML is not a Word document", mhtml, "application/msword", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			format, err := DetectFormat(bytes.NewReader(test.content), int64(len(test.content)), test.mediaType)
+			if test.wantID == "" {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, test.wantID, format.ID)
 		})
 	}
 }

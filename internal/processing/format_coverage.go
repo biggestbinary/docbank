@@ -1,6 +1,8 @@
 package processing
 
 import (
+	"slices"
+
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/document/coverage"
 	"go.kenn.io/docbank/internal/canonical"
@@ -30,6 +32,9 @@ func ComputeFormatCoverage(bound []document.RenditionDescriptor, extractorID str
 		}
 	}
 	for _, format := range document.FormatMetadataCatalog() {
+		if slices.ContainsFunc(sources.Metadata, func(c coverage.MetadataCapability) bool { return c.CatalogID == format.ID }) {
+			continue // A fixture-qualified extractor outranks the family default.
+		}
 		switch {
 		case format.Family == "text", format.Family == "structured", format.Family == "source",
 			format.Family == "archive", format.MediaType == "text/csv":

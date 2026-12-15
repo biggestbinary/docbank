@@ -30,6 +30,7 @@ import (
 
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/document/internal/formatdetect"
+	"go.kenn.io/docbank/document/internal/mhtmlparse"
 )
 
 const (
@@ -194,8 +195,14 @@ func InspectCapability(ctx context.Context, reader io.Reader, policy InspectionP
 		return CapabilityRecord{}, errors.New("media: source SHA-256 does not match declaration")
 	}
 
+	if isLegacyDocMHTML(ext, baseType, data) {
+		// A web archive saved under a Word name carries no compound-file magic.
+		baseType = mhtmlparse.MediaType
+	}
 	record := CapabilityRecord{Eligible: false, Reason: CapabilityReasonUnsupported}
 	switch {
+	case baseType == mhtmlparse.MediaType:
+		record = inspectMHTML(data, ext, baseType, policy)
 	case isTextFamily(ext, baseType):
 		record = inspectText(data, ext, baseType, policy)
 	case isZIPFamily(ext, baseType, data):
@@ -395,11 +402,7 @@ func inspectText(data []byte, ext, mediaType string, policy InspectionPolicy) Ca
 		record.Reason = CapabilityReasonMalformed
 		return record
 	}
-	record.Measurements.Characters = int64(utf8.RuneCount(data))
-	record.Measurements.TextLines = int64(bytes.Count(data, []byte{'\n'}))
-	if len(data) != 0 && data[len(data)-1] != '\n' {
-		record.Measurements.TextLines++
-	}
+	countTextMeasurements(data, &record.Measurements)
 	switch mediaType {
 	case "text/csv":
 		csvReader := csv.NewReader(bytes.NewReader(data))
@@ -424,6 +427,12 @@ func inspectText(data []byte, ext, mediaType string, policy InspectionPolicy) Ca
 	case "application/json", "application/xml", "message/rfc822":
 		record.Measurements.Records = 1
 	}
+	if mediaType == "message/rfc822" {
+		if reason := measureMIMETree(data, policy, &record.Measurements); reason != "" {
+			record.Reason = reason
+			return record
+		}
+	}
 	if mediaType == "application/xml" {
 		external, err := inspectXML(data, &record.Measurements, xmlMeasureNone, "")
 		if err != nil {
@@ -438,6 +447,82 @@ func inspectText(data []byte, ext, mediaType string, policy InspectionPolicy) Ca
 	if record.Measurements.TextLines > policy.MaxTextLines ||
 		record.Measurements.Characters > policy.MaxCharacters ||
 		(policy.MaxRecords > 0 && record.Measurements.Records > policy.MaxRecords) {
+		record.Reason = CapabilityReasonSemanticUnits
+		return record
+	}
+	record.Eligible, record.Reason = true, CapabilityReasonEligible
+	return record
+}
+
+// isLegacyDocMHTML reports a .doc file declared as Word whose bytes are an
+// RFC 2557 archive. Real Word files start with the compound-file magic.
+func isLegacyDocMHTML(ext, baseType string, data []byte) bool {
+	return ext == ".doc" && baseType == "application/msword" &&
+		mhtmlparse.LooksLike(data[:min(len(data), 16<<10)], true)
+}
+
+// mhtmlLimits bounds a MIME tree walk by the inspection policy.
+func mhtmlLimits(policy InspectionPolicy) mhtmlparse.Limits {
+	limits := formatdetect.MHTMLLimits()
+	limits.MaxParts = int(min(policy.MaxEntries, int64(limits.MaxParts)))
+	limits.MaxPartBytes = min(policy.MaxEntryBytes, limits.MaxPartBytes)
+	limits.MaxExpandedBytes = min(policy.MaxExpandedBytes, limits.MaxExpandedBytes)
+	return limits
+}
+
+func mimeTreeReason(err error) CapabilityReason {
+	switch {
+	case errors.Is(err, mhtmlparse.ErrPartLimit):
+		return CapabilityReasonEntryCount
+	case errors.Is(err, mhtmlparse.ErrByteLimit):
+		return CapabilityReasonEntryBytes
+	case errors.Is(err, mhtmlparse.ErrExpandedLimit):
+		return CapabilityReasonExpandedBytes
+	case errors.Is(err, mhtmlparse.ErrDepthLimit):
+		return CapabilityReasonNestedContainer
+	default:
+		return CapabilityReasonMalformed
+	}
+}
+
+func countTextMeasurements(data []byte, measurements *CapabilityMeasurements) {
+	measurements.Characters = int64(utf8.RuneCount(data))
+	measurements.TextLines = int64(bytes.Count(data, []byte{'\n'}))
+	if len(data) != 0 && data[len(data)-1] != '\n' {
+		measurements.TextLines++
+	}
+}
+
+// measureMIMETree counts the leaf parts of a multipart message and the bytes
+// they decode to, so a message cannot hide an unbounded expansion. A message
+// without a multipart body has nothing to count.
+func measureMIMETree(data []byte, policy InspectionPolicy, measurements *CapabilityMeasurements) CapabilityReason {
+	tree, err := mhtmlparse.Measure(data, mhtmlLimits(policy))
+	if err != nil {
+		return mimeTreeReason(err)
+	}
+	measurements.Entries = int64(len(tree.Parts))
+	measurements.ExpandedBytes = tree.ExpandedBytes
+	measurements.MaxEntryBytes = tree.MaxPartBytes
+	return ""
+}
+
+// inspectMHTML bounds an RFC 2557 archive by part count, decoded bytes and
+// text size. External references are not refused: the extractor never fetches
+// or renders them.
+func inspectMHTML(data []byte, ext, mediaType string, policy InspectionPolicy) CapabilityRecord {
+	record := CapabilityRecord{MediaFamily: "text", MediaType: mediaType, Format: strings.TrimPrefix(ext, ".")}
+	archive, err := mhtmlparse.Parse(data, mhtmlLimits(policy), nil)
+	if err != nil {
+		record.Reason = mimeTreeReason(err)
+		return record
+	}
+	record.Measurements.Entries = int64(len(archive.Parts))
+	record.Measurements.ExpandedBytes = archive.ExpandedBytes
+	record.Measurements.MaxEntryBytes = archive.MaxPartBytes
+	record.Measurements.Records = 1
+	countTextMeasurements(data, &record.Measurements)
+	if record.Measurements.TextLines > policy.MaxTextLines || record.Measurements.Characters > policy.MaxCharacters {
 		record.Reason = CapabilityReasonSemanticUnits
 		return record
 	}
@@ -2255,7 +2340,7 @@ func filenameAllowsFormat(extension, format string) bool {
 		"markdown": {".md", ".markdown"}, "rst": {".rst"}, "latex": {".tex", ".latex"},
 		"json": {".json"}, "jsonl": {".jsonl", ".ndjson"}, "xml": {".xml"},
 		"yaml": {".yaml", ".yml"}, "go": {".go"}, "python": {".py"},
-		"javascript": {".js", ".mjs", ".cjs"}, "eml": {".eml"},
+		"javascript": {".js", ".mjs", ".cjs"}, "eml": {".eml"}, "mhtml": {".mht", ".mhtml", ".doc"},
 	}
 	return slices.Contains(allowed[format], extension)
 }

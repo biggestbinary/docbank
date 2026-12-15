@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/document/docling"
 	"go.kenn.io/docbank/document/epub"
+	"go.kenn.io/docbank/document/mhtml"
 	"go.kenn.io/docbank/document/mistral"
 	"go.kenn.io/docbank/document/pdftext"
 	"go.kenn.io/docbank/document/plaintext"
@@ -26,6 +27,7 @@ import (
 const (
 	plaintextRenditionAdapter = "docbank-plaintext-rendition/v1"
 	epubRenditionAdapter      = "docbank-epub-rendition/v1"
+	mhtmlRenditionAdapter     = "docbank-mhtml-rendition/v1"
 )
 
 type renditionProviderInputs struct {
@@ -161,6 +163,8 @@ func configureRenditionProviders(cfg config.Config) (
 			provider, err = pdftext.New(pdftext.Profile{MaxDocumentBytes: configured.MaxDocumentBytes, MaxPages: int64(configured.MaxUnits)})
 		case epubRenditionAdapter:
 			provider, err = epub.New(epub.Profile{MaxDocumentBytes: configured.MaxDocumentBytes, MaxUnits: int64(configured.MaxUnits)})
+		case mhtmlRenditionAdapter:
+			provider, err = mhtml.New(mhtml.Profile{MaxDocumentBytes: configured.MaxDocumentBytes, MaxUnits: int64(configured.MaxUnits)})
 		case vision.AdapterContract, vision.UnderstandingAdapterContract:
 			provider, disclosures[name], err = configureVision(cfg, name, registered)
 		case config.DoclingASRAdapterContract, config.DoclingASRM4AAdapterContract, config.DoclingASRVideoAdapterContract, config.DoclingASRQuickTimeAdapterContract, config.DoclingDocumentAdapterContract, config.MistralOCRAdapterContract, document.WorkerDocumentAdapter, document.WorkerASRAdapter:
@@ -177,7 +181,7 @@ func configureRenditionProviders(cfg config.Config) (
 		if configured.AdapterContract == pdftext.AdapterContract {
 			provider = &pdfTextPasswordsProvider{RenditionProvider: provider, passwordFile: cfg.Media.PDFPasswordsFile}
 		}
-		if configured.AdapterContract == plaintextRenditionAdapter || configured.AdapterContract == epubRenditionAdapter || configured.AdapterContract == pdftext.AdapterContract {
+		if configured.AdapterContract == plaintextRenditionAdapter || configured.AdapterContract == epubRenditionAdapter || configured.AdapterContract == mhtmlRenditionAdapter || configured.AdapterContract == pdftext.AdapterContract {
 			descriptor := provider.Descriptor()
 			if descriptor.ID != configured.DescriptorID || descriptor.Fingerprint != configured.DescriptorFingerprint ||
 				string(descriptor.TrustBoundary) != configured.TrustBoundary {

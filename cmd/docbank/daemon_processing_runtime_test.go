@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/document/docling"
 	"go.kenn.io/docbank/document/epub"
+	"go.kenn.io/docbank/document/mhtml"
 	"go.kenn.io/docbank/document/plaintext"
 	"go.kenn.io/docbank/document/vision"
 	"go.kenn.io/docbank/internal/api"
@@ -451,6 +452,110 @@ func epubRuntimeConfig(t *testing.T, maxBytes int64, maxUnits int) config.Config
 	delete(cfg.ProcessingProfiles, "private-text")
 	cfg.ProcessingProfiles["epub"] = processingProfile
 	return cfg
+}
+
+func mhtmlRuntimeConfig(t *testing.T, maxBytes int64, maxUnits int) config.Config {
+	t.Helper()
+	provider, err := mhtml.New(mhtml.Profile{MaxDocumentBytes: maxBytes, MaxUnits: int64(maxUnits)})
+	require.NoError(t, err)
+	cfg := plaintextProcessingConfig(provider.Descriptor().Fingerprint)
+	profile := cfg.RenditionProfiles["plaintext"]
+	profile.AdapterContract = mhtmlRenditionAdapter
+	profile.DescriptorID = provider.Descriptor().ID
+	profile.MaxDocumentBytes, profile.MaxUnits = maxBytes, maxUnits
+	delete(cfg.RenditionProfiles, "plaintext")
+	cfg.RenditionProfiles["mhtml"] = profile
+	processingProfile := cfg.ProcessingProfiles["private-text"]
+	processingProfile.Rendition = "mhtml"
+	delete(cfg.ProcessingProfiles, "private-text")
+	cfg.ProcessingProfiles["mhtml"] = processingProfile
+	return cfg
+}
+
+func TestMHTMLRuntimeDescriptorAndLimits(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		change func(*config.RenditionProfileConfig)
+		want   string
+	}{
+		{"configured", func(*config.RenditionProfileConfig) {}, ""},
+		{"stale fingerprint", func(p *config.RenditionProfileConfig) { p.DescriptorFingerprint = strings.Repeat("0", 64) }, "descriptor differs"},
+		{"wrong provider", func(p *config.RenditionProfileConfig) { p.DescriptorID = "epub.in-process-v1" }, "descriptor differs"},
+		{"changed unit limit", func(p *config.RenditionProfileConfig) { p.MaxUnits++ }, "descriptor differs"},
+		{"above 500 MiB", func(p *config.RenditionProfileConfig) { p.MaxDocumentBytes = 500<<20 + 1 }, "max document bytes"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cfg := mhtmlRuntimeConfig(t, 16<<20, 100)
+			profile := cfg.RenditionProfiles["mhtml"]
+			test.change(&profile)
+			cfg.RenditionProfiles["mhtml"] = profile
+			require.NoError(t, cfg.Validate())
+			profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+			if test.want != "" {
+				require.ErrorContains(t, err, test.want)
+				return
+			}
+			require.NoError(t, err)
+			expected, err := mhtml.New(mhtml.Profile{MaxDocumentBytes: 16 << 20, MaxUnits: 100})
+			require.NoError(t, err)
+			require.Equal(t, expected.Descriptor(), profiles["mhtml"].RenditionProvider.Descriptor())
+		})
+	}
+}
+
+func TestDaemonProcessesWebArchivesIncludingDocNamedExports(t *testing.T) {
+	archive := "Date: Mon, 01 Jan 2024 00:00:00 +0000\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related; type=\"text/html\"; boundary=\"----=_Part_1\"\r\n\r\n" +
+		"------=_Part_1\r\nContent-Type: text/html; charset=utf-8\r\nContent-Location: https://example.test/page\r\n\r\n" +
+		"<html><head><script>var hidden = 1;</script></head><body><p>needle archive text</p><img src=\"https://example.test/pixel.gif\"><img src=\"cid:a@example.test\" alt=\"inline\"></body></html>\r\n" +
+		"------=_Part_1\r\nContent-Type: image/gif\r\nContent-Transfer-Encoding: base64\r\nContent-ID: <a@example.test>\r\n\r\nR0lGODlhAQABAAAAACw=\r\n------=_Part_1--\r\n"
+	for _, filename := range []string{"page.mhtml", "page.mht", "export.doc"} {
+		t.Run(filename, func(t *testing.T) {
+			cfg := mhtmlRuntimeConfig(t, 16<<20, 100)
+			profile := cfg.RenditionProfiles["mhtml"]
+			profile.DiscloseFilename = true
+			cfg.RenditionProfiles["mhtml"] = profile
+			require.NoError(t, cfg.Validate())
+			cfg.Server.APIKey = "synthetic-mhtml-runtime-key"
+			root := t.TempDir()
+			require.NoError(t, writeDaemonASRConfig(root, cfg))
+			t.Setenv("DOCBANK_HOME", root)
+			startServe(t)
+			runtime := waitForDaemon(t, root)
+			daemon := daemonconn.New("http://"+runtime.Address, cfg.Server.APIKey)
+			t.Cleanup(func() { require.NoError(t, daemon.Close()) })
+			path := filepath.Join(t.TempDir(), filename)
+			require.NoError(t, os.WriteFile(path, []byte(archive), 0o600))
+			_, err := runCLI(t, "add", path, "--dest", "/pages")
+			require.NoError(t, err)
+			node, err := daemon.API().ResolvePath(t.Context(), &apiclient.ResolvePathRequestOptions{Query: &apiclient.ResolvePathQuery{Path: "/pages/" + filename}})
+			require.NoError(t, err)
+			selector := api.ProcessingSelector{NodeID: node.ID, ContentVersionID: node.CurrentVersionID, Profile: "mhtml"}
+			plan, err := daemon.API().PlanDocumentProcessing(t.Context(), &apiclient.PlanDocumentProcessingRequestOptions{Body: &api.ProcessingPlanRequest{Selector: selector}})
+			require.NoError(t, err)
+			require.Equal(t, "local_process", plan.Flow[0].TrustBoundary)
+			require.Equal(t, "mhtml.in-process-v1", plan.Flow[0].RuntimeDisclosure.UltimateProcessor)
+			job, err := daemon.StartProcessing(t.Context(), api.StartProcessingRequest{Selector: selector, PlanFingerprint: plan.Fingerprint, Consent: true}, plan.ProfileFingerprint)
+			require.NoError(t, err)
+			status, err := daemon.ProcessingStatus(t.Context(), job.ID)
+			require.NoError(t, err)
+			require.Equal(t, "completed", status.State, "%+v", status)
+			stream, err := daemon.RenditionForSelector(t.Context(), selector, 1<<20)
+			require.NoError(t, err)
+			var body bytes.Buffer
+			_, err = stream.CopyVerified(&body)
+			require.NoError(t, err)
+			require.NoError(t, stream.Close())
+			require.Contains(t, body.String(), "needle archive text")
+			require.NotContains(t, body.String(), "hidden")
+			require.NotContains(t, body.String(), "pixel.gif")
+			search, err := daemon.SearchDocuments(t.Context(), api.DocumentSearchRequest{
+				Query: "needle", Mode: "lexical", Profile: "mhtml", Limit: 10,
+				Fence: api.DocumentSourceFence{VaultUID: plan.VaultUID, ContentVersionIDs: []string{selector.ContentVersionID}},
+			})
+			require.NoError(t, err)
+			require.Len(t, search.Results, 1)
+		})
+	}
 }
 
 func TestEPUBRuntimeDescriptorAndLimits(t *testing.T) {
