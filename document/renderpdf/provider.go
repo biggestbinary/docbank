@@ -166,6 +166,7 @@ func (p *Provider) Render(
 		Descriptor: p.descriptor, Authorization: authorization, SourceSHA256: metadata.SHA256,
 		UploadSHA256: metadata.SHA256, OperationID: "renderpdf-" + authorization.RenditionRequestFingerprint,
 		StartedAt: started, CompletedAt: time.Now().UTC(), Warnings: []string{WarningConvertedFormat},
+		Conversion: conversionRecord(converted.Receipt()),
 		Usage: document.RenditionUsage{Requests: 1, InputBytes: int64(len(source)), OutputBytes: int64(written), Units: pages},
 	})
 	if err != nil {
@@ -236,6 +237,17 @@ func (p *Provider) extract(
 		evidence.Omissions = omissions
 	}
 	return evidence, written, nil
+}
+
+// conversionRecord copies the converter's receipt into the bounded record the
+// rendition receipt retains.
+func conversionRecord(receipt Receipt) *document.RenditionConversionV1 {
+	return &document.RenditionConversionV1{
+		SourceFormat: receipt.SourceFormat, ConverterVersion: receipt.ConverterVersion,
+		PolicyFingerprint: receipt.PolicyFingerprint, RuntimeIdentity: receipt.RuntimeIdentity,
+		RunnerIdentity: receipt.RunnerIdentity, NormalizedSHA256: receipt.NormalizedSHA256,
+		PDFSHA256: receipt.PDFSHA256, PDFBytes: receipt.PDFBytes, Pages: int64(receipt.Pages),
+	}
 }
 
 func rejected(message string) error {

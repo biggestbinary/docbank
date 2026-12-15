@@ -828,7 +828,7 @@ text to decide whether to retry.
 ## Convert office files locally to PDF
 
 Use `document/renderpdf` when your application needs a local PDF derived from
-DOCX, DOCM, DOC, ODT, RTF, PPT, PPTX, ODP, XLS, XLSX, ODS, VSD, or VSDX. Using
+DOCX, DOCM, DOC, ODT, RTF, PPT, ODP, XLS, XLSX, ODS, VSD, or VSDX. Using
 an operator-pinned LibreOffice executable, the converter first writes FODT, FODP, FODS, or FODG inside
 the Linux sandbox, checks the normalized XML for external or active content,
 and then renders only admitted bytes to PDF.
@@ -898,7 +898,7 @@ if err != nil {
 // Keep receipt with pdfSource before a later caller authorizes upload.
 ```
 
-The DOCX, DOCM, DOC, ODT, and RTF profiles emit FODT. The PPT, PPTX, and ODP
+The DOCX, DOCM, DOC, ODT, and RTF profiles emit FODT. The PPT and ODP
 profiles emit FODP. The XLS, ODS, and XLSX profiles emit FODS. The VSD and VSDX
 profiles emit FODG through Draw. A DOCM file's macro project is never executed
 and never reaches the PDF stage. Normalization strips unsafe external and active constructs

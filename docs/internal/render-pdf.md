@@ -13,8 +13,8 @@ format restrictions and the XML token limit, including embedded image data.
 ## Conversion stages
 
 The converter reads the source once, checks its declared size and SHA-256, and
-detects its real format. Thirteen profiles normalize Writer sources (DOCX, DOC,
-DOCM, ODT, RTF) to FODT, presentations (PPT, PPTX, ODP) to FODP, spreadsheets
+detects its real format. Twelve profiles normalize Writer sources (DOCX, DOC,
+DOCM, ODT, RTF) to FODT, presentations (PPT, ODP) to FODP, spreadsheets
 (XLS, XLSX, ODS) to FODS, and Visio drawings (VSD, VSDX) to FODG. DOCX keeps its
 OOXML warm-up; the other profiles use a trusted flat ODF warm-up for their
 family. Macro code in a DOCM file never reaches the PDF stage: the flat ODF scan
@@ -85,7 +85,7 @@ The receipt records provenance. It grants no upload permission. A later caller
 must perform its own capability, consent, and upload authorization checks.
 
 The Mistral adapter is one such caller. When its `PolicyConfig.RenderPDF` is
-configured, an authorization for any of the thirteen profiles uses the manifest's
+configured, an authorization for any of the eight original profiles uses the manifest's
 PDF request authority, then `renderpdf.Convert` produces one counted PDF before
 provider egress. Mistral checks the generated PDF against its own byte and page
 limits, keeps that PDF for retries, and returns the original family and source

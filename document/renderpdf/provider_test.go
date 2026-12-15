@@ -60,7 +60,17 @@ func TestProviderWordKeepsPageUnits(t *testing.T) {
 		assert.Equal(t, int64(index+1), unit.Locator.Start)
 		assert.Contains(t, unit.Text, "synthetic")
 	}
-	assert.Contains(t, result.Receipt.Warnings, document.RenditionWarningV1{Code: WarningConvertedFormat}.Code)
+	assert.Contains(t, result.Receipt.Warnings, WarningConvertedFormat)
+	// The receipt names the exact conversion, so retained text traces to it.
+	conversion := result.Receipt.Conversion
+	require.NotNil(t, conversion)
+	assert.Equal(t, "doc", conversion.SourceFormat)
+	assert.Equal(t, ConverterVersion, conversion.ConverterVersion)
+	assert.Equal(t, int64(3), conversion.Pages)
+	assert.Equal(t, testRunnerIdentity, conversion.RunnerIdentity)
+	assert.Equal(t, provider.runtime.Policy().Fingerprint(), conversion.PolicyFingerprint)
+	assert.Equal(t, digest(runner.pdf), conversion.PDFSHA256)
+	assert.Equal(t, digest(flatODF(FlatTextKind, "<p/>")), conversion.NormalizedSHA256)
 }
 
 // PDF pages do not name slides, sheets or drawing pages, so those families
