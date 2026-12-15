@@ -2,6 +2,8 @@ package retrieval
 
 import (
 	"errors"
+	"fmt"
+	"math"
 
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/document/embedding"
@@ -171,6 +173,37 @@ const (
 	DegradationExpansionDegraded     Degradation = "query_expansion_degraded"
 	DegradationRerankingDegraded     Degradation = "reranking_degraded"
 )
+
+// DegradationFor names why a semantic or hybrid request ran as keyword search.
+// Every search path derives the label here so document and media search agree.
+// The built-in index rebuilding explains only a hybrid request, because a
+// semantic request is refused while it builds. Auto and lexical requests are
+// keyword searches by definition and never degrade.
+func DegradationFor(requested, actual Mode, building bool) Degradation {
+	if requested != ModeSemantic && requested != ModeHybrid || actual != ModeLexical && actual != ModeAuto {
+		return DegradationNone
+	}
+	if building && requested == ModeHybrid {
+		return DegradationSemanticIndexBuilding
+	}
+	return DegradationSemanticUnavailable
+}
+
+// ValidateMinSimilarity checks a similarity floor against the requested mode.
+// Only semantic and hybrid searches have a vector lane to floor. Callers on
+// every boundary share it so one request fails with one message.
+func ValidateMinSimilarity(mode Mode, floor *float64) error {
+	if floor == nil {
+		return nil
+	}
+	if mode != ModeSemantic && mode != ModeHybrid {
+		return fmt.Errorf("%w: min_similarity requires semantic or hybrid mode", ErrInvalidSearchRequest)
+	}
+	if math.IsNaN(*floor) || math.IsInf(*floor, 0) {
+		return fmt.Errorf("%w: min_similarity must be a finite number", ErrInvalidSearchRequest)
+	}
+	return nil
+}
 
 type TraceCode string
 

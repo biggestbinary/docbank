@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -796,4 +797,68 @@ func TestMergeVariantReportsKeepsTheBestRawScorePerLane(t *testing.T) {
 	assert.InDelta(t, 3.0, *merged.Results[0].LexicalScore, 1e-12)
 	require.NotNil(t, merged.Results[0].SemanticScore)
 	assert.InDelta(t, 0.4, *merged.Results[0].SemanticScore, 1e-12)
+}
+
+func TestValidateMinSimilarity(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name  string
+		mode  Mode
+		floor *float64
+		want  string
+	}{
+		{"no floor in any mode", ModeLexical, nil, ""},
+		{"semantic floor", ModeSemantic, new(0.4), ""},
+		{"hybrid floor", ModeHybrid, new(-1.0), ""},
+		{"lexical floor", ModeLexical, new(0.4), "min_similarity requires semantic or hybrid mode"},
+		{"auto floor", ModeAuto, new(0.4), "min_similarity requires semantic or hybrid mode"},
+		{"empty mode floor", "", new(0.4), "min_similarity requires semantic or hybrid mode"},
+		{"NaN floor", ModeHybrid, new(math.NaN()), "min_similarity must be a finite number"},
+		{"infinite floor", ModeSemantic, new(math.Inf(1)), "min_similarity must be a finite number"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := ValidateMinSimilarity(test.mode, test.floor)
+			if test.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, ErrInvalidSearchRequest)
+			require.ErrorContains(t, err, test.want)
+		})
+	}
+}
+
+func TestSearcherRejectsMinVectorScoreOutsideVectorModes(t *testing.T) {
+	t.Parallel()
+	searcher, _, _, _ := retrievalSearcherFixture(t, true, 1)
+	for _, mode := range []Mode{ModeLexical, ModeAuto, ""} {
+		_, err := searcher.Search(t.Context(), Query{Text: "query", Mode: mode, Limit: 5, MinVectorScore: new(0.4)})
+		require.ErrorIs(t, err, ErrInvalidSearchRequest, "mode %q", mode)
+	}
+	_, err := searcher.Search(t.Context(), Query{Text: "query", Mode: ModeHybrid, Limit: 5, MinVectorScore: new(math.NaN())})
+	require.ErrorIs(t, err, ErrInvalidSearchRequest)
+}
+
+func TestDegradationFor(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name              string
+		requested, actual Mode
+		building          bool
+		want              Degradation
+	}{
+		{"hybrid ran as asked", ModeHybrid, ModeHybrid, false, DegradationNone},
+		{"hybrid ran as asked while building", ModeHybrid, ModeHybrid, true, DegradationNone},
+		{"semantic ran as asked", ModeSemantic, ModeSemantic, false, DegradationNone},
+		{"hybrid without a binding", ModeHybrid, ModeLexical, false, DegradationSemanticUnavailable},
+		{"semantic without a binding", ModeSemantic, ModeLexical, false, DegradationSemanticUnavailable},
+		{"hybrid while the index builds", ModeHybrid, ModeLexical, true, DegradationSemanticIndexBuilding},
+		{"semantic while the index builds", ModeSemantic, ModeLexical, true, DegradationSemanticUnavailable},
+		{"auto is keyword by definition", ModeAuto, ModeLexical, true, DegradationNone},
+		{"lexical is keyword by definition", ModeLexical, ModeLexical, false, DegradationNone},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			require.Equal(t, test.want, DegradationFor(test.requested, test.actual, test.building))
+		})
+	}
 }

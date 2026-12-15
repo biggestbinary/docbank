@@ -225,6 +225,13 @@ var backendSuites = []backendSuite{
 			t.Helper()
 			checkSearchExplainedLexicalCandidatesReportsRawScores(t, newPostgresQueryStore)
 		}},
+		{"SearchPageNameHitsAlwaysCarryTheirScore", func(t *testing.T) {
+			t.Helper()
+			checkSearchPageNameHitsAlwaysCarryTheirScore(t, newTestStore)
+		}, func(t *testing.T) {
+			t.Helper()
+			checkSearchPageNameHitsAlwaysCarryTheirScore(t, newPostgresQueryStore)
+		}},
 		{"SearchExplainedContentPathsFollowRankAndMoves", func(t *testing.T) {
 			t.Helper()
 			checkSearchExplainedContentPathsFollowRankAndMoves(t, newTestStore)
