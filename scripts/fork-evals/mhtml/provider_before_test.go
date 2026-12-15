@@ -1,4 +1,4 @@
-//go:build mhtml_eval_before
+//go:build docbank_eval && mhtml_eval_before
 
 package mhtmleval
 

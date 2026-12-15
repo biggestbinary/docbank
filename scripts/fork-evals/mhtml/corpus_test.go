@@ -1,3 +1,5 @@
+//go:build docbank_eval
+
 package mhtmleval
 
 import (
