@@ -151,9 +151,9 @@ tree, and `ingest.DetectMIME` picks `multipart/related` only from a
 web-archive name or an explicit archive content type, so a related email stays
 mail. `document/mhtml` reuses `document.RenditionMarkdownFromHTML`, which
 accepts HTML where the XHTML entry point requires well-formed XML. The
-`scripts/mhtml-eval` Go test measures detection, admission, extraction, and
-the `external_references_blocked` warning on a synthetic corpus, including CSS comment, escape and `cid:` cases; its `mhtml_eval_before` build tag lets the same
-package run on a commit that predates the extractor.
+[MHTML eval](#fork-evals) measures detection, admission, extraction, and the
+`external_references_blocked` warning on a synthetic corpus, including CSS
+comment, escape and `cid:` cases.
 
 The built-in `local-text` profile uses the `document/localtext` composite
 (`docbank-local-text-rendition/v1`). It routes each upload by media family and
@@ -339,63 +339,65 @@ mind when you change either.
   binary does not open the vault. The recovery copy
   (`<database>.schema-vN.bak`) is the rollback path.
 
-### Substrate mode eval
+### Fork evals
 
-`scripts/substrate-eval/eval.py` measures a built binary black-box against a
-scratch vault of four synthetic documents. `eval.py run --bin PATH` records, for
-default and substrate mode, the MCP tools `docbank mcp` lists, how 17 intake
-probes respond (accepted, `refused:intake_disabled`, or `reached:<status>`), and
-the results of fixed search queries over HTTP and MCP. A binary without
-substrate mode reports `supported: false` for that mode. Run it on the base
-commit and on the branch, then `eval.py compare before.json after.json` prints
-the delta. Default mode must match exactly, and substrate mode must list only
-its allowlist with search results unchanged. The script needs only Python 3 and
-leaves no files behind.
-
-### Search floor eval
-
-`scripts/search-floor-eval/eval.py` measures per-lane raw scores, the
-`min_similarity` floor and the reported mode black-box against a built binary.
-It seeds a scratch vault with 24 synthetic documents (made-up pseudo-words only,
-in `fixture.json`) and replaces the shared embedding server with a stand-in that
-returns deterministic hash vectors, so it needs no model, network or download.
-`eval.py run --bin PATH` records:
-
-- absent-topic accuracy: the share of 12 absent-topic queries that return no hit;
-- present-topic recall@10 and MRR for lexical, semantic and hybrid search;
-- a sweep of floors from 0.05 to 0.5, with the lowest floor that rejects every
-  absent query while keeping semantic recall within 0.05 of the unfloored run;
-- the share of hits that carry the raw score of each lane that returned them;
-- requests whose actual mode differs from the requested mode, with the reasons.
-
-A binary without the floor reports every swept floor as `HTTP 422`. Run it on
-the base commit and on the branch, then `eval.py compare before.json after.json`
-prints the delta tables. The stand-in vectors set the similarity scale, so the
-chosen floor shows the mechanism and not a value for a real model: calibrate a
-production floor against that model's own scores. Edit `fixture.json` to change
-the cases. `python3 -m unittest` in that directory checks the metric functions.
-
-### PDF OCR fallback eval
-
-`scripts/pdf-ocr-eval` measures per-page PDF text extraction over six synthetic
-documents: text-only, mixed text and image-only pages, a page whose OCR fails
-once, a page whose OCR always fails, an all-scan document, and an all-scan
-document with one bad page. A stand-in renderer and a stand-in local OCR service
-(5 ms per request, invented pseudo-words) replace Poppler and the model, so the
-run needs no network and finishes in about ten seconds. It reports, per document
-and in total: documents aborted, pages with text, placeholder pages, omitted
-pages, OCR requests, per-word text recall against the goldens, receipt warnings,
-and extraction time per page.
+Every eval for a fork-only change lives in `scripts/fork-evals/<feature>/`.
+The tree stays out of upstream-bound patches: `git format-patch ... -- .
+':!scripts/fork-evals'` leaves it out. Each eval is one commit, apart from the
+feature code. An eval package is synthetic and compiles only with the
+`docbank_eval` build tag, so `make test` and `go test ./...` never run it and
+never build the daemon for it. `make eval` runs them all:
 
 ```sh
-go run -tags fts5 ./scripts/pdf-ocr-eval                      # base: text layer only
-EVAL_BASE=whole-ocr go run -tags fts5 ./scripts/pdf-ocr-eval  # base: whole-document OCR
-go run -tags fts5,ocr ./scripts/pdf-ocr-eval                  # branch: per-page fallback
+make eval                                        # every fork eval
+go test -tags "fts5 docbank_eval" ./scripts/fork-evals/<feature>
 ```
 
-On a base checkout, copy the directory there and delete `after.go`; that file
-needs `pdftext.OCRProfile`. Add `-json` for machine-readable output. Edit
-`scenarios()` in `main.go` to change the cases.
+All evals share one before/after convention:
+
+1. Run the eval on the branch: `EVAL_LABEL=after EVAL_OUT=after.json go test
+   -tags "fts5 docbank_eval" ./scripts/fork-evals/<feature>`. A package with
+   more than one measuring test (`substrate` has `TestStatusConnections`, and
+   its unit-style helpers run too) takes `-run` to pick one.
+2. Run it on the base commit, with the same inputs. A daemon eval measures a
+   binary built at the base and named by `EVAL_BIN=/path/to/docbank`. An
+   in-process eval copies `scripts/fork-evals` to the base checkout and adds
+   its `<feature>_eval_before` tag, which swaps the one file that needs the
+   new code for a shim that uses base-commit APIs only. Write the result with
+   `EVAL_LABEL=before EVAL_OUT=before.json`.
+3. Print the delta: `go run -tags docbank_eval
+   ./scripts/fork-evals/internal/evalkit/cmd/evalcompare before.json after.json`.
+
+Commit a small `RESULTS.md` with that delta next to the eval. Every input is
+synthetic: made-up words, `example.test` hosts, no real names or documents.
+
+`scripts/fork-evals/internal/evalkit` is the shared harness. It has the result
+schema (`label`, `groups`, `samples`), `EVAL_LABEL`, `EVAL_OUT` and `EVAL_BIN`,
+the Markdown comparer, nearest-rank percentiles, a preflight policy builder
+and a scratch-daemon driver (private vault, HTTP, CLI and MCP clients). Retrieval
+quality uses `document/embedding/eval.Evaluate`, as `scripts/rerank-eval` does.
+
+| Eval | Measures | Notes |
+| --- | --- | --- |
+| `mhtml` | Detection, admission, extraction and the blocked-reference warning for web archives | `mhtml_eval_before` drops the extractor |
+| `office-render` | Admission and sandboxed LibreOffice conversion per Office format | Runs only in the render-pdf image with `DOCBANK_TEST_LIBREOFFICE_EXECUTABLE`; `make_fixtures.py` builds the fixtures; no before tag |
+| `pdf-ocr` | Per-page embedded-text-else-OCR extraction over six scenarios | `pdf_ocr_eval_before` swaps in base shims; `EVAL_BASE=whole-ocr` selects the whole-document OCR base; stand-in latency is fake time |
+| `readpage` | The shared PDF page reader's outcomes for page errors, limits and page-count mismatch | Not a Go package of its own: `run.sh` copies the test into `document/renderpdf`; `make eval` runs it |
+| `substrate` | MCP tools, 17 intake probes and search results in default and substrate mode; `TestStatusConnections` counts the connections `daemon status` opens | Needs `EVAL_BIN` for a base |
+| `search-floor` | Absent-topic accuracy, recall@10, MRR, floor sweep, lane scores, actual mode | 24 synthetic documents in `fixture.json`; stand-in hash-vector embedder; the chosen floor shows the mechanism, not a value for a real model |
+| `runtime-perms` | Runtime record mode and readability for another local user | The before run fails its assertions by design |
+
+Unit tests for the harness run with the tag too:
+
+```sh
+go test -tags "fts5 docbank_eval" ./scripts/fork-evals/internal/...
+go test -tags "fts5 docbank_eval" -run 'Stand|Synonym|Score|Choose' ./scripts/fork-evals/search-floor
+```
+
+Do not copy an eval's assertions into a unit test or the reverse. The current
+checkout must satisfy every assertion. A run against a legacy binary
+(`EVAL_BIN`) may report a feature as unsupported (a rejected `[substrate]`
+table, a refused floor with HTTP 422) and fails on any other error.
 
 ### Backend support and drift checks
 
