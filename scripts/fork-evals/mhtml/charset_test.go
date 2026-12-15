@@ -99,6 +99,7 @@ func TestCharsetEval(t *testing.T) {
 
 		agree := record.Eligible == (render == "ok")
 		group["cases"]++
+		group["disagreements"] += 0 // keep the measure in both runs, even at zero
 		if !agree {
 			group["disagreements"]++
 		}

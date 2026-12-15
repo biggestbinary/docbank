@@ -114,3 +114,58 @@ func TestMeasureCountsAnyMultipartTree(t *testing.T) {
 	_, err = Measure(data, limits)
 	assert.ErrorIs(t, err, ErrPartLimit)
 }
+
+func TestParseDecodesHTMLCharsetOnceAndLeavesOtherPartsRaw(t *testing.T) {
+	utf16Body := base64.StdEncoding.EncodeToString([]byte{'<', 0, 'p', 0, '>', 0, 0xe9, 0, '<', 0, '/', 0, 'p', 0, '>', 0})
+	got, err := Parse(archive(
+		"Content-Type: text/html; charset=utf-16le\r\nContent-Transfer-Encoding: base64\r\n\r\n"+utf16Body,
+		"Content-Type: text/html; charset=iso-8859-1\r\nContent-Transfer-Encoding: 8bit\r\n\r\n<p>caf\xe9</p>",
+		"Content-Type: text/plain; charset=iso-8859-1\r\nContent-Transfer-Encoding: 8bit\r\n\r\ncaf\xe9",
+	), testLimits, func(string) bool { return true })
+	require.NoError(t, err)
+	assert.Equal(t, "<p>é</p>", string(got.Parts[0].Body))
+	assert.Equal(t, "<p>café</p>", string(got.Parts[1].Body))
+	assert.Equal(t, "caf\xe9", string(got.Parts[2].Body), "only HTML parts are converted")
+	for _, part := range got.Parts {
+		assert.False(t, part.Undecodable)
+	}
+}
+
+func TestParseMarksHTMLPartsThatAreNotSafeUTF8Undecodable(t *testing.T) {
+	for name, part := range map[string]string{
+		"unknown charset":     "Content-Type: text/html; charset=x-synthetic-unknown\r\n\r\n<p>ok</p>",
+		"invalid, no charset": "Content-Type: text/html\r\nContent-Transfer-Encoding: 8bit\r\n\r\n<p>\xc3\x28</p>",
+		"NUL byte":            "Content-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" + base64.StdEncoding.EncodeToString([]byte("<p>a\x00b</p>")),
+		"meta charset only":   "Content-Type: text/html\r\nContent-Transfer-Encoding: 8bit\r\n\r\n<meta charset=\"iso-8859-1\"><p>caf\xe9</p>",
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := Parse(archive(htmlPart("<p>root</p>"), part), testLimits, IsHTML)
+			require.NoError(t, err)
+			assert.False(t, got.Parts[0].Undecodable)
+			assert.True(t, got.Parts[1].Undecodable)
+			assert.Nil(t, got.Parts[1].Body)
+		})
+	}
+}
+
+func TestParseBoundsTheDecodedTextOfAnHTMLPart(t *testing.T) {
+	limits := testLimits
+	limits.MaxPartBytes = 8
+	// One Windows-1252 byte becomes three UTF-8 bytes.
+	body := strings.Repeat("\x80", 6)
+	_, err := Parse(archive("Content-Type: text/html; charset=windows-1252\r\nContent-Transfer-Encoding: 8bit\r\n\r\n"+body), limits, IsHTML)
+	assert.ErrorIs(t, err, ErrByteLimit)
+}
+
+func TestIsHTMLNamesTheHTMLMediaTypes(t *testing.T) {
+	assert.True(t, IsHTML("text/html"))
+	assert.True(t, IsHTML("application/xhtml+xml"))
+	assert.False(t, IsHTML("text/plain"))
+}
+
+func TestEveryLimitSentinelWrapsErrLimit(t *testing.T) {
+	for _, err := range []error{ErrPartLimit, ErrDepthLimit, ErrByteLimit, ErrExpandedLimit} {
+		assert.ErrorIs(t, err, ErrLimit)
+	}
+	assert.NotErrorIs(t, ErrNotArchive, ErrLimit)
+}

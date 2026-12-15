@@ -523,9 +523,7 @@ func measureMIMETree(data []byte, policy InspectionPolicy, measurements *Capabil
 // or renders them.
 func inspectMHTML(data []byte, ext, mediaType string, policy InspectionPolicy) CapabilityRecord {
 	record := CapabilityRecord{MediaFamily: "text", MediaType: mediaType, Format: strings.TrimPrefix(ext, ".")}
-	archive, err := mhtmlparse.Parse(data, mhtmlLimits(policy), func(partType string) bool {
-		return partType == "text/html" || partType == "application/xhtml+xml"
-	})
+	archive, err := mhtmlparse.Parse(data, mhtmlLimits(policy), mhtmlparse.IsHTML)
 	if err != nil {
 		record.Reason = mimeTreeReason(err)
 		return record
@@ -536,7 +534,7 @@ func inspectMHTML(data []byte, ext, mediaType string, policy InspectionPolicy) C
 	record.Measurements.Records = 1
 	// Count the decoded HTML text a provider reads, not the encoded container.
 	for _, part := range archive.Parts {
-		if part.Undecodable && (part.MediaType == "text/html" || part.MediaType == "application/xhtml+xml") {
+		if part.Undecodable && mhtmlparse.IsHTML(part.MediaType) {
 			record.Reason = CapabilityReasonMalformed
 			return record
 		}
