@@ -16,7 +16,7 @@ RUN echo 'path-include=/usr/share/doc/libreoffice-common/examples/*' > /etc/dpkg
       -o Acquire::http::Timeout=30 \
       -o Acquire::https::Timeout=30 \
       install -y --no-install-recommends \
-      libreoffice-writer libreoffice-impress libreoffice-calc poppler-utils \
+      libreoffice-writer libreoffice-impress libreoffice-calc libreoffice-draw poppler-utils \
       ca-certificates python3 procps git fonts-dejavu-core tzdata \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home proof
