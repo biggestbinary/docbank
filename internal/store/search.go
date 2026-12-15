@@ -792,7 +792,7 @@ func searchCandidateRevalidationSQL(filterSQL, renditionEvidenceSQL string, opts
 		), live AS (
 			SELECT n.id AS node_id,cv.version_id,cv.blob_hash,n.name AS current_name
 			FROM identities JOIN nodes n ON n.id=identities.node_id
-			JOIN content_versions cv ON cv.node_id=n.id`+headJoin(opts, "cv.version_id=n.current_version_id")+`
+			JOIN content_versions cv ON cv.node_id=n.id` + headJoin(opts, "cv.version_id=n.current_version_id") + `
 			 AND cv.version_id=identities.version_id
 			WHERE n.kind='file' AND n.trashed_at IS NULL ` + filterSQL + `
 		), scoped AS (
