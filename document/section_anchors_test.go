@@ -39,7 +39,7 @@ func goldenAnchors(t *testing.T, data []byte) []goldenSection {
 	require.NoError(t, err)
 	inputs := make([]document.SectionHeading, len(headings))
 	for i, heading := range headings {
-		inputs[i] = document.SectionHeading{Level: heading.Level, TitleMarkdown: heading.TitleMarkdown}
+		inputs[i] = heading.SectionHeading()
 	}
 	anchors := document.AssignSectionAnchors(inputs)
 	sections := make([]goldenSection, 0, len(headings)+1)
@@ -100,13 +100,13 @@ func TestSectionAnchorGoldenV1(t *testing.T) {
 func TestSectionAnchorGrammar(t *testing.T) {
 	t.Parallel()
 	anchors := document.AssignSectionAnchors([]document.SectionHeading{
-		{Level: 1, TitleMarkdown: "Guide"},
-		{Level: 2, TitleMarkdown: "Setup"},
-		{Level: 3, TitleMarkdown: "Notes"},
-		{Level: 2, TitleMarkdown: "Usage"},
-		{Level: 3, TitleMarkdown: "Notes"},
-		{Level: 3, TitleMarkdown: "Notes"},
-		{Level: 2, TitleMarkdown: "Setup"},
+		{Level: 1, PlainTitle: "Guide"},
+		{Level: 2, PlainTitle: "Setup"},
+		{Level: 3, PlainTitle: "Notes"},
+		{Level: 2, PlainTitle: "Usage"},
+		{Level: 3, PlainTitle: "Notes"},
+		{Level: 3, PlainTitle: "Notes"},
+		{Level: 2, PlainTitle: "Setup"},
 	})
 	var ids, aliases []string
 	for _, anchor := range anchors {
@@ -162,11 +162,29 @@ func TestRenditionFrontMatterLength(t *testing.T) {
 func TestSectionAliasNeverShadowsAnAnchorID(t *testing.T) {
 	t.Parallel()
 	anchors := document.AssignSectionAnchors([]document.SectionHeading{
-		{Level: 1, TitleMarkdown: "Usage"}, {Level: 2, TitleMarkdown: "Setup"},
-		{Level: 1, TitleMarkdown: "Other"}, {Level: 2, TitleMarkdown: "Usage"},
+		{Level: 1, PlainTitle: "Usage"}, {Level: 2, PlainTitle: "Setup"},
+		{Level: 1, PlainTitle: "Other"}, {Level: 2, PlainTitle: "Usage"},
 	})
 	require.Equal(t, "usage", anchors[0].ID)
 	require.Equal(t, "other/usage", anchors[3].ID)
 	require.Empty(t, anchors[3].Alias, "alias \"usage\" would also be the id of the first section")
 	require.Equal(t, "setup", anchors[1].Alias)
+}
+
+func TestHeadingAnchorIgnoresLongLinkDestination(t *testing.T) {
+	t.Parallel()
+	scan := func(destination string) document.MarkdownHeading {
+		source := []byte("# [Guide](https://example.test/" + destination + ")\n\nbody\n")
+		headings, err := document.ScanMarkdownHeadings(source, document.NewMarkdownSectionParser(),
+			document.MaxTextNavigationHeadings)
+		require.NoError(t, err)
+		require.Len(t, headings, 1)
+		return headings[0]
+	}
+	short, long := scan("a"), scan(strings.Repeat("longer/", 40))
+	require.True(t, long.TitleTruncated, "the display label is cut")
+	require.Equal(t, "Guide", long.PlainTitle)
+	require.Equal(t, short.PlainTitle, long.PlainTitle)
+	require.Equal(t, document.AssignSectionAnchors([]document.SectionHeading{short.SectionHeading()}),
+		document.AssignSectionAnchors([]document.SectionHeading{long.SectionHeading()}))
 }

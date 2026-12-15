@@ -88,7 +88,7 @@ func buildTextSectionIndex(
 func (index *textSectionIndex) describe(data []byte, headings []document.MarkdownHeading) {
 	anchored := make([]document.SectionHeading, len(headings))
 	for i, heading := range headings {
-		anchored[i] = document.SectionHeading{Level: heading.Level, TitleMarkdown: heading.TitleMarkdown}
+		anchored[i] = heading.SectionHeading()
 	}
 	anchors := document.AssignSectionAnchors(anchored)
 	line, prev := 1, index.frontMatter

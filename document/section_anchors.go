@@ -39,10 +39,12 @@ const MaxTextAnchorChars = 1100
 // MaxTextHeadingDepth is the deepest heading path.
 const MaxTextHeadingDepth = 6
 
-// SectionHeading is the part of a heading that decides its anchor.
+// SectionHeading is the part of a heading that decides its anchor. PlainTitle
+// comes from PlainHeadingTitle over the heading's whole source, never from the
+// bounded display label, so a long link destination cannot change the anchor.
 type SectionHeading struct {
-	Level         int
-	TitleMarkdown string
+	Level      int
+	PlainTitle string
 }
 
 // SectionAnchor is the anchor of one heading section.
@@ -68,7 +70,7 @@ type anchorFrame struct {
 
 // enter closes every open heading at the same or a deeper level, opens the new
 // one and returns its anchor.
-func (t *headingTrail) enter(level int, titleMarkdown string) (SectionAnchor, string) {
+func (t *headingTrail) enter(level int, title string) (SectionAnchor, string) {
 	if len(t.frames) == 0 {
 		t.frames = []*anchorFrame{{used: map[string]struct{}{}}}
 	}
@@ -76,7 +78,6 @@ func (t *headingTrail) enter(level int, titleMarkdown string) (SectionAnchor, st
 		t.frames = t.frames[:len(t.frames)-1]
 	}
 	parent := t.frames[len(t.frames)-1]
-	title := PlainHeadingTitle(titleMarkdown)
 	base := HeadingSlug(title)
 	slug := base
 	for suffix := 2; ; suffix++ {
@@ -113,7 +114,7 @@ func AssignSectionAnchors(headings []SectionHeading) []SectionAnchor {
 	leafCount := make(map[string]int, len(headings))
 	var trail headingTrail
 	for i, heading := range headings {
-		anchors[i], leaves[i] = trail.enter(heading.Level, heading.TitleMarkdown)
+		anchors[i], leaves[i] = trail.enter(heading.Level, heading.PlainTitle)
 		leafCount[leaves[i]]++
 	}
 	ids := make(map[string]struct{}, len(anchors))
@@ -244,10 +245,18 @@ func NewMarkdownSectionParser() parser.Parser {
 // MarkdownHeading is one top-level heading found by ScanMarkdownHeadings.
 type MarkdownHeading struct {
 	// Offset is the byte offset of the heading's first line in the source.
-	Offset         int
-	Level          int
+	Offset int
+	Level  int
+	// TitleMarkdown is the display label, cut at MaxTextOutlineTitleChars;
+	// PlainTitle is the anchor title of the whole source (PlainHeadingTitle).
 	TitleMarkdown  string
 	TitleTruncated bool
+	PlainTitle     string
+}
+
+// SectionHeading returns the heading's anchor input.
+func (h MarkdownHeading) SectionHeading() SectionHeading {
+	return SectionHeading{Level: h.Level, PlainTitle: h.PlainTitle}
 }
 
 // ScanMarkdownHeadings returns the top-level ATX and Setext headings of source
@@ -269,14 +278,15 @@ func ScanMarkdownHeadings(source []byte, markdown parser.Parser, maxHeadings int
 		for pos > 0 && source[pos-1] != '\n' {
 			pos--
 		}
-		title, truncated := headingSourceTitle(heading, source)
-		headings = append(headings, MarkdownHeading{
-			Offset: pos, Level: heading.Level, TitleMarkdown: title, TitleTruncated: truncated})
+		full := headingSourceText(heading, source)
+		title, truncated := boundTitle(full)
+		headings = append(headings, MarkdownHeading{Offset: pos, Level: heading.Level,
+			TitleMarkdown: title, TitleTruncated: truncated, PlainTitle: PlainHeadingTitle(full)})
 	}
 	return headings, nil
 }
 
-func headingSourceTitle(heading *ast.Heading, data []byte) (string, bool) {
+func headingSourceText(heading *ast.Heading, data []byte) string {
 	var title strings.Builder
 	for i, line := range heading.Source() {
 		if i > 0 {
@@ -284,7 +294,10 @@ func headingSourceTitle(heading *ast.Heading, data []byte) (string, bool) {
 		}
 		title.Write(bytes.TrimSpace(line.Bytes(data)))
 	}
-	value := strings.TrimSpace(title.String())
+	return strings.TrimSpace(title.String())
+}
+
+func boundTitle(value string) (string, bool) {
 	chars := 0
 	for offset := range value {
 		if chars == MaxTextOutlineTitleChars {

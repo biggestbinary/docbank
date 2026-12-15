@@ -32,6 +32,7 @@ func BuildRenditionV1(evidence NormalizedEvidenceV1, policy RenditionPolicy) (Re
 		result.Warnings = []RenditionWarningV1{{Code: "degraded_provenance"}}
 	}
 
+	var context headingContext
 	markdownUnits := make([]string, 0, len(evidence.Units))
 	remaining := policy.maxDocumentChars
 	truncated := false
@@ -52,12 +53,15 @@ func BuildRenditionV1(evidence NormalizedEvidenceV1, policy RenditionPolicy) (Re
 		}
 		truncated = truncated || sourceTruncated || renditionTruncated
 		pieces := []renditionSection{{text: text, headingPath: evidenceUnit.HeadingPath}}
-		// Text that has headings but no provider heading path is cut at them, so
-		// its lexical segments carry the heading path of their own section.
+		// Text without a provider heading path takes the heading path of the
+		// Markdown it sits in: it is cut at its own headings, and a unit with
+		// none continues the heading still open from the units before it.
 		if !policy.imageUnderstanding && len(evidenceUnit.HeadingPath) == 0 && text != "" {
-			if sections := splitRenditionSections(text); sections != nil &&
+			if sections := context.split(text); sections != nil &&
 				len(result.Units)+len(sections) <= maxEvidenceUnits {
 				pieces = sections
+			} else {
+				pieces[0].headingPath = context.continues()
 			}
 		}
 		for _, piece := range pieces {

@@ -34,7 +34,7 @@ func TestBuildRenditionSplitsUnitsAtHeadings(t *testing.T) {
 	for _, unit := range rendition.Units {
 		paths = append(paths, unit.HeadingPath)
 	}
-	assert.Equal(t, [][]string{nil, {"Guide"}, {"Guide", "Setup"}, {"Guide", "Usage"}, {"Appendix"}, nil}, paths)
+	assert.Equal(t, [][]string{nil, {"Guide"}, {"Guide", "Setup"}, {"Guide", "Usage"}, {"Appendix"}, {"Appendix"}}, paths)
 	require.Len(t, rendition.LexicalSegments, 6, "each section has its own lexical segment")
 	for index, segment := range rendition.LexicalSegments {
 		assert.Equal(t, rendition.Units[index].ID, segment.UnitID)
@@ -75,4 +75,39 @@ func TestRenditionNavigationOneEntryPerEvidenceUnit(t *testing.T) {
 	require.Len(t, navigation.Entries, 2)
 	assert.Equal(t, rendition.Units[0].EvidenceUnitID, navigation.Entries[0].Key)
 	assert.Equal(t, rendition.Units[2].EvidenceUnitID, navigation.Entries[1].Key)
+}
+
+func TestBuildRenditionHeadingPathCrossesUnits(t *testing.T) {
+	t.Parallel()
+	rendition := sectionRendition(t,
+		sectionUnit(0, "# Guide\n\nintro"),
+		sectionUnit(1, "## Setup\n\nsetup text\n\nstill setup"),
+		sectionUnit(2, "continuation with no heading"),
+		sectionUnit(3, "# Appendix\n\nextra"),
+		sectionUnit(4, "tail"),
+		sectionUnit(5, "provider text", "Provider"))
+	var paths [][]string
+	for _, unit := range rendition.Units {
+		paths = append(paths, unit.HeadingPath)
+	}
+	assert.Equal(t, [][]string{{"Guide"}, {"Guide", "Setup"}, {"Guide", "Setup"}, {"Appendix"}, {"Appendix"}, {"Provider"}}, paths)
+}
+
+func TestRenditionNavigationLimitCountsEvidenceUnits(t *testing.T) {
+	t.Parallel()
+	// The first evidence unit is cut into four pieces; a limit of two entries
+	// must still reach the second and third evidence units.
+	rendition := sectionRendition(t,
+		sectionUnit(0, "# A\n\none\n\n# B\n\ntwo\n\n# C\n\nthree\n\n# D\n\nfour"),
+		sectionUnit(1, "second"), sectionUnit(2, "third"))
+	require.Len(t, rendition.Units, 6)
+	navigation, err := renditionNavigationLimit(rendition, 2)
+	require.NoError(t, err)
+	require.Len(t, navigation.Entries, 2)
+	assert.False(t, navigation.Complete)
+	assert.Equal(t, rendition.Units[4].EvidenceUnitID, navigation.Entries[1].Key)
+	all, err := renditionNavigationLimit(rendition, 3)
+	require.NoError(t, err)
+	require.Len(t, all.Entries, 3)
+	assert.True(t, all.Complete)
 }

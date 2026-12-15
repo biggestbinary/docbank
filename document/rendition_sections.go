@@ -8,24 +8,28 @@ type renditionSection struct {
 	headingPath []string
 }
 
-// splitRenditionSections cuts sanitized unit Markdown at its top-level
-// headings so each piece can carry the exact heading path of its text. The
-// pieces concatenate to text. It returns nil when the unit should stay whole:
-// it has no headings, or too many to navigate.
-func splitRenditionSections(text string) []renditionSection {
+// headingContext follows the headings open across a document's units, in the
+// order the units are assembled into Markdown.
+type headingContext struct {
+	trail headingTrail
+}
+
+// split cuts sanitized unit Markdown at its top-level headings so each piece
+// carries the heading path of its own text. The pieces concatenate to text, and
+// a heading's ancestors may come from an earlier unit: a child heading in a
+// later page keeps its parent, and text before the unit's first heading stays
+// under the heading still open. It returns nil, leaving the unit whole and the
+// open headings unchanged, when the unit has no headings or too many.
+func (c *headingContext) split(text string) []renditionSection {
 	scanned, err := ScanMarkdownHeadings([]byte(text), NewMarkdownSectionParser(), MaxTextNavigationHeadings)
 	if err != nil || len(scanned) == 0 {
 		return nil
 	}
-	headings := make([]SectionHeading, len(scanned))
-	for i, heading := range scanned {
-		headings[i] = SectionHeading{Level: heading.Level, TitleMarkdown: heading.TitleMarkdown}
-	}
-	anchors := AssignSectionAnchors(headings)
 	var sections []renditionSection
-	// Blank text before the first heading belongs to that heading's section.
+	// Text before the first heading belongs to the heading already open, or to
+	// no heading when none is.
 	if first := scanned[0].Offset; first > 0 && strings.TrimSpace(text[:first]) != "" {
-		sections = append(sections, renditionSection{text: text[:first], headingPath: []string{}})
+		sections = append(sections, renditionSection{text: text[:first], headingPath: c.trail.path()})
 	}
 	for i, heading := range scanned {
 		start, end := heading.Offset, len(text)
@@ -35,7 +39,11 @@ func splitRenditionSections(text string) []renditionSection {
 		if i+1 < len(scanned) {
 			end = scanned[i+1].Offset
 		}
-		sections = append(sections, renditionSection{text: text[start:end], headingPath: anchors[i].HeadingPath})
+		anchor, _ := c.trail.enter(heading.Level, heading.PlainTitle)
+		sections = append(sections, renditionSection{text: text[start:end], headingPath: anchor.HeadingPath})
 	}
 	return sections
 }
+
+// continues returns the open heading path for a unit that has no headings.
+func (c *headingContext) continues() []string { return c.trail.path() }
