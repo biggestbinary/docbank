@@ -14,7 +14,9 @@ package officerendereval
 //
 // Run it where LibreOffice and bubblewrap exist, with DOCBANK_TEST_LIBREOFFICE_EXECUTABLE
 // set to soffice.bin. EVAL_BIN names a prebuilt daemon to measure instead of
-// the checkout under test (the before run):
+// the checkout under test (the before run). The sandbox re-executes the daemon
+// binary, so it must be readable and executable by the user that runs the test
+// (a binary on a bind mount owned by another user fails with "permission denied").
 //
 //	EVAL_OUT=after.json go test -tags "fts5 docbank_eval" -run TestRefactorEval ./scripts/fork-evals/office-render
 //	python3 scripts/fork-evals/office-render/compare_refactor.py before.json after.json
@@ -106,10 +108,18 @@ func officeLogs(t *testing.T, bin, executable, pin, outcome string) []string {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	var lines []string
-	require.NoError(t, evalkit.WaitFor(ctx, "office probe "+outcome, func() bool {
+	err := evalkit.WaitFor(ctx, "office probe "+outcome, func() bool {
 		lines = readOfficeLines(t, filepath.Join(daemon.Home, "logs"))
 		return slices.ContainsFunc(lines, func(line string) bool { return strings.Contains(line, outcome) })
-	}))
+	})
+	if err != nil {
+		raw, _ := filepath.Glob(filepath.Join(daemon.Home, "logs", "*"))
+		for _, name := range raw {
+			data, _ := os.ReadFile(name)
+			t.Logf("%s:\n%s", name, data)
+		}
+	}
+	require.NoError(t, err)
 	require.NoError(t, daemon.Stop(t.Context()))
 	return lines
 }
