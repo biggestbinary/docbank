@@ -1,6 +1,10 @@
 package mcp
 
-import "math"
+import (
+	"math"
+
+	"go.kenn.io/docbank/document"
+)
 
 //nolint:goconst // Citation wire fields remain beside their closed schemas.
 func textCitationProperties() (schema, []string) {
@@ -21,8 +25,15 @@ func textCitationSchemas() (schema, schema) {
 	properties, required := textCitationProperties()
 	text := stringSchema(maxRenditionChars)
 	text["minLength"] = 1
+	// The placement fields are optional: a rendition too large to navigate is
+	// still quotable, and a quotation outside every heading has no anchor.
 	return rootObjectSchema(properties, required...), rootObjectSchema(withPrivateCache(schema{
 		"citation": objectSchema(properties, required...), "text": text,
 		"text_sha256": sha256Schema(), "text_bytes": integerSchema(1, 4*maxRenditionChars),
+		"anchor_id":      stringSchema(document.MaxTextAnchorChars),
+		"heading_slug":   stringSchema(document.MaxTextAnchorChars),
+		"heading_path":   arraySchema(stringSchema(document.MaxTextOutlineTitleChars), document.MaxTextHeadingDepth),
+		"content_sha256": sha256Schema(),
+		"line_start":     integerSchema(1, math.MaxInt32), "line_end": integerSchema(1, math.MaxInt32),
 	}), cacheRequired("citation", "text", "text_sha256", "text_bytes")...)
 }

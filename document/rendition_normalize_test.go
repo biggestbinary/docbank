@@ -58,8 +58,17 @@ func TestBuildRenditionV1(t *testing.T) {
 	assert.Empty(t, rendered.Warnings)
 	assert.NotEmpty(t, rendered.Checksum)
 	assert.NotEmpty(t, rendered.MarkdownChecksum)
-	require.Len(t, rendered.Units, 2)
-	require.Len(t, rendered.LexicalSegments, 2)
+	// The first page is cut at its "## Inspection" heading; the unit has no
+	// provider heading path, so each piece carries the path of its own section.
+	require.Len(t, rendered.Units, 3)
+	require.Len(t, rendered.LexicalSegments, 3)
+	assert.Equal(t, [][]string{{"Damage report"}, {"Damage report", "Inspection"}, {"Follow-up"}},
+		[][]string{rendered.Units[0].HeadingPath, rendered.Units[1].HeadingPath, rendered.Units[2].HeadingPath})
+	assert.Equal(t, rendered.Units[0].EvidenceUnitID, rendered.Units[1].EvidenceUnitID)
+	assert.Equal(t, rendered.Units[0].Locator, rendered.Units[1].Locator)
+	for index, unit := range rendered.Units {
+		assert.Equal(t, index, unit.Order)
+	}
 
 	for index, segment := range rendered.LexicalSegments {
 		unit := rendered.Units[index]

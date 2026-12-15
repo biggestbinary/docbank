@@ -1,0 +1,78 @@
+package document
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func sectionRendition(t *testing.T, units ...SourceEvidenceUnitV1) RenditionV1 {
+	t.Helper()
+	evidence := normalizeRenditionEvidence(t, SourceEvidenceV1{
+		ContractVersion: SourceEvidenceContractV1, Completeness: EvidenceComplete,
+		Family: "text", UnitKind: EvidenceUnitSection, Units: units})
+	policy, err := NewRenditionPolicy(testRenditionLimits(100_000))
+	require.NoError(t, err)
+	rendition, err := BuildRenditionV1(evidence, policy)
+	require.NoError(t, err)
+	return rendition
+}
+
+func sectionUnit(order int, text string, headings ...string) SourceEvidenceUnitV1 {
+	return SourceEvidenceUnitV1{Order: order, Text: text, HeadingPath: headings,
+		Locator: SourceEvidenceLocatorV1{Kind: EvidenceLocatorSection, IndexOrigin: EvidenceIndexOriginNone}}
+}
+
+func TestBuildRenditionSplitsUnitsAtHeadings(t *testing.T) {
+	t.Parallel()
+	rendition := sectionRendition(t,
+		sectionUnit(0, "Preamble line.\n\n# Guide\n\nIntro.\n\n## Setup\n\nSetup text.\n\n## Usage\n\nUse it.\n\n# Appendix\n\nExtra."),
+		sectionUnit(1, "No headings in this unit."))
+	var paths [][]string
+	for _, unit := range rendition.Units {
+		paths = append(paths, unit.HeadingPath)
+	}
+	assert.Equal(t, [][]string{nil, {"Guide"}, {"Guide", "Setup"}, {"Guide", "Usage"}, {"Appendix"}, nil}, paths)
+	require.Len(t, rendition.LexicalSegments, 6, "each section has its own lexical segment")
+	for index, segment := range rendition.LexicalSegments {
+		assert.Equal(t, rendition.Units[index].ID, segment.UnitID)
+		assert.Equal(t, rendition.Units[index].Text, segment.Text)
+	}
+	assert.Contains(t, rendition.LexicalSegments[2].Text, "Setup text")
+	assert.NotContains(t, rendition.LexicalSegments[2].Text, "Intro")
+	assert.Equal(t, string(rendition.Markdown), strings.Join([]string{
+		rendition.Units[0].Text + rendition.Units[1].Text + rendition.Units[2].Text + rendition.Units[3].Text + rendition.Units[4].Text,
+		rendition.Units[5].Text}, "\n\n---\n\n")+"\n", "pieces concatenate to the unit text")
+	assert.Equal(t, rendition.Units[0].EvidenceUnitID, rendition.Units[4].EvidenceUnitID)
+	assert.NotEqual(t, rendition.Units[0].EvidenceUnitID, rendition.Units[5].EvidenceUnitID)
+	for index, unit := range rendition.Units {
+		assert.Equal(t, index, unit.Order)
+	}
+}
+
+func TestBuildRenditionKeepsProviderHeadingPath(t *testing.T) {
+	t.Parallel()
+	rendition := sectionRendition(t, sectionUnit(0, "# Inner\n\ntext", "Provider", "Path"))
+	require.Len(t, rendition.Units, 1)
+	assert.Equal(t, []string{"Provider", "Path"}, rendition.Units[0].HeadingPath)
+}
+
+func TestBuildRenditionSectionsAreDeterministic(t *testing.T) {
+	t.Parallel()
+	first := sectionRendition(t, sectionUnit(0, "# A\n\none\n\n# B\n\ntwo"))
+	again := sectionRendition(t, sectionUnit(0, "# A\n\none\n\n# B\n\ntwo"))
+	assert.Equal(t, first, again)
+}
+
+func TestRenditionNavigationOneEntryPerEvidenceUnit(t *testing.T) {
+	t.Parallel()
+	rendition := sectionRendition(t, sectionUnit(0, "# A\n\none\n\n## B\n\ntwo"), sectionUnit(1, "plain"))
+	require.Len(t, rendition.Units, 3)
+	navigation, err := renditionNavigation(rendition)
+	require.NoError(t, err)
+	require.Len(t, navigation.Entries, 2)
+	assert.Equal(t, rendition.Units[0].EvidenceUnitID, navigation.Entries[0].Key)
+	assert.Equal(t, rendition.Units[2].EvidenceUnitID, navigation.Entries[1].Key)
+}

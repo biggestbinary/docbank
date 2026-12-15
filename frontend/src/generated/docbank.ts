@@ -8640,7 +8640,25 @@ export interface Request {
 export interface ResolvedTextCitation {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
+  /** @maxLength 1100 */
+  anchor_id?: string;
   citation: TextCitation;
+  /** @pattern ^[0-9a-f]{64}$ */
+  content_sha256?: string;
+  /** @maxItems 6 */
+  heading_path?: string[];
+  /** @maxLength 1100 */
+  heading_slug?: string;
+  /**
+     * @minimum 1
+     * @maximum 2147483647
+     */
+  line_end?: number;
+  /**
+     * @minimum 1
+     * @maximum 2147483647
+     */
+  line_start?: number;
   /**
      * @minLength 1
      * @maxLength 16000
@@ -9494,16 +9512,34 @@ export interface TermReportSelectionItem {
 }
 
 export interface TextOutlineEntry {
+  /** @maxLength 1100 */
+  anchor_id: string;
+  /** @pattern ^[0-9a-f]{64}$ */
+  content_sha256: string;
   /**
      * @minimum 1
      * @maximum 2147483647
      */
   end: number;
+  /** @maxItems 6 */
+  heading_path: string[];
+  /** @maxLength 1100 */
+  heading_slug?: string;
   /**
      * @minimum 0
      * @maximum 6
      */
   level: number;
+  /**
+     * @minimum 1
+     * @maximum 2147483647
+     */
+  line_end: number;
+  /**
+     * @minimum 1
+     * @maximum 2147483647
+     */
+  line_start: number;
   /**
      * @minimum 0
      * @maximum 2147483647
@@ -9580,8 +9616,26 @@ export interface TextSectionPage {
      * @maximum 2147483647
      */
   actual_start: number;
+  /** @maxLength 1100 */
+  anchor_id: string;
   citation: TextCitation;
   complete: boolean;
+  /** @pattern ^[0-9a-f]{64}$ */
+  content_sha256: string;
+  /** @maxItems 6 */
+  heading_path: string[];
+  /** @maxLength 1100 */
+  heading_slug?: string;
+  /**
+     * @minimum 1
+     * @maximum 2147483647
+     */
+  line_end: number;
+  /**
+     * @minimum 1
+     * @maximum 2147483647
+     */
+  line_start: number;
   /**
      * @minimum 0
      * @maximum 2147483647
@@ -9607,6 +9661,8 @@ export interface TextSectionPage {
 export interface TextSectionRequest {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
+  /** @maxLength 1100 */
+  anchor_id?: string;
   citation: TextCitation;
   /**
      * @minimum 1
@@ -9618,7 +9674,7 @@ export interface TextSectionRequest {
      * @maximum 2147483647
      */
   offset: number;
-  section: TextSectionRange;
+  section?: TextSectionRange;
 }
 
 export interface TicketOutputBody {

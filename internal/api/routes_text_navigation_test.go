@@ -30,7 +30,12 @@ func TestTextNavigationHTTP(t *testing.T) {
 	var outline document.TextOutlinePage
 	require.NoError(t, json.Unmarshal([]byte(body), &outline))
 	require.Equal(t, f.citation, outline.Citation)
-	require.Equal(t, []document.TextOutlineEntry{{Start: 0, End: 15}}, outline.Sections)
+	require.Len(t, outline.Sections, 1)
+	require.Equal(t, document.TextSectionRange{Start: 0, End: 15},
+		document.TextSectionRange{Start: outline.Sections[0].Start, End: outline.Sections[0].End})
+	require.Equal(t, 1, outline.Sections[0].LineStart)
+	require.Empty(t, outline.Sections[0].HeadingPath)
+	require.Len(t, outline.Sections[0].ContentSHA256, 64)
 	require.Equal(t, document.TextSectionRange{Start: 0, End: 15}, outline.EnclosingSection)
 	section := document.TextSectionRequest{Citation: f.citation,
 		Section: outline.EnclosingSection, MaxChars: 16000}

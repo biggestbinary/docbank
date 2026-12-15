@@ -932,7 +932,9 @@ profile.
    enclosing section contains the entire anchor, including an anchor crossing
    smaller sections. To browse more entries, use the optional `next_offset`.
 3. Send `read_text_section` `{citation, section: {start,end}, offset: 0,
-   max_chars: 16000}`. The section includes its subsections.
+   max_chars: 16000}`, or `anchor_id` in place of `section` (see
+   [section anchors](../architecture/section-anchors.md)). The section includes
+   its subsections.
 4. Append `text`, replace the relative offset with `next_offset`, and continue
    until `complete` is true, keeping the citation and section unchanged. A page
    is not a complete section until then, and a later failure leaves a partial

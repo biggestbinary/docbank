@@ -245,7 +245,7 @@ func renditionNavigation(rendition RenditionV1) (RenditionMarkdownNavigationV1, 
 		navigation.Entries = make([]RenditionNavigationEntryV1, 0, maximum)
 	}
 	cursor := 0
-	for _, unit := range rendition.Units[:maximum] {
+	for index, unit := range rendition.Units[:maximum] {
 		if unit.Text == "" {
 			continue
 		}
@@ -260,6 +260,12 @@ func renditionNavigation(rendition RenditionV1) (RenditionMarkdownNavigationV1, 
 			return RenditionMarkdownNavigationV1{}, errors.New("rendition unit is absent from its Markdown body")
 		}
 		offset := cursor + relative + opening
+		cursor += relative + len(needle)
+		// A unit cut at its headings shares one evidence unit ID; only its
+		// first piece is a navigation entry, but the cursor passes them all.
+		if index > 0 && rendition.Units[index-1].EvidenceUnitID == unit.EvidenceUnitID {
+			continue
+		}
 		title := unit.Locator.Name
 		if len(unit.HeadingPath) != 0 {
 			title = unit.HeadingPath[len(unit.HeadingPath)-1]
@@ -267,7 +273,6 @@ func renditionNavigation(rendition RenditionV1) (RenditionMarkdownNavigationV1, 
 		navigation.Entries = append(navigation.Entries, RenditionNavigationEntryV1{
 			Key: unit.EvidenceUnitID, Kind: unit.Locator.Kind, Title: title,
 			Line: 1 + bytes.Count(rendition.Markdown[:offset], []byte{'\n'}), Byte: offset})
-		cursor += relative + len(needle)
 	}
 	return navigation, nil
 }

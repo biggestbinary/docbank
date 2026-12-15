@@ -12,6 +12,7 @@ import (
 	"testing/iotest"
 	"testing/synctest"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 	"github.com/yuin/goldmark/v2/ast"
@@ -289,4 +290,38 @@ func TestTextNavigationMutationAfterSnapshot(t *testing.T) {
 	require.Contains(t, page.Text, "aé界🙂z")
 	_, err = f.Service.ReadTextSection(ctx, request)
 	require.ErrorIs(t, err, document.ErrCitationUnavailable)
+}
+
+func TestResolveTextCitationPlacement(t *testing.T) {
+	t.Parallel()
+	f := NewTextCitationTestFixture(t)
+	quote, err := f.Service.ResolveTextCitation(t.Context(), f.Citation)
+	require.NoError(t, err)
+	require.Equal(t, "é界🙂", quote.Text)
+	// The fixture's text has no heading, so the quotation is cited by its line.
+	require.Equal(t, "line-1", quote.AnchorID)
+	require.Empty(t, quote.HeadingPath)
+	require.Equal(t, 1, quote.LineStart)
+	require.Equal(t, 1, quote.LineEnd)
+	require.Len(t, quote.ContentSHA256, 64)
+	outline, err := f.Service.GetTextOutline(t.Context(), document.TextOutlineRequest{Citation: f.Citation})
+	require.NoError(t, err)
+	require.Equal(t, outline.Sections[0].ContentSHA256, quote.ContentSHA256)
+}
+
+func TestPlaceTextCitationInSection(t *testing.T) {
+	t.Parallel()
+	source := "---\ndocbank:\n  contract: \"docbank-sanitized-markdown/v1\"\n---\n# Top\nintro\n\n## Inner\nalpha\nbeta\n\n# Last\nend\n"
+	index := sectionIndex(t, source)
+	start := strings.Index(source, "alpha")
+	chars := func(byteOffset int) int { return utf8.RuneCountInString(source[:byteOffset]) }
+	result := document.ResolvedTextCitation{Citation: document.TextCitation{
+		Start: chars(start), End: chars(start + len("alpha\nbeta"))}}
+	index.place([]byte(source), &result)
+	require.Equal(t, "top/inner", result.AnchorID)
+	require.Equal(t, "inner", result.HeadingSlug)
+	require.Equal(t, []string{"Top", "Inner"}, result.HeadingPath)
+	require.Equal(t, 5, result.LineStart, "lines count from the first line after the envelope")
+	require.Equal(t, 6, result.LineEnd)
+	require.Equal(t, index.sections[2].ContentSHA256, result.ContentSHA256)
 }
