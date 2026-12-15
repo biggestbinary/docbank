@@ -828,8 +828,8 @@ text to decide whether to retry.
 ## Convert office files locally to PDF
 
 Use `document/renderpdf` when your application needs a local PDF derived from
-DOCX, DOC, ODT, RTF, PPT, XLS, ODS, or XLSX. Using an operator-pinned
-LibreOffice executable, the converter first writes FODT, FODP, or FODS inside
+DOCX, DOCM, DOC, ODT, RTF, PPT, PPTX, ODP, XLS, XLSX, ODS, VSD, or VSDX. Using
+an operator-pinned LibreOffice executable, the converter first writes FODT, FODP, FODS, or FODG inside
 the Linux sandbox, checks the normalized XML for external or active content,
 and then renders only admitted bytes to PDF.
 
@@ -848,7 +848,7 @@ executable's SHA-256 during operator setup:
 
 ```bash
 sudo apt-get update
-sudo apt-get install --no-install-recommends -y libreoffice-writer libreoffice-impress libreoffice-calc
+sudo apt-get install --no-install-recommends -y libreoffice-writer libreoffice-impress libreoffice-calc libreoffice-draw
 sha256sum /usr/lib/libreoffice/program/soffice.bin
 ```
 
@@ -898,8 +898,10 @@ if err != nil {
 // Keep receipt with pdfSource before a later caller authorizes upload.
 ```
 
-The DOCX, DOC, ODT, and RTF profiles emit FODT, PPT emits FODP, and XLS, ODS,
-and XLSX emit FODS. Normalization strips unsafe external and active constructs
+The DOCX, DOCM, DOC, ODT, and RTF profiles emit FODT. The PPT, PPTX, and ODP
+profiles emit FODP. The XLS, ODS, and XLSX profiles emit FODS. The VSD and VSDX
+profiles emit FODG through Draw. A DOCM file's macro project is never executed
+and never reaches the PDF stage. Normalization strips unsafe external and active constructs
 where LibreOffice can remove them, and the normalized scan rejects any such
 constructs that survive. It rejects every `xml:base` attribute, so local
 fragment links cannot inherit an external base URI. Local formulas, internal
@@ -927,6 +929,28 @@ Mistral adapter reuses this receipt for its configured office route, which
 remains Go-only. The daemon runs the PDF rendition route through a configured
 [Mistral OCR profile](configuration.md#document-ocr-with-mistral), while native
 office authority remains separate when the render policy is absent.
+
+### Extract text from Office files in the daemon
+
+The daemon runs the same converter as a local rendition. Add an `[office_pdf]`
+section with the absolute path and SHA-256 of `soffice.bin`, install
+`libreoffice-draw` for Visio, and bind a rendition profile to
+`docbank-office-rendition/v1`:
+
+```toml
+[office_pdf]
+libreoffice = "/usr/lib/libreoffice/program/soffice.bin"
+libreoffice_sha256 = "<64 lowercase hexadecimal characters>"
+```
+
+Build the descriptor with
+`renderpdf.ProviderDescriptor(renderpdf.ProviderProfile{MaxDocumentBytes: 32 << 20, MaxPages: 500})`
+and copy its `ID` and `Fingerprint` into the rendition profile, with the same
+limits as `max_document_bytes` and `max_units` and the `local_process` trust
+boundary. The daemon qualifies the sandbox in the background; renditions retry
+until it reports `qualified`. Word formats keep page units. Slides, sheets, and
+drawings return one generic unit with degraded provenance. Every result carries
+the `converted_format` warning.
 
 ## Package boundary
 
