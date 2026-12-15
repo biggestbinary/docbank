@@ -22,7 +22,6 @@ import (
 	"go.kenn.io/kit/embedlocal"
 	"go.kenn.io/kit/telemetry/posthog"
 
-	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/internal/api"
 	"go.kenn.io/docbank/internal/blob"
 	"go.kenn.io/docbank/internal/config"
@@ -519,24 +518,18 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 		localText.Earlier = earlierTargetServices()
 	}
 	if inherited && !inheritedServer && choice.Profile == config.LocalTextProfile {
-		if err := earlierLocalTextFor(func(model string) (config.Config, error) {
-			return localTextCandidate(baseConfig, choice.Server, config.LocalTextProfile, model)
-		}, embedlocal.TextModel, embedlocal.Granite30MModel); err != nil {
-			return nil, err
+		previousProfiles, _, err := candidateProfiles(choice.Server, choice.Profile, embedlocal.TextModel)
+		if err != nil {
+			return nil, fmt.Errorf("configuring previous local text profile: %w", err)
 		}
-		localText.Previous = earlierLocalText
-	}
-	if selection, ok := savedTargets[config.LocalTextProfile]; ok && (inheritedServer && choice.Profile == config.LocalTextProfile || slices.Contains(selectedProfiles, config.LocalTextProfile)) {
-		target := processing.LocalTextTarget{EmbeddingServer: selection.Target.Server, EmbeddingModel: selection.Target.Model, EmbeddingDimensions: selection.Target.Dimensions}
-		if err := earlierLocalTextFor(func(string) (config.Config, error) {
-			candidate, _, err := localTextServerCandidateWithRetainedMedia(baseConfig, config.LocalTextConfig{Targets: savedTargets}, target, config.LocalTextProfile)
-			return candidate, err
-		}, ""); err != nil {
-			return nil, err
+		previous, err := processing.NewService(sigCtx, processing.ServiceConfig{Catalog: s, Blobs: blobs, Gate: operationGate, Profiles: previousProfiles,
+			EmbeddingHoldsFrom: processingService, MediaMaxBytes: cfg.Media.MaxSourceBytes,
+			Principal: "daemon:operator", Scope: "document-processing", SpoolDirectory: layout.BlobTmpDir(), Lifecycle: sigCtx})
+		if err != nil {
+			return nil, fmt.Errorf("configuring previous local text service: %w", err)
 		}
-		if inheritedServer {
-			localText.Previous = earlierLocalText
-		}
+		localText.Previous = previous
+		addCleanup(func(context.Context) { previous.Stop() })
 	}
 	localText.Candidate = func(mode, name string) (*processing.Service, error) {
 		profiles, _, err := candidateProfiles(mode, name, embedlocal.Granite30MModel)

@@ -44,17 +44,6 @@ func localTextFingerprint(value string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte("docbank/local-text/v1/"+value)))
 }
 
-// LocalTextIdentity selects which built-in rendition identity a local-text
-// profile carries. Consent binds to the exact profile fingerprint, so a daemon
-// that changes the identity must rebuild the earlier ones to carry consent over.
-type LocalTextIdentity struct {
-	// Legacy selects the plaintext-only reader that shipped before the routing
-	// composite. It ignores Office.
-	Legacy bool
-	// Office adds the Office formats to the composite reader's descriptor.
-	Office bool
-}
-
 // WithLocalText supplies the built-in text profile. Runtime discovery
 // remains lazy and performs no network access here.
 func (c Config) WithLocalText(model string) (Config, error) {

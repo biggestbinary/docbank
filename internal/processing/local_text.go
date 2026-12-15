@@ -692,9 +692,9 @@ func (setup *LocalTextSetup) inheritedConsentFrom(ctx context.Context) (bool, bo
 			}
 			switch state {
 			case "active":
-				active++
+				oldActive++
 			case "required":
-				required++
+				oldRequired++
 			default:
 				lapsed = true
 			}

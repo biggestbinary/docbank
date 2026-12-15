@@ -258,29 +258,6 @@ func localTextCandidate(cfg config.Config, mode, name, model string) (config.Con
 	return candidate, nil
 }
 
-// earlierLocalTextConfigs lists the built-in local-text recipe under every
-// rendition identity it has carried: the plaintext-only reader, and the routing
-// reader with and without Office formats. A grant under any of them is the
-// operator's consent for the same local-only recipe, so it carries over when an
-// upgrade or an [office_pdf] change moves the fingerprint.
-func earlierLocalTextConfigs(base func(model string) (config.Config, error), models ...string) ([]config.Config, error) {
-	var configs []config.Config
-	for _, model := range models {
-		for _, identity := range []config.LocalTextIdentity{{Legacy: true}, {}, {Office: true}} {
-			candidate, err := base(model)
-			if err != nil {
-				return nil, err
-			}
-			candidate, err = candidate.WithLocalTextRendition(identity)
-			if err != nil {
-				return nil, err
-			}
-			configs = append(configs, candidate)
-		}
-	}
-	return configs, nil
-}
-
 func localTextServerCandidateWithRetainedMedia(cfg config.Config, choice config.LocalTextConfig, target processing.LocalTextTarget, name string) (config.Config, []processing.LocalTextRetained, error) {
 	selected := choice.Targets[name]
 	if !mediaCapable(target.EmbeddingModel) {
