@@ -18,7 +18,9 @@ type sample struct {
 	Archive bool
 	// Sentinel is the visible word the extractor must keep.
 	Sentinel string
-	// External and Inline count the resource references the HTML contains.
+	// External and Inline count the resource references the HTML contains that
+	// a renderer would fetch (External) or resolve inside the archive (Inline).
+	// An external reference in a CSS comment is not a reference.
 	External, Inline int
 	// ExternalURLs must never appear in extracted text.
 	ExternalURLs []string
@@ -91,10 +93,20 @@ type archiveOptions struct {
 	nested           bool
 	confluenceHeader bool
 	extraParts       int
+	// html replaces the generated page. The caller states its reference counts.
+	html string
+}
+
+// cssPage wraps style text and body markup in a page that keeps a visible word.
+func cssPage(word, style, body string) string {
+	return fmt.Sprintf("<html><head><style>%s</style></head><body><h1>%s heading</h1>%s</body></html>", style, word, body)
 }
 
 func buildArchive(options archiveOptions) sample {
 	html, urls := page(options.word, options.external, options.inline)
+	if options.html != "" {
+		html, urls = options.html, nil
+	}
 	contentType := "text/html; charset=utf-8"
 	transfer := "8bit"
 	body := html
@@ -171,6 +183,35 @@ func corpus() []sample {
 	for index := range 3 {
 		variant := archiveOptions{word: words[index], external: 2 + index, inline: index, confluenceHeader: true}
 		add(fmt.Sprintf("export-%d.doc", index), buildArchive(variant))
+	}
+
+	// CSS reference cases. Only a reference that is code counts: url() and
+	// @import inside a CSS comment name nothing, and a CSS escape cannot hide a
+	// real reference. External counts what a renderer would fetch.
+	const asset = "https://assets.example.test/a"
+	cssCases := []struct {
+		name            string
+		style, body     string
+		external, inlin int
+	}{
+		{name: "css-comment-url", style: "/* url(" + asset + ".png) */p{margin:0}"},
+		{name: "css-comment-import", style: `/* @import "` + asset + `.css"; */p{margin:0}`},
+		{name: "css-attr-comment", body: `<p style="/* url(` + asset + `.png) */color:red">styled</p>`},
+		{name: "css-escape-url", style: `p{background:u\rl(` + asset + `.png)}`, external: 1},
+		{name: "css-escape-hex", style: `p{background:url("htt\70s://assets.example.test/b.png")}`, external: 1},
+		{name: "css-real-url", style: "p{background:url(" + asset + ".png)}", external: 1},
+		{name: "css-real-import", style: `@import "` + asset + `.css";p{margin:0}`, external: 1},
+		{name: "css-real-import-url", style: `@import url(` + asset + `.css);p{margin:0}`, external: 1},
+		{name: "css-real-attr", body: `<p style="background:url(` + asset + `.png)">styled</p>`, external: 1},
+		{name: "css-comment-and-real", style: "/* url(" + asset + ".png) */p{background:url(" + asset + ".gif)}", external: 1},
+		{name: "css-cid", style: "p{background:url(cid:img0@example.test)}", inlin: 1},
+	}
+	for index, c := range cssCases {
+		word := fmt.Sprintf("cssword%c", rune('a'+index))
+		variant := archiveOptions{word: word, inline: c.inlin, html: cssPage(word, c.style, c.body)}
+		built := buildArchive(variant)
+		built.External = c.external
+		add(c.name+".mhtml", built)
 	}
 
 	// True compound-file Word documents must keep their Word identity.

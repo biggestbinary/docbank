@@ -21,8 +21,9 @@ type Analysis struct {
 	Parts int
 	// ExpandedBytes counts the decoded bytes of every leaf part.
 	ExpandedBytes int64
-	// References counts the resources the HTML names, by resolution.
-	References References
+	// ExternalReferences reports that some page names a resource outside the
+	// archive. A browser would fetch it; the extractor never does.
+	ExternalReferences bool
 }
 
 // Page is one HTML part of an archive.
@@ -30,17 +31,6 @@ type Page struct {
 	// PartIndex is the part's position among all leaf parts.
 	PartIndex int
 	HTML      []byte
-}
-
-// References counts resource references found in the HTML parts. External
-// references would make a browser fetch; the extractor never does.
-type References struct {
-	// Inline names a part of the same archive (cid:, Content-Location, data:).
-	Inline int
-	// External names a resource outside the archive.
-	External int
-	// Unresolved is relative or opaque and matches no part.
-	Unresolved int
 }
 
 // Errors returned by Analyze. Callers classify them with errors.Is.
@@ -52,8 +42,8 @@ var (
 )
 
 // Analyze reads an RFC 2557 archive entirely in memory. It decodes transfer
-// encodings and character sets, keeps only the HTML parts, and counts every
-// resource reference without resolving or fetching any of them.
+// encodings and character sets, keeps only the HTML parts, and checks every
+// page for external resource references without resolving or fetching any of them.
 func Analyze(data []byte) (Analysis, error) {
 	archive, err := mhtmlparse.Parse(data, formatdetect.MHTMLLimits(), func(mediaType string) bool {
 		return mediaType == "text/html" || mediaType == "application/xhtml+xml"
@@ -83,10 +73,7 @@ func Analyze(data []byte) (Analysis, error) {
 		if err != nil {
 			return Analysis{}, fmt.Errorf("%w: HTML part %d has an unsupported character set", ErrMalformed, index)
 		}
-		refs := archive.Classify(utf8)
-		analysis.References.Inline += refs.Inline
-		analysis.References.External += refs.External
-		analysis.References.Unresolved += refs.Unresolved
+		analysis.ExternalReferences = analysis.ExternalReferences || archive.HasExternalReference(utf8)
 		analysis.Pages = append(analysis.Pages, Page{PartIndex: index, HTML: utf8})
 	}
 	if len(analysis.Pages) == 0 {

@@ -51,13 +51,21 @@ type GroupStat struct {
 	Misdetected int `json:"misdetected"`
 	// Archives counts well-formed archives; Extracted counts those that
 	// produced non-empty text containing the page's visible word.
-	Archives       int `json:"archives"`
-	Extracted      int `json:"extracted"`
-	ExternalRefs   int `json:"external_refs"`
-	ExternalSeen   int `json:"external_seen"`
+	Archives  int `json:"archives"`
+	Extracted int `json:"extracted"`
+	// ExpectWarn counts archives that name a fetchable external resource;
+	// Warned counts rendered archives whose receipt carries
+	// external_references_blocked. FalseWarn counts warnings on archives with
+	// no such resource; MissedWarn counts archives that needed one and got none.
+	ExpectWarn     int `json:"expect_warn"`
+	Warned         int `json:"warned"`
+	FalseWarn      int `json:"false_warn"`
+	MissedWarn     int `json:"missed_warn"`
 	ExternalLeaked int `json:"external_leaked"`
-	InlineRefs     int `json:"inline_refs"`
-	InlineResolved int `json:"inline_resolved"`
+	// InlineOnly counts archives that name only cid: parts; InlineClean counts
+	// those rendered without the external warning.
+	InlineOnly  int `json:"inline_only"`
+	InlineClean int `json:"inline_clean"`
 }
 
 // SampleResult is one file's outcome.
@@ -67,6 +75,7 @@ type SampleResult struct {
 	MIME       string `json:"mime"`
 	DetectedAs string `json:"detected_as"`
 	Extracted  bool   `json:"extracted"`
+	Warned     bool   `json:"warned"`
 }
 
 func policyFor(name, mediaType string, data []byte) media.InspectionPolicy {
@@ -114,8 +123,12 @@ func measure(ctx context.Context, t *testing.T, label string) Result {
 		outcome := SampleResult{Name: input.Name, Kind: input.Kind, MIME: mediaType, DetectedAs: detected}
 		if input.Archive {
 			group.Archives++
-			group.ExternalRefs += input.External
-			group.InlineRefs += input.Inline
+			if input.External > 0 {
+				group.ExpectWarn++
+			}
+			if input.External == 0 && input.Inline > 0 {
+				group.InlineOnly++
+			}
 		}
 		if record.Eligible {
 			if rendered := render(ctx, t, input, record); rendered != nil {
@@ -123,9 +136,22 @@ func measure(ctx context.Context, t *testing.T, label string) Result {
 				if rendered.extracted && input.Archive {
 					group.Extracted++
 				}
-				group.ExternalSeen += rendered.externalSeen
+				outcome.Warned = rendered.warned
 				group.ExternalLeaked += rendered.leaked
-				group.InlineResolved += rendered.inlineResolved
+				if input.Archive && rendered.rendered {
+					switch {
+					case rendered.warned && input.External > 0:
+						group.Warned++
+					case rendered.warned:
+						group.Warned++
+						group.FalseWarn++
+					case input.External > 0:
+						group.MissedWarn++
+					}
+					if input.External == 0 && input.Inline > 0 && !rendered.warned {
+						group.InlineClean++
+					}
+				}
 			}
 		}
 		result.Samples = append(result.Samples, outcome)
@@ -134,10 +160,10 @@ func measure(ctx context.Context, t *testing.T, label string) Result {
 }
 
 type rendering struct {
-	extracted      bool
-	externalSeen   int
-	leaked         int
-	inlineResolved int
+	rendered  bool
+	extracted bool
+	warned    bool
+	leaked    int
 }
 
 func TestEval(t *testing.T) {

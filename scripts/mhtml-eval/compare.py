@@ -14,6 +14,12 @@ def total(result, key):
     return sum(g[key] for g in result["groups"].values())
 
 
+def val(result, key):
+    if key == "warned_ok":
+        return total(result, "warned") - total(result, "false_warn")
+    return total(result, key)
+
+
 def count(result, name):
     return sum(g["detected_as"].get(name, 0) for g in result["groups"].values())
 
@@ -44,11 +50,20 @@ def main(before_path, after_path):
     print("| Measure | Before | After |")
     print("| --- | --- | --- |")
     print("| Rendition with non-empty text | %s | %s |" % (pct(total(before, "extracted"), arch_b), pct(total(after, "extracted"), arch_a)))
-    print("| External resource references blocked | %s | %s |" % (
-        pct(total(before, "external_seen"), total(before, "external_refs")), pct(total(after, "external_seen"), total(after, "external_refs"))))
+    for label, key, expect in (
+        ("Archives needing the warning that got it", "warned_ok", "expect_warn"),
+        ("Archives needing the warning that missed it", "missed_warn", "expect_warn"),
+    ):
+        print("| %s | %s | %s |" % (label, pct(val(before, key), total(before, expect)), pct(val(after, key), total(after, expect))))
+    print("| False warnings (no fetchable reference) | %d | %d |" % (total(before, "false_warn"), total(after, "false_warn")))
     print("| External URLs leaked into text | %d | %d |" % (total(before, "external_leaked"), total(after, "external_leaked")))
-    print("| Inline cid: parts resolved | %s | %s |" % (
-        pct(total(before, "inline_resolved"), total(before, "inline_refs")), pct(total(after, "inline_resolved"), total(after, "inline_refs"))))
+    print("| Inline-only archives rendered without the warning | %s | %s |" % (
+        pct(total(before, "inline_clean"), total(before, "inline_only")), pct(total(after, "inline_clean"), total(after, "inline_only"))))
+    print("\n### Cases whose warning changed\n")
+    old = {s["name"]: s["warned"] for s in before["samples"]}
+    for s in after["samples"]:
+        if old.get(s["name"]) != s["warned"]:
+            print("- %s: warned %s -> %s" % (s["name"], old.get(s["name"]), s["warned"]))
     print("\n### Refusal reasons (after)\n")
     reasons = {}
     for g in after["groups"].values():
