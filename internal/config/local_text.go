@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"go.kenn.io/docbank/document"
@@ -63,14 +65,20 @@ func (c Config) WithLocalText(model string) (Config, error) {
 	if !ok {
 		return c, fmt.Errorf("unknown local text model %q", model)
 	}
+	var err error
 	if _, exists := c.ProcessingProfiles[LocalTextProfile]; exists {
 		return c, fmt.Errorf("processing profile %q is reserved for local text", LocalTextProfile)
 	}
-	h := localTextFingerprint
-	rendition, err := localTextRendition(LocalTextIdentity{Office: c.OfficePDF != nil})
-	if err != nil {
+	// Every reader runs on this host. The Office reader joins the descriptor only
+	// when the operator pinned a sandboxed LibreOffice in [office_pdf].
+	rendition := RenditionProfileConfig{}
+	if c.LocalTextRendition != nil {
+		rendition = *c.LocalTextRendition
+	} else if rendition, err = localTextCompositeRendition(c.OfficePDF != nil); err != nil {
 		return c, err
 	}
+	h := localTextFingerprint
+	c.RenditionProfiles = maps.Clone(c.RenditionProfiles)
 	c.RenditionProfiles[LocalTextProfile] = rendition
 	embedding := EmbeddingProfileConfig{
 		Activation: "optional", CompatibilityID: "nomic/search/v1", DescriptorID: openaicompat.ProviderID,
@@ -112,40 +120,11 @@ func (c Config) WithLocalText(model string) (Config, error) {
 	return c, nil
 }
 
-// WithLocalTextRendition returns a copy whose built-in local-text recipe carries
-// an earlier rendition identity. The daemon uses it to find consent granted
-// under that identity; it never runs a vault under the result.
-func (c Config) WithLocalTextRendition(identity LocalTextIdentity) (Config, error) {
-	rendition, err := localTextRendition(identity)
-	if err != nil {
-		return c, err
-	}
-	c.RenditionProfiles = maps.Clone(c.RenditionProfiles)
-	c.RenditionProfiles[LocalTextProfile] = rendition
-	return c, nil
-}
-
-// localTextRendition is the one rendition binding of the built-in recipe. Every
-// reader runs on this host. The Office reader joins the composite descriptor
-// only when the operator pinned a sandboxed LibreOffice in [office_pdf].
-func localTextRendition(identity LocalTextIdentity) (RenditionProfileConfig, error) {
+// localTextRendition binds one local-text rendition descriptor to the stable
+// anonymous binding identities. Every variant shares them, so only the
+// descriptor and limits tell one identity from another.
+func localTextRendition(adapter string, descriptor document.RenditionDescriptor, maxBytes int64, maxUnits int) RenditionProfileConfig {
 	h := localTextFingerprint
-	adapter, maxBytes, maxUnits := localtext.AdapterContract, localtext.MaxDocumentBytes, localtext.MaxUnits
-	var descriptor document.RenditionDescriptor
-	var err error
-	if identity.Legacy {
-		var provider *plaintext.Provider
-		adapter, maxBytes, maxUnits = legacyLocalTextAdapter, plaintext.MaxDocumentBytes, 1
-		provider, err = plaintext.New(plaintext.Profile{MaxDocumentBytes: plaintext.MaxDocumentBytes})
-		if err == nil {
-			descriptor = provider.Descriptor()
-		}
-	} else {
-		descriptor, err = localtext.Descriptor(localtext.Profile{OfficeEnabled: identity.Office})
-	}
-	if err != nil {
-		return RenditionProfileConfig{}, err
-	}
 	return RenditionProfileConfig{ //nolint:gosec // Stable anonymous binding identities contain no credentials.
 		AdapterContract: adapter, AuthorizationFingerprint: h("render-authorization"),
 		CredentialBinding: "credential:local-text", DeploymentFingerprint: h("render-deployment"),
@@ -153,12 +132,44 @@ func localTextRendition(identity LocalTextIdentity) (RenditionProfileConfig, err
 		DisclosureFingerprint: h("render-disclosure"), MaxDocumentBytes: maxBytes,
 		MaxResponseBytes: 64 << 20, MaxUnits: maxUnits, RequestedArtifacts: []string{"structured_evidence"},
 		TrustBoundary: string(descriptor.TrustBoundary), UploadOptionsFingerprint: h("render-upload"),
-	}, nil
+	}
 }
 
-// legacyLocalTextAdapter is the plaintext-only reader the built-in profile used
-// before it routed over every local format.
-const legacyLocalTextAdapter = "docbank-plaintext-rendition/v1"
+func localTextCompositeRendition(office bool) (RenditionProfileConfig, error) {
+	descriptor, err := localtext.Descriptor(localtext.Profile{OfficeEnabled: office})
+	if err != nil {
+		return RenditionProfileConfig{}, err
+	}
+	return localTextRendition(localtext.AdapterContract, descriptor, localtext.MaxDocumentBytes, localtext.MaxUnits), nil
+}
+
+// earlierLocalTextOffice stands in for [office_pdf] when a config needs the
+// other Office setting. It names no real file and opens nothing: the daemon
+// builds such a config only to read an earlier profile's consent requests.
+// The path is absolute on every platform, so the Office runtime accepts it.
+var earlierLocalTextOffice = OfficePDFConfig{LibreOffice: filepath.Join(os.TempDir(), "docbank-earlier-local-text", "soffice.bin"), LibreOfficeSHA256: strings.Repeat("0", 64)}
+
+// EarlierLocalTextConfigs returns copies of the config under which the
+// built-in local-text profile held a different rendition identity: the
+// plain-text-only reader every earlier release shipped, and the composite
+// reader with [office_pdf] switched. Consent binds to the exact profile
+// fingerprint, so the daemon reads each earlier identity's consent and carries
+// it forward instead of silently dropping an upgraded vault's approval.
+func (c Config) EarlierLocalTextConfigs() ([]Config, error) {
+	plain, err := plaintext.New(plaintext.Profile{MaxDocumentBytes: plaintext.MaxDocumentBytes})
+	if err != nil {
+		return nil, err
+	}
+	legacy := c
+	legacy.LocalTextRendition = new(localTextRendition("docbank-plaintext-rendition/v1", plain.Descriptor(), plaintext.MaxDocumentBytes, 1))
+	toggled := c
+	toggled.LocalTextRendition = nil
+	toggled.OfficePDF = nil
+	if c.OfficePDF == nil {
+		toggled.OfficePDF = new(earlierLocalTextOffice)
+	}
+	return []Config{legacy, toggled}, nil
+}
 
 // LocalTextEmbedding keeps the model and input identity while moving its transport.
 func LocalTextEmbedding(p EmbeddingProfileConfig, mode string) (EmbeddingProfileConfig, error) {

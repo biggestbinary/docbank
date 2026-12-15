@@ -34,6 +34,8 @@ func registerContentWriteOpenAPI(api huma.API) {
 				Schema: &huma.Schema{Type: "integer", Format: "int64"}},
 			{Name: "If-Match", In: "header", Required: true, Description: "Quoted or bare current node revision",
 				Schema: &huma.Schema{Type: openAPIStringType}},
+			{Name: ProvenanceHeader, In: "header", Description: provenanceHeaderDescription,
+				Schema: &huma.Schema{Type: openAPIStringType}},
 			{Name: BlobHashHeader, In: "header", Required: true,
 				Description: "Expected lowercase hexadecimal SHA-256 of the request body",
 				Schema:      &huma.Schema{Type: openAPIStringType, Pattern: "^[0-9a-f]{64}$"}},
@@ -87,6 +89,11 @@ func handleContentWrite(w http.ResponseWriter, r *http.Request, d Deps, g *gate)
 		writeError(w, NewError(http.StatusUnprocessableEntity, "validation", mimeErr.Error()))
 		return
 	}
+	origin, originErr := parseUploadProvenance(r)
+	if originErr != nil {
+		writeError(w, originErr)
+		return
+	}
 
 	if limitUploadInactivity(w, r, d.Logger) == nil {
 		return
@@ -97,8 +104,8 @@ func handleContentWrite(w http.ResponseWriter, r *http.Request, d Deps, g *gate)
 			limited := &io.LimitedReader{R: r.Body, N: expectedSize + 1}
 			ing := &ingest.Ingester{Store: d.Store, Blobs: d.Blobs}
 			var replaceErr error
-			result, replaceErr = ing.ReplaceContent(r.Context(), nodeID, ifRev, mimeType,
-				limited, expectedHash, expectedSize)
+			result, replaceErr = ing.ReplaceContentWithOrigin(r.Context(), nodeID, ifRev, mimeType,
+				limited, expectedHash, expectedSize, origin)
 			return replaceErr
 		})
 	})

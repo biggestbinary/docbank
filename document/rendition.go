@@ -53,8 +53,8 @@ func IsRenditionProvenanceWarning(code string) bool {
 // PDFTextProviderID identifies the local PDF text extractor for safe crash recovery.
 const PDFTextProviderID = "pdftext.in-process-v1"
 
-// LocalTextProviderID identifies the composite local-text reader, whose readers
-// all run on this host and are safe to repeat after a crash.
+// LocalTextProviderID identifies the composite local-text provider. It runs
+// in process, so an interrupted call is safe to repeat.
 const LocalTextProviderID = "localtext.in-process-v1"
 
 // Sanitizer bounds fixed for rendition/v1. They are part of the policy

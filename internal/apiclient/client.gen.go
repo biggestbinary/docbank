@@ -13136,6 +13136,60 @@ func (c *Client) ResolveDocumentSourceFence(ctx context.Context, options *Resolv
 	return responseParser(ctx, resp)
 }
 
+// ListProvenanceVersions Find content versions by the origin fact bound to them
+func (c *Client) ListProvenanceVersions(ctx context.Context, options *ListProvenanceVersionsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListProvenanceVersionsResponse, error) {
+	var err error
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"limit":              {Style: "form", Explode: &[]bool{false}[0]},
+		"offset":             {Style: "form", Explode: &[]bool{false}[0]},
+		"source_description": {Style: "form", Explode: &[]bool{false}[0]},
+		"source_kind":        {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/api/v1/provenance/versions",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	responseParser := func(_ context.Context, resp *runtime.Response) (*ListProvenanceVersionsResponse, error) {
+		switch resp.StatusCode {
+
+		case 200:
+
+			target := new(ListProvenanceVersionsResponse)
+			if err := json.Unmarshal(resp.Content, target); err != nil {
+				return nil, &runtime.ResponseDecodeError{
+					StatusCode: resp.StatusCode, ContentType: resp.Headers.Get("Content-Type"),
+					ContentLength: len(resp.Content), TargetType: "ListProvenanceVersionsResponse", Body: resp.Content, Err: err,
+				}
+			}
+
+			return target, nil
+
+		default:
+
+			return nil, decodeAPIError[ListProvenanceVersionsErrorResponse](resp, "ListProvenanceVersionsErrorResponse")
+
+		}
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/provenance/versions")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+	if resp.Streaming {
+		return nil, c.acceptStream(resp, 200)
+	}
+	return responseParser(ctx, resp)
+}
+
 // ListPushSources List the last accepted bytes of a push name's sources
 func (c *Client) ListPushSources(ctx context.Context, options *ListPushSourcesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListPushSourcesResponse, error) {
 	var err error
@@ -26353,6 +26407,37 @@ func (o *ResolveDocumentSourceFenceRequestOptions) GetHeader() (map[string]strin
 	return nil, nil
 }
 
+// ListProvenanceVersionsRequestOptions is the options needed to make a request to ListProvenanceVersions.
+type ListProvenanceVersionsRequestOptions struct {
+	Query *ListProvenanceVersionsQuery
+}
+
+// GetPathParams returns the path params as a map.
+func (o *ListProvenanceVersionsRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *ListProvenanceVersionsRequestOptions) GetQuery() (map[string]any, error) {
+	encoded, err := json.Marshal(o.Query, json.StringifyNumbers(true))
+	if err != nil {
+		return nil, err
+	}
+	var params map[string]any
+	err = json.Unmarshal(encoded, &params)
+	return params, err
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *ListProvenanceVersionsRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *ListProvenanceVersionsRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // ListPushSourcesRequestOptions is the options needed to make a request to ListPushSources.
 type ListPushSourcesRequestOptions struct {
 	Query *ListPushSourcesQuery
@@ -29505,6 +29590,9 @@ type ReplaceNodeContentHeaders struct {
 	// IfMatch Quoted or bare current node revision
 	IfMatch string `json:"If-Match"`
 
+	// XDocbankProvenance Optional JSON origin fact recorded with the new version in the same transaction: {"source_kind","source_description","original_path","supersedes"?}. The fact is bound to that version and returned by GET /nodes/{id}/provenance and GET /provenance/versions. If any check fails, nothing is written.
+	XDocbankProvenance *string `json:"X-Docbank-Provenance,omitempty"`
+
 	// XDocbankBlobHash Expected lowercase hexadecimal SHA-256 of the request body
 	XDocbankBlobHash string `json:"X-Docbank-Blob-Hash"`
 
@@ -29696,6 +29784,9 @@ type RenameTagHeaders struct {
 type UploadFileHeaders struct {
 	// XDocbankURLFetch JSON URL fetch evidence
 	XDocbankURLFetch *string `json:"X-Docbank-URL-Fetch,omitempty"`
+
+	// XDocbankProvenance Optional JSON origin fact recorded with the new version in the same transaction: {"source_kind","source_description","original_path","supersedes"?}. The fact is bound to that version and returned by GET /nodes/{id}/provenance and GET /provenance/versions. If any check fails, nothing is written.
+	XDocbankProvenance *string `json:"X-Docbank-Provenance,omitempty"`
 
 	// XDocbankBlobHash Expected lowercase hexadecimal SHA-256 of the file payload
 	XDocbankBlobHash string `json:"X-Docbank-Blob-Hash"`
@@ -31133,6 +31224,13 @@ type ListDocumentProcessingProfilesQuery struct {
 	IncludeConfigured *bool `json:"include_configured,omitempty"`
 }
 
+type ListProvenanceVersionsQuery struct {
+	SourceKind        *string `json:"source_kind,omitempty"`
+	SourceDescription *string `json:"source_description,omitempty"`
+	Limit             *int64  `json:"limit,omitempty"`
+	Offset            *int64  `json:"offset,omitempty"`
+}
+
 type ListPushSourcesQuery struct {
 	PushName string  `json:"push_name"`
 	After    *string `json:"after,omitempty"`
@@ -32495,6 +32593,10 @@ type ListDocumentProcessingProfilesErrorResponse = Error
 type ResolveDocumentSourceFenceResponse = api.DocumentSourceFenceResolution
 
 type ResolveDocumentSourceFenceErrorResponse = Error
+
+type ListProvenanceVersionsResponse = api.ProvenanceVersionPage
+
+type ListProvenanceVersionsErrorResponse = Error
 
 type ListPushSourcesResponse = api.PushSourcePage
 
@@ -34305,6 +34407,10 @@ type ProvenanceAppendRequest = api.ProvenanceAppendRequest
 type ProvenanceFact = api.ProvenanceFact
 
 type ProvenancePage = api.ProvenancePage
+
+type ProvenanceVersion = api.ProvenanceVersion
+
+type ProvenanceVersionPage = api.ProvenanceVersionPage
 
 type ProviderDescriptorV1 = document.ProviderDescriptorV1
 

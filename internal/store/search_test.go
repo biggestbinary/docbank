@@ -3827,3 +3827,24 @@ func checkSearchExplainedLexicalCandidatesReportsRawScores(t *testing.T, open fu
 		require.Positive(t, *hit.Score, hit.Path) // Higher is better for both name and content hits.
 	}
 }
+
+func checkSearchPageNameHitsAlwaysCarryTheirScore(t *testing.T, open func(*testing.T) *Store) {
+	t.Helper()
+	t.Parallel()
+	s := open(t)
+	ctx := t.Context()
+	_, err := s.CreateFile(ctx, s.RootID(), "mercury-notes.txt", fakeHash("a1"), 1, "text/plain")
+	require.NoError(t, err)
+	_, err = s.CreateFile(ctx, s.RootID(), "plain.txt", fakeHash("a2"), 1, "text/plain")
+	require.NoError(t, err)
+	require.NoError(t, s.RecordExtraction(ctx, ExtractionResult{BlobHash: fakeHash("a2"), Extractor: "plain-text",
+		ExtractorVersion: 1, Status: ExtractionOK, Text: "mercury mercury mercury"}))
+	hits, _, err := s.SearchPage(ctx, "mercury", 10)
+	require.NoError(t, err)
+	require.Len(t, hits, 2)
+	require.Equal(t, SearchMatchName, hits[0].Match)
+	require.NotNil(t, hits[0].score, "name hits carry the raw lexical score on every read")
+	require.Positive(t, *hits[0].score)
+	require.Equal(t, SearchMatchContent, hits[1].Match)
+	require.Nil(t, hits[1].score, "content hits carry no name score")
+}

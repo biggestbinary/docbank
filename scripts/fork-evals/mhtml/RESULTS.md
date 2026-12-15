@@ -123,3 +123,16 @@ Before = before, After = after.
 | export-1.doc | warned | false | true |
 | export-2.doc | extracted | false | true |
 | export-2.doc | warned | false | true |
+
+## Refactor eval: `local_only` flag and shared budget
+
+`TestRefactorEval` (synthetic data) on `origin/main` (`ee89eaea`) vs the refactor branch. Compare with `compare_refactor.py`; it exits 1 on any difference other than `mhtml` joining the `local_only` rows.
+
+| Measure | Before | After | Same |
+| --- | --- | --- | --- |
+| mistral_formats | 26 | 26 | yes |
+| catalog (non-flag fields) | 57 rows | 57 rows | yes |
+| detected (`.mhtml`, `.mht`, `.doc`) | mhtml x3 | mhtml x3 | yes |
+| coverage (`mhtml`, `epub`) | 2 rows | 2 rows | yes |
+| catalog_local_only | docm, odp, vsd, vsdx | docm, odp, vsd, vsdx, mhtml | intended change |
+| budget cases (224; 164 rejected) | 224 | 224 | all identical |

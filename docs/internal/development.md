@@ -382,6 +382,7 @@ quality uses `document/embedding/eval.Evaluate`, as `scripts/rerank-eval` does.
 | `mhtml` | Detection, admission, extraction and the blocked-reference warning for web archives | `mhtml_eval_before` drops the extractor |
 | `office-render` | Admission and sandboxed LibreOffice conversion per Office format | Runs only in the render-pdf image with `DOCBANK_TEST_LIBREOFFICE_EXECUTABLE`; `make_fixtures.py` builds the fixtures; no before tag |
 | `pdf-ocr` | Per-page embedded-text-else-OCR extraction over six scenarios | `pdf_ocr_eval_before` swaps in base shims; `EVAL_BASE=whole-ocr` selects the whole-document OCR base; stand-in latency is fake time |
+| `provenance` | Share of versions whose receipt and origin docbank returns alone, writes left without their fact after a rejected request, upload latency with and without the fact | The base binary is driven through its two-call path; latency varies per machine |
 | `readpage` | The shared PDF page reader's outcomes for page errors, limits and page-count mismatch | Not a Go package of its own: `run.sh` copies the test into `document/renderpdf`; `make eval` runs it |
 | `substrate` | MCP tools, 17 intake probes and search results in default and substrate mode; `TestStatusConnections` counts the connections `daemon status` opens | Needs `EVAL_BIN` for a base |
 | `search-floor` | Absent-topic accuracy, recall@10, MRR, floor sweep, lane scores, actual mode | 24 synthetic documents in `fixture.json`; stand-in hash-vector embedder; the chosen floor shows the mechanism, not a value for a real model |

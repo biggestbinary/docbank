@@ -53,6 +53,8 @@ func registerUploadOpenAPI(api huma.API) {
 			{Name: "name", In: openAPIQueryLocation, Required: true,
 				Description: "Virtual filename; must equal the multipart filename", Schema: &huma.Schema{Type: openAPIStringType, MinLength: new(1)}},
 			{Name: "X-Docbank-URL-Fetch", In: "header", Description: "JSON URL fetch evidence", Schema: &huma.Schema{Type: openAPIStringType}},
+			{Name: ProvenanceHeader, In: "header", Description: provenanceHeaderDescription,
+				Schema: &huma.Schema{Type: openAPIStringType}},
 			{Name: BlobHashHeader, In: "header", Required: true,
 				Description: "Expected lowercase hexadecimal SHA-256 of the file payload",
 				Schema:      &huma.Schema{Type: openAPIStringType, Pattern: "^[0-9a-f]{64}$"}},
@@ -104,6 +106,16 @@ func handleUpload(w http.ResponseWriter, r *http.Request, d Deps, g *gate) {
 			return
 		}
 	}
+	origin, originErr := parseUploadProvenance(r)
+	if originErr != nil {
+		rejectUpload(w, originErr)
+		return
+	}
+	if origin != nil && fetch != nil {
+		rejectUpload(w, NewError(http.StatusUnprocessableEntity, "validation",
+			ProvenanceHeader+" cannot be combined with X-Docbank-URL-Fetch"))
+		return
+	}
 	var result ingest.UploadResult
 	received := receiveUpload(w, r, d, g, uploadPayload{
 		name: name, expectedSize: expectedSize,
@@ -117,6 +129,8 @@ func handleUpload(w http.ResponseWriter, r *http.Request, d Deps, g *gate) {
 			var err error
 			if fetch != nil {
 				result, err = prepared.CommitSource(r.Context(), "url", raw, fetch.RequestedURL)
+			} else if origin != nil {
+				result, err = prepared.CommitWithOrigin(r.Context(), *origin)
 			} else {
 				result, err = prepared.Commit(r.Context())
 			}

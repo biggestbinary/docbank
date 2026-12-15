@@ -40,6 +40,9 @@ func detectMHTML(reader io.ReaderAt, size int64) (CandidateFormat, error) {
 	if _, err := mhtmlparse.Parse(content, MHTMLLimits(), nil); err != nil {
 		return CandidateFormat{}, fmt.Errorf("declared MHTML archive is invalid: %w", err)
 	}
-	format, _ := CandidateFormatByID(mhtmlFormatID)
+	format, ok := DetectableFormatByID(mhtmlFormatID)
+	if !ok {
+		return CandidateFormat{}, errors.New("MHTML is missing from the format catalog")
+	}
 	return format, nil
 }

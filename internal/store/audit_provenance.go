@@ -21,6 +21,7 @@ func persistAuditedProvenanceAppend(
 	ctx context.Context, tx *sql.Tx, vaultID, operationID, recordedAt string,
 	nodeSequence int64, authority auditAuthorityState, scopes []auditScopeState,
 	priorNode, resultingNode Node, ingest metadataIngest, provenance metadataProvenance,
+	binding *ProvenanceVersionBinding,
 ) error {
 	eventKind := "provenance_add"
 	if provenance.Supersedes != nil {
@@ -28,7 +29,7 @@ func persistAuditedProvenanceAppend(
 	}
 	return persistAuditedProvenanceMutation(
 		ctx, tx, vaultID, operationID, recordedAt, nodeSequence, authority, scopes,
-		priorNode, resultingNode, ingest, provenance, nil, eventKind, true,
+		priorNode, resultingNode, ingest, provenance, binding, eventKind, true,
 	)
 }
 
@@ -355,10 +356,10 @@ func (replay *auditedHistoryReplay) validateProvenanceAppendDelta(
 		return replayedProvenanceMutation{}, err
 	}
 	changes, err := auditRecordListField(delta.record, "changes")
-	if err != nil || len(changes) != 2 {
-		return replayedProvenanceMutation{}, errors.New("provenance mutation must contain ingest and provenance changes")
+	if err != nil || len(changes) < 2 || len(changes) > 3 {
+		return replayedProvenanceMutation{}, errors.New("provenance mutation must contain ingest and provenance changes and an optional binding")
 	}
-	var change, ingestChange audit.Record
+	var change, ingestChange, bindingChange audit.Record
 	for _, candidate := range changes {
 		kind, kindErr := auditTextField(candidate, "record_kind")
 		if kindErr != nil {
@@ -383,6 +384,11 @@ func (replay *auditedHistoryReplay) validateProvenanceAppendDelta(
 				return replayedProvenanceMutation{}, errors.New("provenance mutation repeats its ingest change")
 			}
 			ingestChange = candidate
+		case metadataProvenanceVersionBindingType:
+			if bindingChange.Kind != "" {
+				return replayedProvenanceMutation{}, errors.New("provenance mutation repeats its binding change")
+			}
+			bindingChange = candidate
 		default:
 			return replayedProvenanceMutation{}, fmt.Errorf("provenance mutation carries unsupported attachment %q", kind)
 		}
@@ -462,11 +468,53 @@ func (replay *auditedHistoryReplay) validateProvenanceAppendDelta(
 	if supersedes != nil {
 		eventKind = "provenance_supersede"
 	}
+	if len(changes) == 3 && bindingChange.Kind == "" {
+		return replayedProvenanceMutation{}, errors.New("provenance mutation carries an unsupported third change")
+	}
+	var binding audit.Record
+	if bindingChange.Kind != "" {
+		binding, err = replay.validateProvenanceAppendBinding(mutation, bindingChange, nodeID, provenanceID)
+		if err != nil {
+			return replayedProvenanceMutation{}, err
+		}
+	}
 	usedDeltas[digest] = true
 	return replayedProvenanceMutation{
-		nodeID: nodeID, provenance: post, digest: digest,
+		nodeID: nodeID, provenance: post, binding: binding, digest: digest,
 		ingest: ingestPost, ingestAdded: true, eventKind: eventKind,
 	}, nil
+}
+
+// validateProvenanceAppendBinding checks that an appended fact pins itself to
+// the node's current content version at the time of its own operation.
+func (replay *auditedHistoryReplay) validateProvenanceAppendBinding(
+	mutation, change audit.Record, nodeID uint64, provenanceIdentity string,
+) (audit.Record, error) {
+	binding, err := validateAuditedIngestAddition(change)
+	if err != nil {
+		return audit.Record{}, err
+	}
+	key, err := attachedAuditKey(binding)
+	if err != nil {
+		return audit.Record{}, err
+	}
+	if _, exists := replay.attachments[key]; exists {
+		return audit.Record{}, errors.New("provenance mutation reuses binding identity")
+	}
+	contentVersionID, err := auditUUIDField(replay.states[nodeID], auditCurrentVersionIDField)
+	if err != nil {
+		return audit.Record{}, err
+	}
+	observedAt, err := auditTimestampField(mutation, auditRecordedAtField)
+	if err != nil {
+		return audit.Record{}, err
+	}
+	if err := validateAuditedProvenanceVersionBinding(
+		binding, provenanceIdentity, contentVersionID, observedAt,
+	); err != nil {
+		return audit.Record{}, err
+	}
+	return binding, nil
 }
 
 func validateReplayedProvenance(record audit.Record, newIngest string) error {

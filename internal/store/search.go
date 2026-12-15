@@ -41,8 +41,8 @@ type SearchHit struct {
 	Path  string
 	Match string
 
-	// score is the raw lexical relevance (higher is better) for explained
-	// candidate reads. Other reads leave it nil.
+	// score is the raw lexical relevance (higher is better) of a name hit on
+	// every read. Content hits leave it nil.
 	score *float64
 }
 
@@ -167,8 +167,8 @@ func (s *Store) searchExplainedLexicalCandidates(ctx context.Context, query stri
 		if err != nil {
 			return nil, false, err
 		}
-		nameQuery := sqlquery.Query{SQL: nameSearchPageSQLWithScore(names.SQL,
-			"AND n.kind='file' AND cv.version_id IS NOT NULL "+nameFilterSQL, true),
+		nameQuery := sqlquery.Query{SQL: nameSearchPageSQL(names.SQL,
+			"AND n.kind='file' AND cv.version_id IS NOT NULL "+nameFilterSQL),
 			Args: append(append(names.Args, filterArgs...), limit+1)}
 		if s.postgresSchema != "" {
 			nameQuery = names
@@ -177,7 +177,7 @@ func (s *Store) searchExplainedLexicalCandidates(ctx context.Context, query stri
 		if err != nil {
 			return nil, false, err
 		}
-		nameHits, err = scanScoredSearchRows(rows, SearchMatchName, query)
+		nameHits, err = scanSearchRows(rows, SearchMatchName, query)
 		if err != nil {
 			return nil, false, err
 		}
@@ -3184,22 +3184,14 @@ func nameSearchCandidates(match string) (sqlquery.Query, error) {
 	return query, nil
 }
 
+// nameSearchPageSQL appends each hit's raw lexical score to the node columns.
 func nameSearchPageSQL(names, filter string) string {
-	return nameSearchPageSQLWithScore(names, filter, false)
-}
-
-// nameSearchPageSQLWithScore optionally appends each hit's raw lexical score.
-func nameSearchPageSQLWithScore(names, filter string, scored bool) string {
-	extra := ""
-	if scored {
-		extra = `,name_page.score`
-	}
 	// CROSS JOIN leads from name hits; paging first loads full metadata only for the selected hits.
 	return `WITH name_matches AS (` + names + `), name_page AS (
 		SELECT n.id,name_matches.score,n.name FROM name_matches CROSS JOIN ` + nodeFrom + `
 		WHERE name_matches.doc_key=n.id AND n.trashed_at IS NULL ` + filter + `
 		ORDER BY name_matches.score DESC,n.name,n.id LIMIT ?
-	) SELECT ` + nodeCols + extra + ` FROM name_page CROSS JOIN ` + nodeFrom + `
+	) SELECT ` + nodeCols + `,name_page.score FROM name_page CROSS JOIN ` + nodeFrom + `
 		WHERE n.id=name_page.id
 		ORDER BY name_page.score DESC,name_page.name,name_page.id`
 }
@@ -3241,6 +3233,9 @@ func (s *Store) SearchPageWithOptions(
 		hits := make([]SearchHit, len(candidates))
 		for i, candidate := range candidates {
 			hits[i] = SearchHit{Node: candidate.Node, Path: candidate.Path, Match: candidate.Match}
+			if candidate.Match == SearchMatchName {
+				hits[i].score = candidate.Score
+			}
 		}
 		return hits, truncated, nil
 	}
@@ -3732,22 +3727,15 @@ func NormalizeSearchMIMEType(value string) (string, error) {
 	return mediaType, nil
 }
 
+// scanSearchRows reads node rows. Name rows end with the raw lexical score;
+// content rows carry none.
 func scanSearchRows(rows *sql.Rows, match, query string) ([]SearchHit, error) {
-	return scanSearchRowsWithScore(rows, match, query, false)
-}
-
-// scanScoredSearchRows reads rows from nameSearchPageSQLWithScore.
-func scanScoredSearchRows(rows *sql.Rows, match, query string) ([]SearchHit, error) {
-	return scanSearchRowsWithScore(rows, match, query, true)
-}
-
-func scanSearchRowsWithScore(rows *sql.Rows, match, query string, scored bool) ([]SearchHit, error) {
 	defer func() { _ = rows.Close() }()
 	var hits []SearchHit
 	for rows.Next() {
 		var score float64
 		var extra []any
-		if scored {
+		if match == SearchMatchName {
 			extra = []any{&score}
 		}
 		n, err := scanNode(rows, extra...)
@@ -3755,7 +3743,7 @@ func scanSearchRowsWithScore(rows *sql.Rows, match, query string, scored bool) (
 			return nil, err
 		}
 		hit := SearchHit{Node: n, Match: match}
-		if scored {
+		if match == SearchMatchName {
 			hit.score = &score
 		}
 		hits = append(hits, hit)

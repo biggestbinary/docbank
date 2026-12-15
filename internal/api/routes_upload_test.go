@@ -28,6 +28,7 @@ import (
 
 type uploadRequest struct {
 	urlFetch     string
+	provenance   string
 	name         string
 	filename     string
 	content      []byte
@@ -88,6 +89,9 @@ func sendUpload(
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	if in.urlFetch != "" {
 		req.Header.Set("X-Docbank-Url-Fetch", in.urlFetch)
+	}
+	if in.provenance != "" {
+		req.Header.Set(api.ProvenanceHeader, in.provenance)
 	}
 	req.Header.Set(api.BlobHashHeader, in.expectedHash)
 	req.Header.Set(api.BlobSizeHeader, strconv.FormatInt(in.expectedSize, 10))

@@ -185,6 +185,8 @@ CREATE TABLE {{schema}}.ingests (
     source_desc BYTEA NOT NULL
 );
 
+CREATE INDEX ingests_source ON {{schema}}.ingests(source_kind, substring(source_desc FROM 1 FOR 256));
+
 CREATE TABLE {{schema}}.provenance (
     identity       TEXT COLLATE "C" PRIMARY KEY NOT NULL,
     node_id        BIGINT NOT NULL REFERENCES {{schema}}.nodes(id) ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE,

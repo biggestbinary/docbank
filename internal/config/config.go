@@ -586,6 +586,10 @@ type Config struct {
 	SuppliedMediaEmbeddingProfile string `toml:"supplied_media_embedding_profile"`
 
 	EffectiveProfiles map[string]ResolvedProcessingProfile `toml:"-"`
+
+	// LocalTextRendition overrides the built-in local-text rendition identity.
+	// Only EarlierLocalTextConfigs sets it, to rebuild an earlier fingerprint.
+	LocalTextRendition *RenditionProfileConfig `toml:"-"`
 }
 
 // Default returns the configuration used when config.toml is absent.

@@ -2,7 +2,6 @@ package mistral
 
 import (
 	"fmt"
-	"slices"
 
 	"go.kenn.io/docbank/document/internal/formatdetect"
 )
@@ -17,28 +16,16 @@ const (
 // candidate does not authorize an upload.
 type CandidateFormat = formatdetect.CandidateFormat
 
-var candidateFormats = remoteCandidateFormats()
-
-// remoteCandidateFormats drops formats that only local providers extract.
-func remoteCandidateFormats() []CandidateFormat {
-	return slices.DeleteFunc(formatdetect.CandidateFormats(), func(candidate CandidateFormat) bool {
-		return candidate.ID == "mhtml"
-	})
-}
+var candidateFormats = formatdetect.CandidateFormats()
 
 // CandidateFormats returns a defensive copy in stable probe order.
 func CandidateFormats() []CandidateFormat {
-	return remoteCandidateFormats()
+	return formatdetect.CandidateFormats()
 }
 
 // CandidateFormatByID returns the candidate with the given stable identifier.
 func CandidateFormatByID(id string) (CandidateFormat, bool) {
-	for _, candidate := range candidateFormats {
-		if candidate.ID == id {
-			return candidate, true
-		}
-	}
-	return CandidateFormat{}, false
+	return formatdetect.CandidateFormatByID(id)
 }
 
 // ProbeFixtureSentinel returns the synthetic phrase required in one fixture.

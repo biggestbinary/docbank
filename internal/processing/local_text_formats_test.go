@@ -160,13 +160,6 @@ func TestLocalTextIndexesEveryLocalFormat(t *testing.T) {
 			require.NoError(t, err)
 			require.ElementsMatch(t, tc.warnings, view.Build.Warnings)
 			require.ElementsMatch(t, tc.warnings, lexical.Results[0].Warnings, "search carries the rendition's warnings")
-			// A selected-media result cites its exact build.
-			byBuild, err := setup.Service.resultRenditionWarnings(t.Context(), retrieval.Result{
-				Document: retrieval.DocumentIdentity{ContentVersionID: node.CurrentVersionID},
-				Evidence: []retrieval.EvidenceReference{{BuildID: view.Build.ID}}})
-			require.NoError(t, err)
-			require.ElementsMatch(t, tc.warnings, byBuild)
-
 			window, err := setup.Service.RenditionTextWindow(t.Context(), RenditionWindowRequest{VaultUID: fixture.catalog.VaultID(),
 				NodeID: node.ID, ContentVersionID: node.CurrentVersionID, AttachmentID: view.Attachment.ID, MaxChars: 100})
 			require.NoError(t, err)
@@ -224,63 +217,37 @@ func TestLocalTextAdmissionUsesThePerFormatCeiling(t *testing.T) {
 	require.True(t, small.Eligible, small.Reason)
 }
 
-// TestLocalTextNameMatchCarriesNoRenditionWarnings checks that a result found
-// only by its file name cites no build, so it carries no rendition warnings even
-// when the document has a rendered, warned build.
-func TestLocalTextNameMatchCarriesNoRenditionWarnings(t *testing.T) {
+// TestSearchWarningsComeOnlyFromCitedBuilds shows a name match on a rendered
+// document carries no warnings, and a cited build that is gone yields none.
+func TestSearchWarningsComeOnlyFromCitedBuilds(t *testing.T) {
 	t.Parallel()
 	fixture, setup := localTextFormatsFixture(t)
-	written, err := fixture.blobs.WriteDetailedContext(t.Context(), bytes.NewReader([]byte("# Note\n\nsynthetic plainterm text")))
+	written, err := fixture.blobs.WriteDetailedContext(t.Context(), bytes.NewReader(officeFixture(t, "synthetic.docx")))
 	require.NoError(t, err)
-	node, err := fixture.catalog.CreateFile(t.Context(), fixture.catalog.RootID(), "zephyrname.md", written.Hash, written.Size, "text/markdown", processingBlobPhysical(t, written))
+	node, err := fixture.catalog.CreateFile(t.Context(), fixture.catalog.RootID(), "zirconia.docx", written.Hash, written.Size,
+		"application/vnd.openxmlformats-officedocument.wordprocessingml.document", processingBlobPhysical(t, written))
 	require.NoError(t, err)
 	targets, err := setup.targets(t.Context(), "", 100)
 	require.NoError(t, err)
 	for _, item := range targets {
 		require.NoError(t, setup.process(t.Context(), item))
 	}
-	profile := setup.Service.profiles[config.LocalTextProfile]
-	view, err := fixture.catalog.ActiveRendition(t.Context(), node.CurrentVersionID, profile.record.Fingerprint)
-	require.NoError(t, err)
-	require.Equal(t, []string{"degraded_provenance"}, view.Build.Warnings, "the document has a warned rendition")
-
-	byName, err := setup.Service.Search(t.Context(), SearchRequest{Profile: config.LocalTextProfile, Query: "zephyrname", Mode: "lexical", Limit: 10, AllLive: &store.SearchOptions{}})
-	require.NoError(t, err)
-	require.Len(t, byName.Results, 1)
-	require.Equal(t, node.ID, byName.Results[0].Document.NodeID)
-	require.Empty(t, byName.Results[0].Warnings, "a name match cites no build")
-
-	byText, err := setup.Service.Search(t.Context(), SearchRequest{Profile: config.LocalTextProfile, Query: "plainterm", Mode: "lexical", Limit: 10, AllLive: &store.SearchOptions{}})
-	require.NoError(t, err)
-	require.Len(t, byText.Results, 1)
-	require.Equal(t, []string{"degraded_provenance"}, byText.Results[0].Warnings)
-}
-
-func TestResultRenditionWarningsUseOnlyCitedBuilds(t *testing.T) {
-	t.Parallel()
-	fixture, setup := localTextFormatsFixture(t)
-	written, err := fixture.blobs.WriteDetailedContext(t.Context(), bytes.NewReader([]byte("# Note\n\nsynthetic plainterm text")))
-	require.NoError(t, err)
-	node, err := fixture.catalog.CreateFile(t.Context(), fixture.catalog.RootID(), "note.md", written.Hash, written.Size, "text/markdown", processingBlobPhysical(t, written))
-	require.NoError(t, err)
-	targets, err := setup.targets(t.Context(), "", 100)
-	require.NoError(t, err)
-	for _, item := range targets {
-		require.NoError(t, setup.process(t.Context(), item))
-	}
-	profile := setup.Service.profiles[config.LocalTextProfile]
-	view, err := fixture.catalog.ActiveRendition(t.Context(), node.CurrentVersionID, profile.record.Fingerprint)
-	require.NoError(t, err)
-	document := retrieval.DocumentIdentity{ContentVersionID: node.CurrentVersionID}
-	warnings := func(evidence ...retrieval.EvidenceReference) []string {
-		got, err := setup.Service.resultRenditionWarnings(t.Context(), retrieval.Result{Document: document, Evidence: evidence})
+	search := func(query string) retrieval.Result {
+		report, err := setup.Service.Search(t.Context(), SearchRequest{Profile: config.LocalTextProfile, Query: query, Mode: "lexical", Limit: 10, AllLive: &store.SearchOptions{}})
 		require.NoError(t, err)
-		return got
+		require.Len(t, report.Results, 1)
+		return report.Results[0]
 	}
-	require.Empty(t, warnings(), "no evidence cites no build")
-	require.Empty(t, warnings(retrieval.EvidenceReference{}), "evidence without a build cites none")
-	require.Empty(t, warnings(retrieval.EvidenceReference{BuildID: "purged-build"}), "a purged build yields none")
-	require.Equal(t, []string{"degraded_provenance"}, warnings(retrieval.EvidenceReference{BuildID: view.Build.ID}))
-	require.Equal(t, []string{"degraded_provenance"}, warnings(retrieval.EvidenceReference{BuildID: "purged-build"}, retrieval.EvidenceReference{BuildID: view.Build.ID}, retrieval.EvidenceReference{BuildID: view.Build.ID}),
-		"warnings are the deduplicated union across cited builds")
+	content := search("basalt")
+	require.Equal(t, "rendition_segment", content.Evidence[0].Kind)
+	require.ElementsMatch(t, []string{"converted_format", "degraded_provenance"}, content.Warnings)
+
+	byName := search("zirconia")
+	require.Equal(t, "node_name", byName.Evidence[0].Kind)
+	require.Equal(t, node.ID, byName.Document.NodeID)
+	require.Empty(t, byName.Warnings, "a name match cites no build")
+
+	report := retrieval.Report{Results: []retrieval.Result{{Evidence: []retrieval.EvidenceReference{{BuildID: processingHash("purged-build")}}}}}
+	require.NoError(t, setup.Service.annotateRenditionWarnings(t.Context(), &report))
+	require.Empty(t, report.Results[0].Warnings, "a purged cited build yields none")
 }

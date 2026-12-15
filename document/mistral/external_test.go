@@ -67,3 +67,15 @@ func externalTestPDF() []byte {
 	_, _ = fmt.Fprintf(&output, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objects)+1, xref)
 	return output.Bytes()
 }
+
+func TestCandidateFormatsOmitLocalOnlyCatalogRows(t *testing.T) {
+	t.Parallel()
+	for _, format := range document.FormatMetadataCatalog() {
+		_, found := mistral.CandidateFormatByID(format.ID)
+		if format.LocalOnly {
+			assert.False(t, found, "%s is local-only and must not be a hosted candidate", format.ID)
+		}
+	}
+	_, found := mistral.CandidateFormatByID("mhtml")
+	assert.False(t, found)
+}
