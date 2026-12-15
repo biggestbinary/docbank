@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/docbank/document/internal/providerutil"
 	"go.kenn.io/docbank/document/media/mediatest"
 	"go.kenn.io/docbank/document/renderpdf"
+	"go.kenn.io/docbank/internal/canonical"
 )
 
 // officeStub stands in for the sandboxed converter, which needs LibreOffice.
@@ -229,4 +230,23 @@ func errAsProvider(err error) (*document.RenditionProviderError, bool) {
 		return classified, true
 	}
 	return nil, false
+}
+
+// TestProviderRoutesEveryFormatToItsReader renders each format. This test
+// pins the descriptors that run, so a limit change cannot slip past the
+// qualification manifest that format-coverage/v1 reads.
+func TestQualifiedDescriptorsAreInTheManifest(t *testing.T) {
+	t.Parallel()
+	for _, profile := range []Profile{{}, {OfficeEnabled: true}} {
+		descriptor, err := Descriptor(profile)
+		require.NoError(t, err)
+		for _, catalogID := range []string{"eml", "epub", "mhtml", "pdf"} {
+			_, qualified := canonical.LookupFormatQualification(canonical.FormatQualificationQuery{
+				CatalogID: catalogID, Capability: canonical.FormatCapabilityText,
+				Evidence: "TestProviderRoutesEveryFormatToItsReader", DescriptorFingerprint: descriptor.Fingerprint,
+				InputKind: canonical.FormatInputOriginalFile,
+			})
+			assert.True(t, qualified, "%s with %s is absent from the qualification manifest", catalogID, descriptor.Fingerprint)
+		}
+	}
 }
