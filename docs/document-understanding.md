@@ -268,12 +268,16 @@ the archive's root page first, and emits one `section` unit for each part named
 `part-<n>`. Scripts, styles, frames, forms, SVG, and other active elements add
 no text. Images add only their `alt` text.
 
-The provider counts every reference that would make a browser fetch or embed a
-resource: `src`, `srcset`, `data`, `poster`, `background`, link and base
-`href`, stylesheet `url()` and `@import`. A reference to a part of the same
-archive (`cid:`, a matching `Content-Location`, or a `data:` URI) is inline. Any
-other absolute reference is external and is never fetched. When a page has an
-external reference, the receipt carries the warning `external_references_blocked`.
+The provider looks for a reference that would make a browser fetch a resource:
+`src`, `srcset`, `data`, `poster`, `background`, link and base `href`,
+stylesheet `url()` and `@import`. A reference to a part of the same archive
+(`cid:`, a matching `Content-Location`, or a `data:` URI) is not external, and
+neither is a relative or opaque value. Any other absolute reference is external
+and is never fetched. A CSS lexer reads `<style>` text and `style` attributes,
+so `url()` inside a comment is ignored and an escape such as `u\72l(` is seen.
+CSS that the lexer rejects, such as an unterminated string, yields no
+references and is not counted as external. When a page has an external
+reference, the receipt carries the warning `external_references_blocked`.
 When a `.doc` name held an archive, it carries `converted_format`. A withheld
 filename never earns that warning.
 

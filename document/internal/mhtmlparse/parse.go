@@ -61,6 +61,9 @@ type Archive struct {
 	Parts         []Part
 	ExpandedBytes int64
 	MaxPartBytes  int64
+
+	// known caches the part locators for HasExternalReference.
+	known map[string]bool
 }
 
 // Root returns the HTML body part: the part named by the start parameter,
