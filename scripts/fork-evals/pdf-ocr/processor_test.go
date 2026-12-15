@@ -1,25 +1,28 @@
-package main
+//go:build docbank_eval
+
+package pdfocreval
 
 import (
 	"context"
 	"errors"
 	"io"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/document/ocr"
 )
 
-// ocrCalls counts requests that reached the stand-in OCR service.
-var ocrCalls atomic.Int64
-
 var errEval = errors.New("synthetic ocr failure")
 
-// pagePNGWidth is the stand-in "image" of a page: a PNG whose width encodes the
-// page number, so the stand-in OCR service knows which page it was handed.
+// pagePNGOffset locates the width byte of the stand-in "image" of a page: a PNG
+// whose width encodes the page number, so the stand-in OCR service knows which
+// page it was handed.
 const pagePNGOffset = 19
+
+// ocrLatency is the fixed latency of one stand-in OCR request. Scenarios run
+// in a synctest bubble, so it advances fake time and the run does not wait.
+const ocrLatency = 5 * time.Millisecond
 
 // processor is a stand-in local OCR service with a fixed latency per call. It
 // fails the first failures[page] calls for a page with a transient error.
@@ -27,6 +30,7 @@ type processor struct {
 	failures map[int]int
 	mu       sync.Mutex
 	calls    map[int]int
+	requests int // requests that reached the stand-in service
 }
 
 func newProcessor(failures map[int]int) *processor {
@@ -42,9 +46,9 @@ func (p *processor) Process(_ context.Context, source ocr.Source) (ocr.Result, e
 	data, _ := io.ReadAll(source.Content)
 	_ = source.Content.Close()
 	page := int(data[pagePNGOffset]) - 8
-	ocrCalls.Add(1)
 	time.Sleep(ocrLatency)
 	p.mu.Lock()
+	p.requests++
 	call := p.calls[page]
 	p.calls[page]++
 	p.mu.Unlock()

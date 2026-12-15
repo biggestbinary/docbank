@@ -1,6 +1,6 @@
-//go:build !ocr
+//go:build docbank_eval && pdf_ocr_eval_before
 
-package main
+package pdfocreval
 
 import (
 	"bytes"
@@ -13,6 +13,9 @@ import (
 	"io"
 	"os"
 	"slices"
+	"testing"
+
+	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/document/media/mediatest"
@@ -32,13 +35,13 @@ var mode = func() string {
 	return "base: native text layer only"
 }()
 
-func newProvider(s scenario) document.RenditionProvider {
+func newProvider(t *testing.T, s scenario, p *processor) document.RenditionProvider {
 	native, err := pdftext.New(pdftext.Profile{MaxDocumentBytes: 4 << 20, MaxPages: 20})
-	exitOn(err)
+	require.NoError(t, err)
 	if os.Getenv("EVAL_BASE") != "whole-ocr" {
 		return native
 	}
-	return &wholeOCR{RenditionProvider: native, processor: newProcessor(s.OCRFailures), layers: s.Pages}
+	return &wholeOCR{RenditionProvider: native, processor: p, layers: s.Pages}
 }
 
 type wholeOCR struct {

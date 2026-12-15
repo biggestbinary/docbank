@@ -1,11 +1,14 @@
-//go:build ocr
+//go:build docbank_eval && !pdf_ocr_eval_before
 
-package main
+package pdfocreval
 
 import (
 	"context"
 	"image/color"
+	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/document/media/mediatest"
@@ -13,7 +16,7 @@ import (
 	"go.kenn.io/docbank/document/pdftext"
 )
 
-const mode = "branch: per-page embedded-text-else-OCR"
+const mode = "per-page embedded-text-else-OCR"
 
 // renderer is a stand-in that returns a tiny PNG whose width encodes the page.
 type renderer struct{}
@@ -34,10 +37,10 @@ func (*processor) PolicyFingerprint() string { return "eval-policy" }
 
 func (*processor) InternalRetries() int { return 0 }
 
-func newProvider(s scenario) document.RenditionProvider {
+func newProvider(t *testing.T, s scenario, p *processor) document.RenditionProvider {
 	provider, err := pdftext.New(pdftext.Profile{MaxDocumentBytes: 4 << 20, MaxPages: 20, OCR: &pdftext.OCRProfile{
-		Renderer: renderer{}, Processor: newProcessor(s.OCRFailures), RetryDelay: time.Millisecond,
+		Renderer: renderer{}, Processor: p, RetryDelay: time.Millisecond,
 	}})
-	exitOn(err)
+	require.NoError(t, err)
 	return provider
 }
