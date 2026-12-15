@@ -3,6 +3,7 @@ package document
 import (
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // RenditionContractV1 identifies the durable, sanitized rendition contract.
@@ -25,6 +26,29 @@ const (
 	// pages carry an "[OCR failed for page N]" placeholder.
 	RenditionWarningPartialOCRFailure = "partial_ocr_failure"
 )
+
+// RenditionProvenanceWarnings returns, in order and without repeats, the
+// receipt warnings that tell a consumer how much to trust the text. A build
+// retains these beside its own warnings; other receipt codes stay in the receipt.
+func RenditionProvenanceWarnings(receiptWarnings []string) []string {
+	var kept []string
+	for _, code := range receiptWarnings {
+		if IsRenditionProvenanceWarning(code) && !slices.Contains(kept, code) {
+			kept = append(kept, code)
+		}
+	}
+	return kept
+}
+
+// IsRenditionProvenanceWarning reports whether code is a retained provenance
+// or confidence warning.
+func IsRenditionProvenanceWarning(code string) bool {
+	switch code {
+	case RenditionWarningConvertedFormat, RenditionWarningMachineOCR, RenditionWarningPartialOCRFailure:
+		return true
+	}
+	return false
+}
 
 // PDFTextProviderID identifies the local PDF text extractor for safe crash recovery.
 const PDFTextProviderID = "pdftext.in-process-v1"

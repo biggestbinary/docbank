@@ -341,9 +341,13 @@ func validateStagedRendition(staged StagedRendition) error {
 	for index, warning := range staged.Rendition.Warnings {
 		warnings[index] = warning.Code
 	}
+	// A build retains the rendition's own warnings first, then the provider's
+	// provenance warnings (converted_format, machine_ocr, partial_ocr_failure).
+	warningsMatch := len(staged.Build.Warnings) >= len(warnings) &&
+		slices.Equal(warnings, staged.Build.Warnings[:len(warnings)]) &&
+		slices.Equal(document.RenditionProvenanceWarnings(staged.Build.Warnings[len(warnings):]), staged.Build.Warnings[len(warnings):])
 	if !reflect.DeepEqual(units, staged.Build.Units) ||
-		!reflect.DeepEqual(segments, staged.Build.LexicalSegments) ||
-		!slices.Equal(warnings, staged.Build.Warnings) {
+		!reflect.DeepEqual(segments, staged.Build.LexicalSegments) || !warningsMatch {
 		return errors.New("staged rendition units, lexical segments, or warnings disagree with its build")
 	}
 

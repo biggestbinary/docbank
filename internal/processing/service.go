@@ -1955,6 +1955,9 @@ func (service *Service) Search(ctx context.Context, request SearchRequest) (retr
 	if err != nil {
 		return retrieval.Report{}, err
 	}
+	if err := service.annotateRenditionWarnings(ctx, &report, profile.record.Fingerprint); err != nil {
+		return retrieval.Report{}, err
+	}
 	if len(report.Results) > prepared.limit {
 		report.Results = report.Results[:prepared.limit]
 		report.Truncated = true
