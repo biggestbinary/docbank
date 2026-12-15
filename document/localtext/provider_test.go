@@ -1,0 +1,243 @@
+package localtext
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/docbank/document"
+	"go.kenn.io/docbank/document/internal/providerutil"
+	"go.kenn.io/docbank/document/media/mediatest"
+	"go.kenn.io/docbank/document/renderpdf"
+)
+
+// officeStub stands in for the sandboxed converter, which needs LibreOffice.
+type officeStub struct{ descriptor document.RenditionDescriptor }
+
+func (s officeStub) Descriptor() document.RenditionDescriptor { return s.descriptor }
+
+func (s officeStub) Render(_ context.Context, upload document.AuthorizedUpload, authorization document.RenditionAuthorization) (document.RenditionResult, error) {
+	metadata := upload.Metadata()
+	evidence := providerutil.DegradedEvidence(metadata.MediaFamily, "stub office cedar text", "converted")
+	receipt, err := providerutil.NewReceipt(providerutil.Provider("stub"), providerutil.Receipt{
+		Descriptor: s.descriptor, Authorization: authorization, SourceSHA256: metadata.SHA256,
+		OperationID: "stub-office", StartedAt: time.Now().UTC(), CompletedAt: time.Now().UTC(),
+		Warnings: []string{document.RenditionWarningConvertedFormat},
+		Usage:    document.RenditionUsage{Requests: 1, InputBytes: metadata.ByteLength, OutputBytes: 22, Units: 1},
+	})
+	return document.RenditionResult{Evidence: evidence, Receipt: receipt}, err
+}
+
+func newOfficeStub(t *testing.T) officeStub {
+	t.Helper()
+	descriptor, err := renderpdf.ProviderDescriptor(DefaultOfficeProfile())
+	require.NoError(t, err)
+	return officeStub{descriptor: descriptor}
+}
+
+func renderBytes(t *testing.T, p *Provider, data []byte, name, family, mediaType string) (document.RenditionResult, error) {
+	t.Helper()
+	upload := mediatest.NewUpload(data, document.AuthorizedUploadMetadata{Filename: name, MediaFamily: family, MediaType: mediaType})
+	authorization := mediatest.Authorization(p.Descriptor(), upload.Metadata())
+	authorization.DiscloseFilename = true
+	authorization.MaxArtifacts, authorization.MaxArtifactBytes = 0, 0
+	return document.RenderRendition(t.Context(), p, upload, authorization)
+}
+
+func simpleEPUB(t *testing.T) []byte {
+	t.Helper()
+	var buffer bytes.Buffer
+	writer := zip.NewWriter(&buffer)
+	for name, body := range map[string]string{
+		"mimetype":               "application/epub+zip",
+		"META-INF/container.xml": `<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>`,
+		"OPS/book.opf":           `<package xmlns="http://www.idpf.org/2007/opf"><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>`,
+		"OPS/a.xhtml":            `<html xmlns="http://www.w3.org/1999/xhtml"><body><p>synthetic epub marble</p></body></html>`,
+	} {
+		file, err := writer.Create(name)
+		require.NoError(t, err)
+		_, err = file.Write([]byte(body))
+		require.NoError(t, err)
+	}
+	require.NoError(t, writer.Close())
+	return buffer.Bytes()
+}
+
+const syntheticMHTML = "MIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=B1\r\n\r\n" +
+	"--B1\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<html><body><p>synthetic archive lantern</p></body></html>\r\n--B1--\r\n"
+
+const syntheticEML = "From: Ada <ada@example.test>\r\nTo: Grace <grace@example.test>\r\nSubject: Synthetic =?UTF-8?Q?caf=C3=A9?= notes\r\n" +
+	"Date: Tue, 2 Jan 2024 03:04:05 -0700\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=OUT\r\n\r\n" +
+	"--OUT\r\nContent-Type: multipart/alternative; boundary=ALT\r\n\r\n" +
+	"--ALT\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nplain fallback body\r\n" +
+	"--ALT\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n<p>html body <b>quartz</b> reading</p>\r\n--ALT--\r\n" +
+	"--OUT\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=\"skipped.txt\"\r\n\r\nattachment secret\r\n--OUT--\r\n"
+
+func TestProviderRoutesEveryFormatToItsReader(t *testing.T) {
+	t.Parallel()
+	p, err := New(Profile{Office: newOfficeStub(t)})
+	require.NoError(t, err)
+	cases := []struct {
+		name, file, family, mediaType string
+		data                          []byte
+		want                          string
+		warnings                      []string
+	}{
+		{"markdown", "note.md", "text", "text/markdown", []byte("# Title\n\nsynthetic needle"), "synthetic needle", []string{"degraded_provenance"}},
+		{"eml", "mail.eml", "mail", "message/rfc822", []byte(syntheticEML), "quartz", nil},
+		{"mhtml", "page.mhtml", "text", document.MHTMLMediaType, []byte(syntheticMHTML), "archive lantern", nil},
+		{"epub", "book.epub", "ebook", "application/epub+zip", nil, "epub marble", nil},
+		{"pdf", "doc.pdf", "pdf", "application/pdf", mediatest.PDFTextPages([]string{"synthetic pdf cobalt"}, false), "pdf cobalt", nil},
+		{"office", "doc.docx", "word", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", []byte("PK stub"), "office cedar", []string{"converted_format"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			data := tc.data
+			if tc.name == "epub" {
+				data = simpleEPUB(t)
+			}
+			result, err := renderBytes(t, p, data, tc.file, tc.family, tc.mediaType)
+			require.NoError(t, err)
+			require.NotEmpty(t, result.Evidence.Units)
+			joined := ""
+			for _, unit := range result.Evidence.Units {
+				joined += unit.Text
+			}
+			assert.Contains(t, joined, tc.want)
+			assert.Equal(t, ProviderID, result.Receipt.ProviderID)
+			assert.Equal(t, p.Descriptor().Fingerprint, result.Receipt.DescriptorFingerprint)
+			assert.ElementsMatch(t, tc.warnings, result.Receipt.Warnings)
+		})
+	}
+}
+
+func TestEmailKeepsHeadersAndBestBodyAndDropsAttachments(t *testing.T) {
+	t.Parallel()
+	p, err := New(Profile{})
+	require.NoError(t, err)
+	result, err := renderBytes(t, p, []byte(syntheticEML), "mail.eml", "mail", "message/rfc822")
+	require.NoError(t, err)
+	require.Equal(t, document.EvidenceComplete, result.Evidence.Completeness)
+	require.Equal(t, document.EvidenceUnitMessage, result.Evidence.UnitKind)
+	text := result.Evidence.Units[0].Text
+	assert.Contains(t, text, "Subject\\: Synthetic café notes")
+	assert.Contains(t, text, "html body")
+	assert.Contains(t, text, "quartz")
+	assert.NotContains(t, text, "plain fallback", "the richer alternative wins")
+	assert.NotContains(t, text, "attachment secret")
+}
+
+func TestEmailRejectsMalformedAndEmptyMessages(t *testing.T) {
+	t.Parallel()
+	p, err := New(Profile{})
+	require.NoError(t, err)
+	for name, data := range map[string]string{
+		"no body":   "From: a@example.test\r\nDate: Tue, 2 Jan 2024 03:04:05 -0700\r\n\r\n",
+		"no header": "not a message at all",
+		"only attachment": "From: a@example.test\r\nContent-Type: multipart/mixed; boundary=X\r\n\r\n" +
+			"--X\r\nContent-Type: text/plain\r\nContent-Disposition: attachment\r\n\r\nx\r\n--X--\r\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			result, err := renderBytes(t, p, []byte(data), "mail.eml", "mail", "message/rfc822")
+			require.Error(t, err)
+			classified, ok := errAsProvider(err)
+			require.True(t, ok, "%v", err)
+			assert.Equal(t, document.RenditionErrorUnsupportedInput, classified.Code())
+			assert.Equal(t, document.RenditionResult{}, result)
+		})
+	}
+}
+
+func TestEmailBoundsNestingAndSize(t *testing.T) {
+	t.Parallel()
+	p, err := New(Profile{})
+	require.NoError(t, err)
+	deep := "From: a@example.test\r\nContent-Type: multipart/mixed; boundary=B0\r\n\r\n"
+	for i := range 20 {
+		deep += "--B" + string(rune('0'+i%10)) + "\r\nContent-Type: multipart/mixed; boundary=B" + string(rune('0'+(i+1)%10)) + "\r\n\r\n"
+	}
+	_, err = renderBytes(t, p, []byte(deep), "deep.eml", "mail", "message/rfc822")
+	require.Error(t, err)
+
+	large := "From: a@example.test\r\nDate: Tue, 2 Jan 2024 03:04:05 -0700\r\n\r\n" + strings.Repeat("word ", 400_000)
+	upload := mediatest.NewUpload([]byte(large), document.AuthorizedUploadMetadata{Filename: "big.eml", MediaFamily: "mail", MediaType: "message/rfc822"})
+	authorization := mediatest.Authorization(p.Descriptor(), upload.Metadata())
+	authorization.MaxTotalResultBytes = 1 << 10
+	_, err = document.RenderRendition(t.Context(), p, upload, authorization)
+	require.Error(t, err)
+}
+
+func TestDescriptorIsStableAndCoversEveryReader(t *testing.T) {
+	t.Parallel()
+	plain, err := Descriptor(Profile{})
+	require.NoError(t, err)
+	again, err := Descriptor(Profile{})
+	require.NoError(t, err)
+	assert.Equal(t, plain, again)
+	declared, err := Descriptor(Profile{OfficeEnabled: true})
+	require.NoError(t, err)
+	assert.NotEqual(t, plain.Fingerprint, declared.Fingerprint, "attaching Office changes the identity")
+	attached, err := New(Profile{Office: newOfficeStub(t)})
+	require.NoError(t, err)
+	assert.Equal(t, declared, attached.Descriptor(), "the declared and attached identities match")
+	for _, want := range []document.RenditionFormatCapability{
+		{MediaFamily: "text", MediaType: "text/plain", InputKind: document.RenditionInputOriginalFile},
+		{MediaFamily: "mail", MediaType: "message/rfc822", InputKind: document.RenditionInputOriginalFile},
+		{MediaFamily: "text", MediaType: document.MHTMLMediaType, InputKind: document.RenditionInputOriginalFile},
+		{MediaFamily: "ebook", MediaType: "application/epub+zip", InputKind: document.RenditionInputOriginalFile},
+		{MediaFamily: "pdf", MediaType: "application/pdf", InputKind: document.RenditionInputOriginalFile},
+	} {
+		assert.True(t, plain.Supports(want), "%+v", want)
+	}
+	assert.False(t, plain.Supports(document.RenditionFormatCapability{MediaFamily: "word", MediaType: "application/msword", InputKind: document.RenditionInputOriginalFile}))
+	assert.True(t, declared.Supports(document.RenditionFormatCapability{MediaFamily: "word", MediaType: "application/msword", InputKind: document.RenditionInputOriginalFile}))
+	assert.Equal(t, document.RenditionTrustLocalProcess, plain.TrustBoundary)
+}
+
+func TestUnattachedOfficeFailsRetryablyAndUnknownFormatsAreRefused(t *testing.T) {
+	t.Parallel()
+	declared, err := New(Profile{OfficeEnabled: true})
+	require.NoError(t, err)
+	_, err = renderBytes(t, declared, []byte("PK stub"), "a.docx", "word", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+	require.Error(t, err)
+	assert.True(t, document.IsRenditionProviderErrorRetryable(err), "an unqualified renderer retries")
+
+	plain, err := New(Profile{})
+	require.NoError(t, err)
+	_, err = renderBytes(t, plain, []byte("x"), "a.docx", "word", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+	require.Error(t, err, "the descriptor does not admit the format at all")
+}
+
+func TestOfficeReaderMustUseTheExpectedLimits(t *testing.T) {
+	t.Parallel()
+	other, err := renderpdf.ProviderDescriptor(renderpdf.ProviderProfile{MaxDocumentBytes: 1 << 20, MaxPages: 10})
+	require.NoError(t, err)
+	_, err = New(Profile{Office: officeStub{descriptor: other}})
+	require.Error(t, err)
+}
+
+func TestSourceLimitFollowsTheReader(t *testing.T) {
+	t.Parallel()
+	p, err := New(Profile{Office: newOfficeStub(t)})
+	require.NoError(t, err)
+	assert.Equal(t, plaintextMaxBytes, p.SourceLimit("text", "text/plain"))
+	assert.Equal(t, pdfMaxBytes, p.SourceLimit("pdf", "application/pdf"))
+	assert.Equal(t, emlMaxBytes, p.SourceLimit("mail", "message/rfc822"))
+	assert.Equal(t, officeMaxBytes, p.SourceLimit("word", "application/msword"))
+	assert.Zero(t, p.SourceLimit("image", "image/png"))
+}
+
+func errAsProvider(err error) (*document.RenditionProviderError, bool) {
+	var classified *document.RenditionProviderError
+	if errors.As(err, &classified) {
+		return classified, true
+	}
+	return nil, false
+}

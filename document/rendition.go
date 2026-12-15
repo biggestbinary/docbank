@@ -8,6 +8,24 @@ import (
 // RenditionContractV1 identifies the durable, sanitized rendition contract.
 const RenditionContractV1 = "rendition/v1"
 
+// Rendition warning codes. They tell a consumer how far to trust retained text:
+// a converted or machine-read rendition is weaker evidence than a native one.
+const (
+	// RenditionWarningDegradedProvenance marks text whose position in the
+	// source is not identified, or one page replaced by an OCR placeholder.
+	RenditionWarningDegradedProvenance = "degraded_provenance"
+	// RenditionWarningConvertedFormat marks text read after a format conversion:
+	// an Office, OpenDocument, RTF or Visio file turned into a PDF, or a
+	// web archive saved under a Word name.
+	RenditionWarningConvertedFormat = "converted_format"
+	// RenditionWarningMachineOCR marks a rendition where one or more pages came
+	// from local machine OCR instead of an embedded text layer.
+	RenditionWarningMachineOCR = "machine_ocr"
+	// RenditionWarningPartialOCRFailure marks a rendition where one or more
+	// pages carry an "[OCR failed for page N]" placeholder.
+	RenditionWarningPartialOCRFailure = "partial_ocr_failure"
+)
+
 // PDFTextProviderID identifies the local PDF text extractor for safe crash recovery.
 const PDFTextProviderID = "pdftext.in-process-v1"
 
