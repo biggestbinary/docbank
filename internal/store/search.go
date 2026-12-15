@@ -41,8 +41,8 @@ type SearchHit struct {
 	Path  string
 	Match string
 
-	// score is the raw lexical relevance (higher is better) for explained
-	// candidate reads. Other reads leave it nil.
+	// score is the raw lexical relevance (higher is better) of a name hit on
+	// every read. Content hits leave it nil.
 	score *float64
 }
 
@@ -3233,6 +3233,9 @@ func (s *Store) SearchPageWithOptions(
 		hits := make([]SearchHit, len(candidates))
 		for i, candidate := range candidates {
 			hits[i] = SearchHit{Node: candidate.Node, Path: candidate.Path, Match: candidate.Match}
+			if candidate.Match == SearchMatchName {
+				hits[i].score = candidate.Score
+			}
 		}
 		return hits, truncated, nil
 	}

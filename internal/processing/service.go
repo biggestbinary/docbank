@@ -2125,9 +2125,14 @@ func (service *Service) prepareSearch(
 	if err != nil {
 		return preparedSearch{}, err
 	}
+	// A request that fell back to keyword search has no vector lane to floor.
+	floor := request.MinSimilarity
+	if mode != retrieval.ModeSemantic && mode != retrieval.ModeHybrid {
+		floor = nil
+	}
 	return preparedSearch{searcher: searcher, mode: mode, requestedMode: requestedMode, limit: limit,
 		bindingID: request.BindingID, authorization: authorization,
-		rerankingAuthorizer: rerankingAuth, minSimilarity: request.MinSimilarity, building: building}, nil
+		rerankingAuthorizer: rerankingAuth, minSimilarity: floor, building: building}, nil
 }
 
 func (service *Service) runEmbeddings(ctx context.Context, version store.ContentVersion,

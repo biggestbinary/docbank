@@ -82,12 +82,15 @@ func (service *Service) searchMediaSources(
 			LexicalLimit: profile.portable.Retrieval.LexicalLimit, VectorLimit: profile.portable.Retrieval.VectorLimit, Scope: searchScope, ContentFirst: true,
 			MinVectorScore:               prepared.minSimilarity,
 			ProcessingProfileFingerprint: profile.record.Fingerprint, BindingID: prepared.bindingID, Authorization: prepared.authorization}
+		if mode != retrieval.ModeSemantic && mode != retrieval.ModeHybrid {
+			query.MinVectorScore = nil // selected media fell back to keyword search
+		}
 		func() {
 			defer closeEgress()
 			report, err = prepared.searcher.Search(ctx, query)
 		}()
 		if errors.Is(err, retrieval.ErrSelectedEmbeddingsUnavailable) {
-			query.Mode = retrieval.ModeLexical
+			query.Mode, query.MinVectorScore = retrieval.ModeLexical, nil
 			report, err = prepared.searcher.Search(ctx, query)
 		}
 		if err != nil {

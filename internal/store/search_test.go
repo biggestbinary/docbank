@@ -3828,9 +3828,10 @@ func checkSearchExplainedLexicalCandidatesReportsRawScores(t *testing.T, open fu
 	}
 }
 
-func TestSearchPageNameHitsAlwaysCarryTheirScore(t *testing.T) {
+func checkSearchPageNameHitsAlwaysCarryTheirScore(t *testing.T, open func(*testing.T) *Store) {
+	t.Helper()
 	t.Parallel()
-	s := newTestStore(t)
+	s := open(t)
 	ctx := t.Context()
 	_, err := s.CreateFile(ctx, s.RootID(), "mercury-notes.txt", fakeHash("a1"), 1, "text/plain")
 	require.NoError(t, err)

@@ -495,3 +495,30 @@ func TestSelectedMediaSearchNamesBuildingIndexWhileLocalTextBuilds(t *testing.T)
 		require.Equal(t, test.want, report.Degradations, "%s building=%t", test.mode, test.building)
 	}
 }
+
+func TestSearchWithSimilarityFloorStillDegradesToKeywordResults(t *testing.T) {
+	t.Parallel()
+	fixture, setup := newLocalTextBackfillFixture(t, newWorkerProvider(t))
+	service := setup.Service
+	service.profiles[config.LocalTextProfile] = service.profiles["pdf"]
+	version := "11111111-1111-4111-8111-111111111111"
+	fence := SourceFence{VaultUID: fixture.catalog.VaultID(), ContentVersionIDs: []string{version}}
+	selected := []retrieval.MediaSourceSelector{{SourceID: "source", SourceVersionID: "version", ContentVersionID: version}}
+	service.SetBuilding(true)
+	for name, request := range map[string]SearchRequest{
+		"documents while the index builds":     {AllLive: &store.SearchOptions{}},
+		"media sources while the index builds": {Fence: fence, MediaSources: selected},
+	} {
+		request.Query, request.Mode, request.Profile, request.MinSimilarity = "telescope", "hybrid", config.LocalTextProfile, new(0.4)
+		report, err := service.Search(t.Context(), request)
+		require.NoError(t, err, name)
+		require.Equal(t, retrieval.ModeLexical, report.ActualMode, name)
+		require.Equal(t, []retrieval.Degradation{retrieval.DegradationSemanticIndexBuilding}, report.Degradations, name)
+	}
+	service.SetBuilding(false)
+	report, err := service.Search(t.Context(), SearchRequest{Query: "telescope", Mode: "hybrid",
+		Profile: config.LocalTextProfile, MinSimilarity: new(0.4), Fence: fence, MediaSources: selected})
+	require.NoError(t, err, "selected media without eligible transcripts falls back to keyword search")
+	require.Equal(t, retrieval.ModeLexical, report.ActualMode)
+	require.Equal(t, []retrieval.Degradation{retrieval.DegradationSemanticUnavailable}, report.Degradations)
+}
