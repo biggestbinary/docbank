@@ -466,6 +466,13 @@ vector similarity from the generation) through fusion on the result as
 unchanged. Query variants keep the best raw score per lane. The retrieval error
 `ErrInvalidSearchRequest` maps to `422 validation`.
 
+`retrieval.ValidateMinSimilarity` is the one check for a floor: it needs a
+semantic or hybrid mode and a finite number. The CLI, MCP, `prepareSearch` and
+the searcher all call it, so every boundary reports the same text (MCP still
+maps it to its generic invalid-arguments error). `retrieval.DegradationFor` is
+the one derivation of a degradation from the requested mode, the actual mode and
+the building flag, shared by document and selected-media search.
+
 Document search accepts `rerank: true` as an explicit opt-in. The daemon checks
 the separate provider grant for `query_text_and_excerpt` before it sends the
 query and bounded excerpts to ZeroEntropy or Cohere. The searcher revalidates

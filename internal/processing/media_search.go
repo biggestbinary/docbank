@@ -111,8 +111,8 @@ func (service *Service) searchMediaSources(
 	}
 	report.AsOf = request.AsOf
 	report.RequestedMode = prepared.requestedMode
-	if nonlexical && report.ActualMode == retrieval.ModeLexical {
-		report.Degradations = append(report.Degradations, retrieval.DegradationSemanticUnavailable)
+	if degradation := prepared.degradationOf(report.ActualMode); degradation != retrieval.DegradationNone {
+		report.Degradations = append(report.Degradations, degradation)
 	}
 	report.MediaSelections = plan.mediaSelections(request.MediaSources)
 	coverage := plan.coverage()

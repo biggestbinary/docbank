@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/docbank/internal/api"
 	"go.kenn.io/docbank/internal/apiclient"
 	"go.kenn.io/docbank/internal/daemonconn"
+	"go.kenn.io/docbank/internal/retrieval"
 	"go.kenn.io/docbank/internal/store"
 )
 
@@ -467,7 +468,12 @@ func searchDocuments(
 		return searchDocumentsOutput{}, nil, err
 	}
 	input.Mode = effectiveSearchMode(input.Mode)
-	if input.MinSimilarity != nil && (input.Mode == "lexical" || input.Mode == "auto" && input.Profile != "") {
+	// An explicit profile makes auto a keyword search; without one it runs as hybrid.
+	floorMode := input.Mode
+	if floorMode == "auto" && input.Profile == "" {
+		floorMode = "hybrid"
+	}
+	if err := retrieval.ValidateMinSimilarity(retrieval.Mode(floorMode), input.MinSimilarity); err != nil {
 		return searchDocumentsOutput{}, nil, invalidToolArgumentsError()
 	}
 

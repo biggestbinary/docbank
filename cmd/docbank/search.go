@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -17,6 +16,7 @@ import (
 	"go.kenn.io/docbank/internal/daemonconn"
 	"go.kenn.io/docbank/internal/mcp"
 	"go.kenn.io/docbank/internal/processing"
+	"go.kenn.io/docbank/internal/retrieval"
 	"go.kenn.io/docbank/internal/store"
 )
 
@@ -550,13 +550,8 @@ func validateDocumentSearchOptions(query string, options documentSearchCLIOption
 	if options.Limit < 1 || options.Limit > 100 {
 		return usageError(errors.New("--limit must be between 1 and 100 for processing search"))
 	}
-	if options.MinSimilarity != nil {
-		if options.Mode != "semantic" && options.Mode != "hybrid" {
-			return usageError(errors.New("--min-similarity requires --mode semantic or hybrid"))
-		}
-		if math.IsNaN(*options.MinSimilarity) || math.IsInf(*options.MinSimilarity, 0) {
-			return usageError(errors.New("--min-similarity must be a finite number"))
-		}
+	if err := retrieval.ValidateMinSimilarity(retrieval.Mode(options.Mode), options.MinSimilarity); err != nil {
+		return usageError(err)
 	}
 	if strings.TrimSpace(query) == "" {
 		return usageError(errors.New("search query must not be empty"))

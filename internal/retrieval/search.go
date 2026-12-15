@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"reflect"
 	"slices"
 	"sort"
@@ -582,8 +581,8 @@ func normalizeQuery(query Query) (Query, error) {
 		query.Mode = ModeAuto
 	}
 	query.Limit = options.CandidateLimit
-	if query.MinVectorScore != nil && (math.IsNaN(*query.MinVectorScore) || math.IsInf(*query.MinVectorScore, 0)) {
-		return Query{}, fmt.Errorf("%w: min_similarity must be a finite number", ErrInvalidSearchRequest)
+	if err := ValidateMinSimilarity(query.Mode, query.MinVectorScore); err != nil {
+		return Query{}, err
 	}
 	if query.LexicalLimit == 0 {
 		query.LexicalLimit = query.Limit
