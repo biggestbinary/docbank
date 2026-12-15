@@ -84,6 +84,18 @@ func ToolNames() []string {
 	return names
 }
 
+// ValidateToolAllowlist rejects an allowlist naming a tool no catalog offers,
+// so a typo cannot silently remove a tool the consumer expects.
+func ValidateToolAllowlist(allowlist []string) error {
+	known := ToolNames()
+	for _, name := range allowlist {
+		if !slices.Contains(known, name) {
+			return fmt.Errorf("[substrate] mcp_tools entry %q is not a Docbank MCP tool", name)
+		}
+	}
+	return nil
+}
+
 type toolDefinition struct {
 	name        string
 	title       string
