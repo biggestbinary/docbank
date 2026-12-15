@@ -139,7 +139,7 @@ func buildArchive(options archiveOptions) sample {
 }
 
 func oleDocument(size int) []byte {
-	return append(append([]byte{}, ole2Magic...), bytes.Repeat([]byte{0}, size)...)
+	return append(append([]byte{}, ole2Magic...), make([]byte, size)...)
 }
 
 // corpus builds the same inputs on every run. Words are made-up pseudo-words.

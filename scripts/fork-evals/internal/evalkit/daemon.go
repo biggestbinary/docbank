@@ -11,12 +11,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -167,7 +169,7 @@ func (d *Daemon) HTTP(ctx context.Context, method, path string, body any, header
 	if err != nil {
 		return 0, "", err
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	raw, err := io.ReadAll(response.Body)
 	return response.StatusCode, string(raw), err
 }
@@ -183,23 +185,21 @@ func (d *Daemon) Upload(ctx context.Context, name, text string, extra map[string
 		"Content-Type":        {"text/plain"},
 	})
 	if err != nil {
-		return 0, "", err
+		return 0, "", fmt.Errorf("multipart part: %w", err)
 	}
 	if _, err := part.Write(content); err != nil {
-		return 0, "", err
+		return 0, "", fmt.Errorf("multipart content: %w", err)
 	}
 	if err := form.Close(); err != nil {
-		return 0, "", err
+		return 0, "", fmt.Errorf("multipart close: %w", err)
 	}
 	sum := sha256.Sum256(content)
 	headers := map[string]string{
 		"Content-Type":        form.FormDataContentType(),
 		"X-Docbank-Blob-Hash": hex.EncodeToString(sum[:]),
-		"X-Docbank-Blob-Size": fmt.Sprint(len(content)),
+		"X-Docbank-Blob-Size": strconv.Itoa(len(content)),
 	}
-	for key, value := range extra {
-		headers[key] = value
-	}
+	maps.Copy(headers, extra)
 	return d.HTTP(ctx, http.MethodPost, "/api/v1/uploads?parent_path=/eval&name="+name, body.Bytes(), headers)
 }
 

@@ -36,6 +36,7 @@ var mode = func() string {
 }()
 
 func newProvider(t *testing.T, s scenario, p *processor) document.RenditionProvider {
+	t.Helper()
 	native, err := pdftext.New(pdftext.Profile{MaxDocumentBytes: 4 << 20, MaxPages: 20})
 	require.NoError(t, err)
 	if os.Getenv("EVAL_BASE") != "whole-ocr" {

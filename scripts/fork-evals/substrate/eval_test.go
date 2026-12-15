@@ -62,7 +62,7 @@ func TestEval(t *testing.T) {
 
 	// Default mode is the contract: every intake route answers, and the vault is searchable.
 	require.True(t, measured["default"].supported)
-	require.Equal(t, len(queries), len(measured["default"].httpSearch))
+	require.Len(t, measured["default"].httpSearch, len(queries))
 	if sub := measured["substrate"]; sub.supported {
 		require.Equal(t, sorted(allowlist), sub.tools, "substrate mode must list only its allowlist")
 		require.Equal(t, measured["default"].httpSearch, sub.httpSearch, "substrate mode must not change search results")
@@ -116,7 +116,8 @@ func measure(t *testing.T, bin, mode string, result *evalkit.Result) *measuremen
 	listed, err := mcp.Call("tools/list", nil)
 	require.NoError(t, err)
 	for _, tool := range asSlice(listed["tools"]) {
-		m.tools = append(m.tools, fmt.Sprint(tool.(map[string]any)["name"]))
+		entry, _ := tool.(map[string]any)
+		m.tools = append(m.tools, fmt.Sprint(entry["name"]))
 	}
 	slices.Sort(m.tools)
 	group["mcp_tools"] = float64(len(m.tools))

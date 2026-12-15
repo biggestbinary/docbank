@@ -26,10 +26,10 @@ func TestChooseFloorIsTheLowestFloorThatKeepsRecallAndRejectsEveryAbsentQuery(t 
 		{floor: new(0.2), absent: 1, recall: 0.9},
 		{floor: new(0.4), absent: 1, recall: 0.6},
 	}
-	floor, ok := chooseFloor(rows, recallTolerance)
+	floor, ok := chooseFloor(rows)
 	assert.True(t, ok)
 	assert.InDelta(t, 0.2, floor, 0)
-	_, ok = chooseFloor(rows[:2], recallTolerance)
+	_, ok = chooseFloor(rows[:2])
 	assert.False(t, ok)
 }
 

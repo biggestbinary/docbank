@@ -35,20 +35,20 @@ func TestRuntimeCredentialFileModes(t *testing.T) {
 	result := evalkit.NewResult()
 	cases := []struct {
 		name  string
-		after func(t *testing.T, root string) // runs once the daemon is up
+		after func(root string) error // runs once the daemon is up
 	}{
 		{name: "fresh-vault"},
 		// An admin, backup/restore tool or container volume can widen the
 		// vault directory while a daemon runs. The file's own mode is then the
 		// only barrier between the bearer token and other local users.
-		{name: "loosened-dir", after: func(t *testing.T, root string) { require.NoError(t, os.Chmod(root, 0o755)) }},
+		{name: "loosened-dir", after: func(root string) error { return os.Chmod(root, 0o755) }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			d := evalkit.NewDaemon(t, bin, evalkit.DaemonOptions{NoAPIKey: true})
 			require.NoError(t, d.Start(t.Context()))
 			if tc.after != nil {
-				tc.after(t, d.Home)
+				require.NoError(t, tc.after(d.Home))
 			}
 			path := recordPath(t, d.Home)
 			info, err := os.Stat(path)

@@ -5,6 +5,7 @@ package pdfocreval
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"sync"
 	"time"
@@ -31,10 +32,11 @@ type processor struct {
 	mu       sync.Mutex
 	calls    map[int]int
 	requests int // requests that reached the stand-in service
+	latency  time.Duration
 }
 
 func newProcessor(failures map[int]int) *processor {
-	return &processor{failures: failures, calls: map[int]int{}}
+	return &processor{failures: failures, calls: map[int]int{}, latency: ocrLatency}
 }
 
 func (*processor) Identity() ocr.Identity {
@@ -42,11 +44,19 @@ func (*processor) Identity() ocr.Identity {
 	return identity
 }
 
-func (p *processor) Process(_ context.Context, source ocr.Source) (ocr.Result, error) {
+func (p *processor) Process(ctx context.Context, source ocr.Source) (ocr.Result, error) {
 	data, _ := io.ReadAll(source.Content)
 	_ = source.Content.Close()
 	page := int(data[pagePNGOffset]) - 8
-	time.Sleep(ocrLatency)
+	// Inside a synctest bubble the timer runs on fake time, so the call costs
+	// no real wait but still counts toward the simulated duration.
+	timer := time.NewTimer(p.latency)
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+		timer.Stop()
+		return ocr.Result{}, fmt.Errorf("stand-in OCR canceled: %w", ctx.Err())
+	}
 	p.mu.Lock()
 	p.requests++
 	call := p.calls[page]

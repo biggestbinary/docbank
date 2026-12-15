@@ -8,11 +8,18 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // Compare writes the before/after delta of two results as Markdown: one table
 // per group, then the samples whose outcome changed.
 func Compare(out io.Writer, before, after *Result) {
+	var text strings.Builder
+	write(&text, before, after)
+	_, _ = io.WriteString(out, text.String())
+}
+
+func write(out *strings.Builder, before, after *Result) {
 	fmt.Fprintf(out, "Before = %s, After = %s.\n", before.Label, after.Label)
 	names := slices.Sorted(maps.Keys(mergeKeys(before.Groups, after.Groups)))
 	for _, name := range names {

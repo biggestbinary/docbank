@@ -38,6 +38,7 @@ func (*processor) PolicyFingerprint() string { return "eval-policy" }
 func (*processor) InternalRetries() int { return 0 }
 
 func newProvider(t *testing.T, s scenario, p *processor) document.RenditionProvider {
+	t.Helper()
 	provider, err := pdftext.New(pdftext.Profile{MaxDocumentBytes: 4 << 20, MaxPages: 20, OCR: &pdftext.OCRProfile{
 		Renderer: renderer{}, Processor: p, RetryDelay: time.Millisecond,
 	}})

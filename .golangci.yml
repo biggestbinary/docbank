@@ -248,6 +248,14 @@ linters:
         path: _test\.go
         text: "G204|G704|G306|G301|G302|G101|G117|G703|G122|G403|G115"
 
+      # The fork evals run the binary and write the result file they are told
+      # to measure and report; they are test harnesses outside *_test.go.
+      - linters: [gosec]
+        path: scripts/fork-evals/
+        text: "G204|G703"
+      - linters: [wrapcheck]
+        path: scripts/fork-evals/
+
       # gosec's taint rules (G7xx) fire nondeterministically between runs, so
       # an inline //nolint fails nolintlint whenever the taint pass stays
       # quiet. The endpoint comes from the OCR policy, which pins it.

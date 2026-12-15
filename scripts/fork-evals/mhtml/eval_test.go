@@ -17,9 +17,9 @@ package mhtmleval
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -72,7 +72,7 @@ func measure(ctx context.Context, t *testing.T) *evalkit.Result {
 			}
 		}
 		result.AddSample(input.Name, map[string]string{
-			"kind": input.Kind, "mime": mediaType, "detected_as": detected, "extracted": fmt.Sprint(extracted)})
+			"kind": input.Kind, "mime": mediaType, "detected_as": detected, "extracted": strconv.FormatBool(extracted)})
 	}
 	return result
 }

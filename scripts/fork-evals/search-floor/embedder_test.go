@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 const (
@@ -241,7 +242,7 @@ func (e *embedder) serve(ctx context.Context) (addr string, stop func(), err err
 	if err != nil {
 		return "", nil, err
 	}
-	server := &http.Server{Handler: e.handler()}
+	server := &http.Server{Handler: e.handler(), ReadHeaderTimeout: time.Minute}
 	go func() { _ = server.Serve(listener) }()
 	return listener.Addr().String(), func() { _ = server.Close() }, nil
 }

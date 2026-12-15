@@ -189,10 +189,10 @@ func TestEval(t *testing.T) {
 	}
 	for _, mode := range modes {
 		g := result.Groups["scores/"+mode]
-		require.Equal(t, g["lexical_returned"], g["lexical_with_score"], "%s: every lexical hit carries its score", mode)
-		require.Equal(t, g["semantic_returned"], g["semantic_with_score"], "%s: every semantic hit carries its score", mode)
+		require.InDelta(t, g["lexical_returned"], g["lexical_with_score"], 0, "%s: every lexical hit carries its score", mode)
+		require.InDelta(t, g["semantic_returned"], g["semantic_with_score"], 0, "%s: every semantic hit carries its score", mode)
 	}
-	if floor, ok := chooseFloor(rows["semantic"], recallTolerance); ok {
+	if floor, ok := chooseFloor(rows["semantic"]); ok {
 		require.InDelta(t, 1, rowAt(rows["hybrid"], floor).absent, 0, "the chosen floor rejects every absent query in hybrid mode")
 	}
 }
@@ -334,7 +334,7 @@ func measureQuality(ctx context.Context, t *testing.T, v *vault, f fixture, resu
 	chosen := "none"
 	semantic := rows["semantic"]
 	if !slices.ContainsFunc(semantic, func(row qualityRow) bool { return row.unsupported != 0 }) {
-		if floor, ok := chooseFloor(semantic, recallTolerance); ok {
+		if floor, ok := chooseFloor(semantic); ok {
 			chosen = strconv.FormatFloat(floor, 'f', -1, 64)
 		}
 	}
@@ -375,11 +375,11 @@ func (p *scorePresence) add(hits []hit) *scorePresence {
 }
 
 // chooseFloor returns the lowest floor that rejects every absent query and
-// keeps recall within tolerance of the unfloored row, which comes first.
-func chooseFloor(rows []qualityRow, tolerance float64) (float64, bool) {
+// keeps recall within recallTolerance of the unfloored row, which comes first.
+func chooseFloor(rows []qualityRow) (float64, bool) {
 	base := rows[0].recall
 	for _, row := range rows[1:] {
-		if row.floor != nil && row.absent == 1 && row.recall >= base-tolerance {
+		if row.floor != nil && row.absent == 1 && row.recall >= base-recallTolerance {
 			return *row.floor, true
 		}
 	}
