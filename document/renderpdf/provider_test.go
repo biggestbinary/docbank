@@ -1,7 +1,9 @@
 package renderpdf
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,6 +13,7 @@ import (
 
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/document/media/mediatest"
+	"go.kenn.io/docbank/internal/pdfproduction"
 )
 
 func providerFixture(t *testing.T, name string) []byte {
@@ -191,4 +194,47 @@ func TestProviderCapabilitiesMatchRenderProfiles(t *testing.T) {
 		assert.True(t, found, "%s is not in the format catalog", profile.ID)
 	}
 	assert.Len(t, covered, len(want))
+}
+
+// Memory and time limits are transient; the caller may retry them. Any other
+// read failure stays a permanent rejection.
+func TestProviderPageReadFailureClasses(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name string
+		err  error
+		code document.RenditionErrorCode
+	}{
+		{"memory", fmt.Errorf("read: %w", &pdfproduction.RSSLimitError{}), document.RenditionErrorCapacity},
+		{"deadline", fmt.Errorf("read: %w", context.DeadlineExceeded), document.RenditionErrorCapacity},
+		{"invalid", errors.New("invalid page"), document.RenditionErrorPolicyRejected},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			runner := &recordingRunner{identity: testRunnerIdentity, output: flatODF(FlatTextKind, "<p/>"), pdf: testPDFBytesPages(2)}
+			provider := newTestProvider(t, runner)
+			provider.readPage = func(context.Context, []byte, int, int64, int) (pdfproduction.PDFTextPage, error) {
+				return pdfproduction.PDFTextPage{}, test.err
+			}
+			_, err := renderOffice(t, provider, providerFixture(t, "synthetic.doc"), "a.doc", "word", "application/msword")
+			var providerError *document.RenditionProviderError
+			require.ErrorAs(t, err, &providerError)
+			assert.Equal(t, test.code, providerError.Code())
+			require.ErrorIs(t, err, test.err)
+		})
+	}
+}
+
+func TestProviderRejectsPageCountDisagreement(t *testing.T) {
+	t.Parallel()
+	runner := &recordingRunner{identity: testRunnerIdentity, output: flatODF(FlatTextKind, "<p/>"), pdf: testPDFBytesPages(2)}
+	provider := newTestProvider(t, runner)
+	provider.readPage = func(context.Context, []byte, int, int64, int) (pdfproduction.PDFTextPage, error) {
+		return pdfproduction.PDFTextPage{Pages: 3, Characters: 6, Text: "sample"}, nil
+	}
+	_, err := renderOffice(t, provider, providerFixture(t, "synthetic.doc"), "a.doc", "word", "application/msword")
+	var providerError *document.RenditionProviderError
+	require.ErrorAs(t, err, &providerError)
+	assert.Equal(t, document.RenditionErrorPolicyRejected, providerError.Code())
+	require.ErrorContains(t, errors.Unwrap(err), "converted PDF page counts disagree")
 }
