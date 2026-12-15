@@ -18094,6 +18094,9 @@ components:
       properties:
         active:
           type: boolean
+        content_version_id:
+          format: uuid
+          type: string
         identity:
           pattern: ^[0-9a-f]{64}$
           type: string
@@ -18174,6 +18177,82 @@ components:
         - offset
       type: object
       x-go-type: api.ProvenancePage
+      x-go-type-import:
+        path: go.kenn.io/docbank/internal/api
+        name: api
+    ProvenanceVersion:
+      additionalProperties: false
+      properties:
+        active:
+          type: boolean
+        blob_hash:
+          pattern: ^[0-9a-f]{64}$
+          type: string
+        content_version_id:
+          format: uuid
+          type: string
+        node_id:
+          format: int64
+          minimum: 1
+          type: integer
+        observed_at:
+          type: string
+        original_mtime:
+          format: date-time
+          type: string
+        original_path:
+          minLength: 1
+          type: string
+        provenance_identity:
+          pattern: ^[0-9a-f]{64}$
+          type: string
+      required:
+        - provenance_identity
+        - node_id
+        - content_version_id
+        - blob_hash
+        - original_path
+        - observed_at
+        - active
+      type: object
+      x-go-type: api.ProvenanceVersion
+      x-go-type-import:
+        path: go.kenn.io/docbank/internal/api
+        name: api
+    ProvenanceVersionPage:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - https://example.com/schemas/ProvenanceVersionPage.json
+          format: uri
+          readOnly: true
+          type: string
+        items:
+          items:
+            $ref: "#/components/schemas/ProvenanceVersion"
+          type: array
+        limit:
+          format: int64
+          maximum: 1000
+          minimum: 1
+          type: integer
+        offset:
+          format: int64
+          minimum: 0
+          type: integer
+        total:
+          format: int64
+          minimum: 0
+          type: integer
+      required:
+        - items
+        - total
+        - limit
+        - offset
+      type: object
+      x-go-type: api.ProvenanceVersionPage
       x-go-type-import:
         path: go.kenn.io/docbank/internal/api
         name: api
@@ -28570,6 +28649,11 @@ paths:
           required: true
           schema:
             type: string
+        - description: "Optional JSON origin fact recorded with the new version in the same transaction: {\"source_kind\",\"source_description\",\"original_path\",\"supersedes\"?}. The fact is bound to that version and returned by GET /nodes/{id}/provenance and GET /provenance/versions. If any check fails, nothing is written."
+          in: header
+          name: X-Docbank-Provenance
+          schema:
+            type: string
         - description: Expected lowercase hexadecimal SHA-256 of the request body
           in: header
           name: X-Docbank-Blob-Hash
@@ -32981,6 +33065,56 @@ paths:
                 $ref: "#/components/schemas/Error"
           description: Error
       summary: Resolve exact current live document search authority
+  /api/v1/provenance/versions:
+    get:
+      description: Returns every version bound to a caller-supplied fact with exactly this source_kind and source_description, oldest binding first, with the node, version and blob hash. A consumer that recorded its own receipt ID as the description recovers what it published from this call alone. Superseded facts stay listed with active=false.
+      operationId: listProvenanceVersions
+      parameters:
+        - explode: false
+          in: query
+          name: source_kind
+          schema:
+            maxLength: 1024
+            minLength: 1
+            type: string
+        - explode: false
+          in: query
+          name: source_description
+          schema:
+            maxLength: 8192
+            minLength: 1
+            type: string
+        - explode: false
+          in: query
+          name: limit
+          schema:
+            default: 100
+            format: int64
+            maximum: 1000
+            minimum: 1
+            type: integer
+        - explode: false
+          in: query
+          name: offset
+          schema:
+            default: 0
+            format: int64
+            minimum: 0
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProvenanceVersionPage"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Error
+      summary: Find content versions by the origin fact bound to them
   /api/v1/push/sources:
     get:
       description: Pages through one push name's cursors in source_ref byte order. Before a push accepts a source, the cursor of a daemon watch with the same name and source_ref stands in for it. A cursor can differ from its node's current version. A push name that matches a configured daemon watch is refused with push_name_in_use.
@@ -33033,6 +33167,11 @@ paths:
           required: true
           schema:
             minLength: 1
+            type: string
+        - description: "Optional JSON origin fact recorded with the new version in the same transaction: {\"source_kind\",\"source_description\",\"original_path\",\"supersedes\"?}. The fact is bound to that version and returned by GET /nodes/{id}/provenance and GET /provenance/versions. If any check fails, nothing is written."
+          in: header
+          name: X-Docbank-Provenance
+          schema:
             type: string
         - description: Expected lowercase hexadecimal SHA-256 of the file payload
           in: header
@@ -36014,6 +36153,11 @@ paths:
         - description: JSON URL fetch evidence
           in: header
           name: X-Docbank-URL-Fetch
+          schema:
+            type: string
+        - description: "Optional JSON origin fact recorded with the new version in the same transaction: {\"source_kind\",\"source_description\",\"original_path\",\"supersedes\"?}. The fact is bound to that version and returned by GET /nodes/{id}/provenance and GET /provenance/versions. If any check fails, nothing is written."
+          in: header
+          name: X-Docbank-Provenance
           schema:
             type: string
         - description: Expected lowercase hexadecimal SHA-256 of the file payload

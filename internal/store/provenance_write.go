@@ -50,7 +50,7 @@ func (s *Store) AppendNodeProvenance(
 	var result ProvenanceAppendResult
 	err = s.withStorageTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		result, err = s.appendProvenanceTx(ctx, tx, run, input, run.record.StartedAt)
+		result, err = s.appendProvenanceTx(ctx, tx, run, input, run.record.StartedAt, "")
 		return err
 	})
 	if err != nil {
@@ -60,10 +60,11 @@ func (s *Store) AppendNodeProvenance(
 }
 
 // appendProvenanceTx publishes one origin fact inside the caller's transaction.
-// recordedAt stamps the node revision and the audit operation.
+// recordedAt stamps the node revision, the audit operation and any binding.
+// A non-empty bindVersionID pins the fact to that content version of the node.
 func (s *Store) appendProvenanceTx(
 	ctx context.Context, tx *sql.Tx, run IngestRun, input ProvenanceAppendInput,
-	recordedAt string,
+	recordedAt, bindVersionID string,
 ) (ProvenanceAppendResult, error) {
 	var result ProvenanceAppendResult
 	prior, err := nodeByIDTx(ctx, tx, input.NodeID)
@@ -112,6 +113,16 @@ func (s *Store) appendProvenanceTx(
 			return result, err
 		}
 	}
+	var binding *ProvenanceVersionBinding
+	if bindVersionID != "" {
+		binding = &ProvenanceVersionBinding{
+			ProvenanceIdentity: provenance.Identity, ContentVersionID: bindVersionID,
+			ObservedAt: recordedAt, BasisRef: provenanceVersionBindingBasis,
+		}
+		if err := s.bindProvenanceVersionTx(ctx, tx, *binding); err != nil {
+			return result, fmt.Errorf("binding appended provenance: %w", err)
+		}
+	}
 	if err := bumpRevisionTx(ctx, tx, input.NodeID, recordedAt); err != nil {
 		return result, err
 	}
@@ -130,6 +141,7 @@ func (s *Store) appendProvenanceTx(
 		IngestStartedAt: run.record.StartedAt, SourceKind: input.SourceKind,
 		SourceDescription: input.SourceDescription, OriginalPath: input.OriginalPath,
 		OriginalMTime: input.OriginalMTime, Supersedes: input.Supersedes, Active: true,
+		ContentVersionID: bindVersionID,
 	}
 	if provenance.Supersedes != nil {
 		if err := s.refreshPhotoTimelineTx(ctx, tx, input.NodeID); err != nil {
@@ -147,7 +159,7 @@ func (s *Store) appendProvenanceTx(
 		return result, err
 	}
 	return result, persistAuditedProvenanceAppend(ctx, tx, s.vaultID, run.record.ID,
-		recordedAt, nodeSequence, authority, scopes, prior, result.Node, run.record, provenance)
+		recordedAt, nodeSequence, authority, scopes, prior, result.Node, run.record, provenance, binding)
 }
 
 // validateProvenanceAppendFields checks the caller-supplied fact before any
@@ -203,4 +215,122 @@ func validateProvenancePredecessorTx(
 		return fmt.Errorf("provenance predecessor %s is already superseded: %w", identity, ErrProvenanceMismatch)
 	}
 	return nil
+}
+
+// CallerProvenance is one caller-supplied origin fact that travels with a
+// content write. The write and the fact commit together or not at all, and the
+// fact is bound to the exact content version the write produced.
+type CallerProvenance struct {
+	SourceKind        string
+	SourceDescription string
+	OriginalPath      string
+	OriginalMTime     *string
+	Supersedes        *string
+}
+
+func (c CallerProvenance) input(nodeID int64) ProvenanceAppendInput {
+	return ProvenanceAppendInput{
+		NodeID: nodeID, IfRevision: UnconditionalRev, SourceKind: c.SourceKind,
+		SourceDescription: c.SourceDescription, OriginalPath: c.OriginalPath,
+		OriginalMTime: c.OriginalMTime, Supersedes: c.Supersedes,
+	}
+}
+
+// ValidateCallerProvenance checks an origin fact before a caller streams bytes.
+func ValidateCallerProvenance(origin CallerProvenance) error {
+	return validateProvenanceAppendFields(origin.input(1))
+}
+
+// attachOriginTx records origin against node's current content version in the
+// caller's transaction. A write that repeats an identical active fact for the
+// same version changes nothing, so a retried upload stays idempotent.
+func (s *Store) attachOriginTx(
+	ctx context.Context, tx *sql.Tx, node Node, origin CallerProvenance,
+) (Node, error) {
+	run, err := s.BeginCallerSuppliedIngest(ctx, origin.SourceKind, origin.SourceDescription)
+	if err != nil {
+		return Node{}, err
+	}
+	pg := s.postgresSchema != ""
+	var repeated bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+		SELECT 1 FROM provenance p
+		JOIN ingests i ON i.id=p.ingest_id
+		JOIN provenance_version_bindings b ON b.provenance_identity=p.identity
+		WHERE p.node_id=$1 AND b.content_version_id=$2 AND i.source_kind=$3 AND i.source_desc=$4
+		  AND p.original_path=$5 AND COALESCE(p.original_mtime,'')=$6
+		  AND NOT EXISTS(SELECT 1 FROM provenance next WHERE next.supersedes=p.identity))`,
+		node.ID, node.CurrentVersionID,
+		storedString(pg, run.record.SourceKind), storedString(pg, run.record.SourceDesc),
+		storedString(pg, origin.OriginalPath), stringValue(origin.OriginalMTime),
+	).Scan(&repeated); err != nil {
+		return Node{}, fmt.Errorf("checking repeated provenance: %w", err)
+	}
+	if repeated {
+		return node, nil
+	}
+	appended, err := s.appendProvenanceTx(ctx, tx, run, origin.input(node.ID), nowRFC3339(), node.CurrentVersionID)
+	if err != nil {
+		return Node{}, err
+	}
+	return appended.Node, nil
+}
+
+func stringValue(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
+
+// IngestFileWithOrigin is IngestFile for a remote upload that also carries a
+// caller-supplied origin fact. It lands the file, or converges on the existing
+// node with the same content, and binds the fact to that node's current
+// version in the same transaction. A nil plan means parentID names the folder.
+func (s *Store) IngestFileWithOrigin(
+	ctx context.Context, run IngestRun, parentID int64, plan *IngestDirectoryPlan,
+	name, blobHash string, size int64, mimeType, originalPath, originalMtime string,
+	origin CallerProvenance, physical ...BlobPhysical,
+) (Node, bool, error) {
+	if err := ValidateCallerProvenance(origin); err != nil {
+		return Node{}, false, err
+	}
+	receipt, added, _, err := s.ingestFile(ctx, run, parentID, name, blobHash, size, mimeType,
+		originalPath, originalMtime, ingestFileOptions{directoryPlan: plan, origin: &origin}, physical...)
+	return receipt.Node, added, err
+}
+
+// ReplaceContentWithOrigin is ReplaceContent plus an origin fact bound to the
+// new version. Both commit in one transaction under the same revision check.
+func (s *Store) ReplaceContentWithOrigin(
+	ctx context.Context, nodeID, ifRev int64, blobHash string, size int64, mimeType string,
+	origin CallerProvenance, physical ...BlobPhysical,
+) (Node, ContentVersion, error) {
+	if size < 0 {
+		return Node{}, ContentVersion{}, errors.New("content size must not be negative")
+	}
+	if err := validateUTF8Field("content MIME type", mimeType); err != nil {
+		return Node{}, ContentVersion{}, err
+	}
+	if err := ValidateCallerProvenance(origin); err != nil {
+		return Node{}, ContentVersion{}, err
+	}
+	var node Node
+	var version ContentVersion
+	err := s.withStorageTx(ctx, func(tx *sql.Tx) error {
+		prior, err := nodeByIDTx(ctx, tx, nodeID)
+		if err != nil {
+			return err
+		}
+		node, version, err = s.replaceContentTx(ctx, tx, prior, ifRev, blobHash, size, mimeType, physical...)
+		if err != nil {
+			return err
+		}
+		node, err = s.attachOriginTx(ctx, tx, node, origin)
+		return err
+	})
+	if err != nil {
+		return Node{}, ContentVersion{}, err
+	}
+	return node, version, nil
 }
