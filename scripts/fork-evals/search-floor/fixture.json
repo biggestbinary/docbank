@@ -1,5 +1,5 @@
 {
- "description": "Synthetic fixture for scripts/search-floor-eval. Every word is a made-up pseudo-word. 'synonyms' lists [word, same-meaning word] pairs that the stand-in embedding server maps to one vector.",
+ "description": "Synthetic fixture for scripts/fork-evals/search-floor. Every word is a made-up pseudo-word. 'synonyms' lists [word, same-meaning word] pairs that the stand-in embedding server maps to one vector.",
  "limit": 10,
  "synonyms": [
   [
