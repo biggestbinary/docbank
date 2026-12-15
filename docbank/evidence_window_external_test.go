@@ -46,6 +46,7 @@ func TestEmbeddedEvidenceWindow(t *testing.T) {
 	assert.Equal(t, rendition.SHA256, got.RenditionSHA256)
 	assert.Equal(t, len(string(runes[:8000])), got.ResponseBytes)
 	assert.Equal(t, "text/markdown", got.MediaType)
+	assert.Equal(t, []string{"degraded_provenance"}, got.Warnings, "the window carries the build's warnings")
 	request.MaxChars = 16000
 	got, err = vault.ReadEvidenceWindow(t.Context(), request)
 	require.NoError(t, err)
