@@ -40,20 +40,8 @@ func (s *Store) AppendNodeProvenance(
 	if input.IfRevision < 1 && input.IfRevision != UnconditionalRev {
 		return ProvenanceAppendResult{}, errors.New("provenance revision must be positive")
 	}
-	mtime := ""
-	if input.OriginalMTime != nil {
-		if *input.OriginalMTime == "" {
-			return ProvenanceAppendResult{}, fmt.Errorf("%w: timestamp must not be empty", ErrInvalidProvenanceTime)
-		}
-		mtime = *input.OriginalMTime
-	}
-	if err := validateProvenanceSourceFields(
-		input.SourceKind, input.SourceDescription, input.OriginalPath, mtime,
-	); err != nil {
+	if err := validateProvenanceAppendFields(input); err != nil {
 		return ProvenanceAppendResult{}, err
-	}
-	if input.Supersedes != nil && *input.Supersedes == "" {
-		return ProvenanceAppendResult{}, fmt.Errorf("superseded provenance identity is empty: %w", ErrProvenanceMismatch)
 	}
 	run, err := s.BeginCallerSuppliedIngest(ctx, input.SourceKind, input.SourceDescription)
 	if err != nil {
@@ -160,6 +148,27 @@ func (s *Store) appendProvenanceTx(
 	}
 	return result, persistAuditedProvenanceAppend(ctx, tx, s.vaultID, run.record.ID,
 		recordedAt, nodeSequence, authority, scopes, prior, result.Node, run.record, provenance)
+}
+
+// validateProvenanceAppendFields checks the caller-supplied fact before any
+// transaction opens, so a bad fact never reaches storage.
+func validateProvenanceAppendFields(input ProvenanceAppendInput) error {
+	mtime := ""
+	if input.OriginalMTime != nil {
+		if *input.OriginalMTime == "" {
+			return fmt.Errorf("%w: timestamp must not be empty", ErrInvalidProvenanceTime)
+		}
+		mtime = *input.OriginalMTime
+	}
+	if err := validateProvenanceSourceFields(
+		input.SourceKind, input.SourceDescription, input.OriginalPath, mtime,
+	); err != nil {
+		return err
+	}
+	if input.Supersedes != nil && *input.Supersedes == "" {
+		return fmt.Errorf("superseded provenance identity is empty: %w", ErrProvenanceMismatch)
+	}
+	return nil
 }
 
 func validateProvenancePredecessorTx(
