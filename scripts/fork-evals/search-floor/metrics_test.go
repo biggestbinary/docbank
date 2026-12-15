@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestScorePresenceCountsOnlyHitsALaneReturned(t *testing.T) {
@@ -46,4 +47,14 @@ func TestStandInVectorsMatchTheirPythonOrigin(t *testing.T) {
 func TestSynonymsShareOneDirection(t *testing.T) {
 	e := newEmbedder([][2]string{{"darutub", "sokagat"}})
 	assert.Equal(t, e.vector("search_query: darutub"), e.vector("sokagat"))
+}
+
+func TestRefusalsPassOnlyForALegacyBinaryRejectingAFloor(t *testing.T) {
+	floorRefused := map[string][]qualityRow{"semantic": {{}, {floor: new(0.1), unsupported: 422}}}
+	serverError := map[string][]qualityRow{"semantic": {{}, {floor: new(0.1), unsupported: 500}}}
+	t.Setenv("EVAL_BIN", "/legacy/docbank")
+	require.NoError(t, unexpectedRefusal(floorRefused))
+	require.Error(t, unexpectedRefusal(serverError), "an unexpected HTTP failure fails even for a legacy binary")
+	t.Setenv("EVAL_BIN", "")
+	require.Error(t, unexpectedRefusal(floorRefused), "the checkout under test must accept every floor")
 }

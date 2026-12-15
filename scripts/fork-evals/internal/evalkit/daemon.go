@@ -15,6 +15,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,6 +34,11 @@ const EnvBin = "EVAL_BIN"
 // APIKey is the fixed key every scratch daemon is configured with. It is
 // synthetic and only ever guards a loopback daemon that lives for one run.
 const APIKey = "synthetic-eval-key-0123456789abcdefghij"
+
+// Legacy reports whether the run measures an explicitly supplied binary
+// (EVAL_BIN), which may predate the feature under test. Only such a run may
+// report a feature as unsupported; the checkout under test must always work.
+func Legacy() bool { return os.Getenv(EnvBin) != "" }
 
 // Binary returns the docbank binary to measure: $EVAL_BIN when set, else a
 // build of the checkout under test with the fts5 tag.
@@ -200,7 +206,8 @@ func (d *Daemon) Upload(ctx context.Context, name, text string, extra map[string
 		"X-Docbank-Blob-Size": strconv.Itoa(len(content)),
 	}
 	maps.Copy(headers, extra)
-	return d.HTTP(ctx, http.MethodPost, "/api/v1/uploads?parent_path=/eval&name="+name, body.Bytes(), headers)
+	query := url.Values{"parent_path": {"/eval"}, "name": {name}}.Encode()
+	return d.HTTP(ctx, http.MethodPost, "/api/v1/uploads?"+query, body.Bytes(), headers)
 }
 
 // MustUpload uploads a document and fails the test unless it is accepted.

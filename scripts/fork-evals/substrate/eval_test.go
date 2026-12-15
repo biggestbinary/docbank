@@ -96,6 +96,9 @@ func measure(t *testing.T, bin, mode string, result *evalkit.Result) *measuremen
 	group := result.Group(mode)
 	m := &measurement{}
 	if err := d.Start(ctx); err != nil {
+		// Only a supplied legacy binary may reject the [substrate] table.
+		require.True(t, evalkit.Legacy() && mode == "substrate" && strings.Contains(err.Error(), "daemon config invalid"),
+			"%s mode failed to start: %v", mode, err)
 		group["supported"] = 0
 		result.AddSample(mode+"/start", map[string]string{"error": startFailure(err)})
 		return m

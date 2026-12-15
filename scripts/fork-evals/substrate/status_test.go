@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -29,21 +30,23 @@ var statusReads = []string{"/api/v1/processing/local/status", "/api/v1/substrate
 func TestStatusConnections(t *testing.T) {
 	ctx := t.Context()
 	d := evalkit.NewDaemon(t, evalkit.Binary(t), evalkit.DaemonOptions{})
-	require.NoError(t, d.Start(ctx))
+	// Start through the CLI, not d.Start: Start runs `daemon status` itself to
+	// find the address, which would add reads this eval must not count.
+	out, err := d.CLI(ctx, "daemon", "start")
+	require.NoError(t, err, out)
+	output, err := d.CLI(ctx, "daemon", "status", "--json")
+	require.NoError(t, err, output)
+	// The request logger writes in the background. A graceful stop drains it, so
+	// every read the command made is in the log before it is counted.
+	require.NoError(t, d.Stop(ctx))
+
 	logs, err := filepath.Glob(filepath.Join(d.Home, "logs", "docbank-*.log"))
 	require.NoError(t, err)
 	require.Len(t, logs, 1)
-	lines := func() []string {
-		data, err := os.ReadFile(logs[0])
-		require.NoError(t, err)
-		return strings.Split(strings.TrimSpace(string(data)), "\n")
-	}
-	seen := len(lines())
-	output, err := d.CLI(ctx, "daemon", "status", "--json")
-	require.NoError(t, err, output)
-
+	data, err := os.ReadFile(logs[0])
+	require.NoError(t, err)
 	reads, remotes := 0, map[string]bool{}
-	for _, line := range lines()[seen:] {
+	for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
 		var request struct {
 			Msg    string `json:"msg"`
 			Path   string `json:"path"`
@@ -52,11 +55,9 @@ func TestStatusConnections(t *testing.T) {
 		if json.Unmarshal([]byte(line), &request) != nil || request.Msg != "request" {
 			continue
 		}
-		for _, read := range statusReads {
-			if request.Path == read {
-				reads++
-				remotes[request.Remote] = true
-			}
+		if slices.Contains(statusReads, request.Path) {
+			reads++
+			remotes[request.Remote] = true
 		}
 	}
 	var status map[string]any
@@ -73,5 +74,5 @@ func TestStatusConnections(t *testing.T) {
 	group["proven_connections_for_reads"] = float64(len(remotes))
 	result.AddSample("daemon status --json", map[string]string{"output": string(shown)})
 	result.Report(t)
-	require.Positive(t, reads, "daemon status must read the status endpoints")
+	require.Equal(t, len(statusReads), reads, "daemon status reads each status endpoint once")
 }

@@ -4,7 +4,10 @@ package evalkit_test
 
 import (
 	"bytes"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -57,3 +60,17 @@ func TestCompareShowsDeltasMissingRowsAndChangedSamples(t *testing.T) {
 }
 
 func writeFile(path string, data []byte) error { return os.WriteFile(path, data, 0o600) }
+
+func TestUploadEncodesReservedCharactersInNames(t *testing.T) {
+	var gotName string
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		gotName = r.URL.Query().Get("name")
+	}))
+	t.Cleanup(server.Close)
+	d := &evalkit.Daemon{Addr: strings.TrimPrefix(server.URL, "http://")}
+	for _, name := range []string{"a+b.txt", "a&b.txt", "a#b.txt", "a b.txt"} {
+		_, _, err := d.Upload(t.Context(), name, "text", nil)
+		require.NoError(t, err)
+		assert.Equal(t, name, gotName)
+	}
+}

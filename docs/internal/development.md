@@ -346,7 +346,9 @@ go test -tags "fts5 docbank_eval" ./scripts/fork-evals/<feature>
 All evals share one before/after convention:
 
 1. Run the eval on the branch: `EVAL_LABEL=after EVAL_OUT=after.json go test
-   -tags "fts5 docbank_eval" -run TestEval ./scripts/fork-evals/<feature>`.
+   -tags "fts5 docbank_eval" ./scripts/fork-evals/<feature>`. A package with
+   more than one measuring test (`substrate` has `TestStatusConnections`, and
+   its unit-style helpers run too) takes `-run` to pick one.
 2. Run it on the base commit, with the same inputs. A daemon eval measures a
    binary built at the base and named by `EVAL_BIN=/path/to/docbank`. An
    in-process eval copies `scripts/fork-evals` to the base checkout and adds
@@ -375,10 +377,17 @@ quality uses `document/embedding/eval.Evaluate`, as `scripts/rerank-eval` does.
 | `search-floor` | Absent-topic accuracy, recall@10, MRR, floor sweep, lane scores, actual mode | 24 synthetic documents in `fixture.json`; stand-in hash-vector embedder; the chosen floor shows the mechanism, not a value for a real model |
 | `runtime-perms` | Runtime record mode and readability for another local user | The before run fails its assertions by design |
 
-Unit tests for the harness run with the tag too: `go test -tags
-"fts5 docbank_eval" ./scripts/fork-evals/internal/... ./scripts/fork-evals/search-floor
--run 'Stand|Synonym|Score|Choose'`. Do not copy an eval's assertions into a unit
-test or the reverse.
+Unit tests for the harness run with the tag too:
+
+```sh
+go test -tags "fts5 docbank_eval" ./scripts/fork-evals/internal/...
+go test -tags "fts5 docbank_eval" -run 'Stand|Synonym|Score|Choose' ./scripts/fork-evals/search-floor
+```
+
+Do not copy an eval's assertions into a unit test or the reverse. The current
+checkout must satisfy every assertion. A run against a legacy binary
+(`EVAL_BIN`) may report a feature as unsupported (a rejected `[substrate]`
+table, a refused floor with HTTP 422) and fails on any other error.
 
 ### Backend support and drift checks
 

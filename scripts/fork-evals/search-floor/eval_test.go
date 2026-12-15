@@ -161,12 +161,15 @@ func TestEval(t *testing.T) {
 
 	result := evalkit.NewResult()
 	setup, err := d.CLI(ctx, "processing", "local", "--server", "local")
-	if err != nil {
+	// The checkout under test must set up. A supplied legacy binary may not,
+	// and then it measures nothing here.
+	if err != nil && evalkit.Legacy() {
 		result.Group("setup")["supported"] = 0
 		result.AddSample("setup", map[string]string{"error": firstLine(setup)})
 		result.Report(t)
 		return
 	}
+	require.NoError(t, err, setup)
 	require.NoError(t, d.Refresh(ctx))
 	readyCtx, readyCancel := context.WithTimeout(ctx, readyTimeout)
 	defer readyCancel()
@@ -179,6 +182,7 @@ func TestEval(t *testing.T) {
 	result.Group("setup")["documents"] = float64(len(f.Docs))
 
 	rows := measureQuality(ctx, t, v, f, result)
+	require.NoError(t, unexpectedRefusal(rows))
 	measureModes(ctx, t, v, f, result)
 	result.Report(t)
 
@@ -340,6 +344,21 @@ func measureQuality(ctx context.Context, t *testing.T, v *vault, f fixture, resu
 	}
 	result.AddSample("chosen_floor", map[string]string{"floor": chosen})
 	return rows
+}
+
+// unexpectedRefusal returns an error for any refused system unless a supplied
+// legacy binary rejected a floor it predates (HTTP 422). The checkout under
+// test must answer every request.
+func unexpectedRefusal(rows map[string][]qualityRow) error {
+	for mode, modeRows := range rows {
+		for _, row := range modeRows {
+			legacyRejection := evalkit.Legacy() && row.floor != nil && row.unsupported == http.StatusUnprocessableEntity
+			if row.unsupported != 0 && !legacyRejection {
+				return fmt.Errorf("%s at floor %v answered HTTP %d", mode, row.floor, row.unsupported)
+			}
+		}
+	}
+	return nil
 }
 
 func systemID(mode string, floor *float64) string {
