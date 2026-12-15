@@ -31,6 +31,13 @@ const (
 	mhtmlRenditionAdapter     = "docbank-mhtml-rendition/v1"
 )
 
+// localRenditionAdapters run in the daemon, so the descriptor they report must
+// equal the portable binding.
+var localRenditionAdapters = []string{
+	plaintextRenditionAdapter, epubRenditionAdapter, mhtmlRenditionAdapter,
+	pdftext.AdapterContract, renderpdf.AdapterContract,
+}
+
 type renditionProviderInputs struct {
 	adapterContract                    string
 	maxTranscriptChars                 int
@@ -184,8 +191,7 @@ func configureRenditionProviders(cfg config.Config) (
 		if configured.AdapterContract == pdftext.AdapterContract {
 			provider = &pdfTextPasswordsProvider{RenditionProvider: provider, passwordFile: cfg.Media.PDFPasswordsFile}
 		}
-		if configured.AdapterContract == plaintextRenditionAdapter || configured.AdapterContract == epubRenditionAdapter || configured.AdapterContract == mhtmlRenditionAdapter || configured.AdapterContract == pdftext.AdapterContract ||
-			configured.AdapterContract == renderpdf.AdapterContract {
+		if slices.Contains(localRenditionAdapters, configured.AdapterContract) {
 			descriptor := provider.Descriptor()
 			if descriptor.ID != configured.DescriptorID || descriptor.Fingerprint != configured.DescriptorFingerprint ||
 				string(descriptor.TrustBoundary) != configured.TrustBoundary {

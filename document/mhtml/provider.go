@@ -106,16 +106,15 @@ func (p *Provider) Render(ctx context.Context, upload document.AuthorizedUpload,
 		ContractVersion: document.SourceEvidenceContractV1, Family: "text",
 		UnitKind: document.EvidenceUnitSection, Completeness: document.EvidenceComplete,
 	}
-	var units, outputBytes int64
+	budget := providerutil.NewBudget(p.profile.MaxUnits, int64(authorization.MaxTotalResultBytes))
 	for index, page := range analysis.Pages {
 		if err := ctx.Err(); err != nil {
 			return document.RenditionResult{}, provider.Canceled(err)
 		}
-		remainingBytes := int64(authorization.MaxTotalResultBytes) - outputBytes
-		if remainingBytes < 0 {
+		maxRunes, ok := budget.MaxRunes()
+		if !ok {
 			return document.RenditionResult{}, rejected("MHTML output exceeds its limit")
 		}
-		maxRunes := min(remainingBytes, 3888*(p.profile.MaxUnits-units))
 		markdown, err := document.RenditionMarkdownFromHTML(page.HTML, int(maxRunes))
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return document.RenditionResult{}, provider.Canceled(ctxErr)
@@ -126,12 +125,9 @@ func (p *Provider) Render(ctx context.Context, upload document.AuthorizedUpload,
 		if err != nil {
 			return document.RenditionResult{}, unsupported()
 		}
-		used := providerutil.VirtualUnits(markdown)
-		if used > p.profile.MaxUnits-units || int64(len(markdown)) > remainingBytes {
+		if !budget.Take(markdown) {
 			return document.RenditionResult{}, rejected("MHTML output exceeds its limit")
 		}
-		units += used
-		outputBytes += int64(len(markdown))
 		evidence.Units = append(evidence.Units, document.SourceEvidenceUnitV1{Order: index, Text: markdown,
 			Locator: document.SourceEvidenceLocatorV1{
 				Kind: document.EvidenceLocatorSection, IndexOrigin: document.EvidenceIndexOriginNone,
@@ -145,7 +141,7 @@ func (p *Provider) Render(ctx context.Context, upload document.AuthorizedUpload,
 		Descriptor: p.descriptor, Authorization: authorization, SourceSHA256: metadata.SHA256,
 		OperationID: "mhtml-" + authorization.RenditionRequestFingerprint, StartedAt: started, CompletedAt: time.Now().UTC(),
 		Warnings: warnings(metadata.Filename, analysis),
-		Usage:    document.RenditionUsage{Requests: 1, InputBytes: int64(len(data)), OutputBytes: outputBytes, Units: units},
+		Usage:    document.RenditionUsage{Requests: 1, InputBytes: int64(len(data)), OutputBytes: budget.OutputBytes(), Units: budget.Units()},
 	})
 	if err != nil {
 		return document.RenditionResult{}, err
