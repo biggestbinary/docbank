@@ -13,12 +13,15 @@ format restrictions and the XML token limit, including embedded image data.
 ## Conversion stages
 
 The converter reads the source once, checks its declared size and SHA-256, and
-detects its real format. Eight profiles normalize Writer sources to FODT,
-presentations to FODP, and spreadsheets to FODS. DOCX keeps its OOXML warm-up;
-the other profiles use a trusted flat ODF warm-up for their family.
+detects its real format. Twelve profiles normalize Writer sources (DOCX, DOC,
+DOCM, ODT, RTF) to FODT, presentations (PPT, ODP) to FODP, spreadsheets
+(XLS, XLSX, ODS) to FODS, and Visio drawings (VSD, VSDX) to FODG. DOCX keeps its
+OOXML warm-up; the other profiles use a trusted flat ODF warm-up for their
+family. Macro code in a DOCM file never reaches the PDF stage: the flat ODF scan
+rejects script content, and the Writer export carries no `vbaProject.bin`.
 
 LibreOffice imports the original inside a Linux private-root sandbox and writes
-a bounded FODT, FODP, or FODS file. The converter scans those exact bytes with
+a bounded FODT, FODP, FODS, or FODG file. The converter scans those exact bytes with
 `encoding/xml`. The scan rejects external and relative links, DDE and
 database sources, scripts, event handlers, linked sections, external formulas,
 and opaque active objects such as OLE, plugins, applets, and nested documents.
@@ -82,7 +85,7 @@ The receipt records provenance. It grants no upload permission. A later caller
 must perform its own capability, consent, and upload authorization checks.
 
 The Mistral adapter is one such caller. When its `PolicyConfig.RenderPDF` is
-configured, an authorization for any of the eight profiles uses the manifest's
+configured, an authorization for any of the eight original profiles uses the manifest's
 PDF request authority, then `renderpdf.Convert` produces one counted PDF before
 provider egress. Mistral checks the generated PDF against its own byte and page
 limits, keeps that PDF for retries, and returns the original family and source
@@ -92,3 +95,38 @@ remain separate and do not authorize this route. The processor keeps the
 original page units. Rendered Word keeps complete page evidence. Presentations
 and spreadsheets use generic degraded provenance because PDF pages do not
 identify their original units.
+
+## Daemon runtime and rendition provider
+
+`renderpdf.Runtime` holds the operator-pinned executable and qualifies it in the
+daemon. `Qualify` hashes the executable, discovers the runtime manifest, builds
+the policy, and converts a trusted DOCX end to end inside the sandbox. Only then
+does `Status` report `qualified`; until then it reports `unconfigured`, and
+`Convert` fails with `ErrUnavailable`. The PDF text step needs no `pdftotext` or
+`pdfinfo`: the embedded PDFium reads the converted PDF.
+
+The daemon starts one `probe:office-pdf` worker for `[office_pdf]`, like the
+page and email PDF probes. A failure logs a warning and leaves the renderer
+unconfigured. Retained originals stay readable, and Office rendition jobs retry
+after the next qualification.
+
+`renderpdf.Provider` is the `document.RenditionProvider` behind
+`docbank-office-rendition/v1`. It declares the `local_process` trust boundary,
+reads the verified upload once, detects the real format with the same detector
+that admitted it, converts through the runtime, and reads each converted page
+with `pdfproduction.ReadPDFTextPage`. Every receipt carries the
+`converted_format` warning. Word formats keep one page unit per converted page.
+Presentation, spreadsheet, and drawing sources report generic units with
+degraded provenance, because PDF pages do not identify slides, sheets, or
+drawing pages. The descriptor binds the byte and page limits, the converter
+version, the warm-up contract, the PDF text policy, and the detector version. It
+does not bind the host's LibreOffice; the per-conversion receipt records the
+runtime identity.
+
+Preflight inspection admits legacy compound Office files, RTF, and the OOXML,
+OpenDocument, and Visio packages only when the selected profile sets
+`LocalOffice`, which the daemon derives from `docbank-office-rendition/v1`.
+Every other provider still sees `unbounded_media_family`. Compound files are
+checked for the header and the source byte bound. RTF must have balanced groups
+within a depth of 1000, no NUL bytes, and no linked or embedded objects.
+Packages run through the existing ZIP, XML, and external-reference bounds.

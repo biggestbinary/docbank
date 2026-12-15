@@ -41,6 +41,8 @@ const (
 
 	ooxmlWorksheetType = "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"
 	ooxmlSlideType     = "application/vnd.openxmlformats-officedocument.presentationml.slide+xml"
+	docxMediaType      = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+	docmMediaType      = "application/vnd.ms-word.document.macroenabled.12"
 	maxID3v2TagBytes   = 1 << 20
 )
 
@@ -102,6 +104,10 @@ type InspectionPolicy struct {
 	MaxPixels        int64 `json:"max_pixels"`
 	MaxFrames        int64 `json:"max_frames"`
 	MaxDurationMS    int64 `json:"max_duration_ms"`
+	// LocalOffice marks a policy whose provider is the sandboxed local Office
+	// converter. Only then are legacy compound-file Office formats and RTF
+	// inspected; they stay unbounded for every other provider.
+	LocalOffice bool `json:"local_office,omitzero"`
 	// VideoAudioTrack streams qualified MP4 sound tracks for video ASR.
 	VideoAudioTrack bool `json:"video_audio_track,omitzero"`
 	// QuickTimeAudioTrack streams qualified MOV sound tracks for video ASR.
@@ -173,6 +179,10 @@ func InspectCapability(ctx context.Context, reader io.Reader, policy InspectionP
 	}
 	baseType, _, _ := mime.ParseMediaType(policy.DeclaredMediaType)
 	ext := strings.ToLower(filepath.Ext(policy.Filename))
+	if policy.LocalOffice && ext == ".docm" && baseType == docxMediaType {
+		// Content sniffing types a macro-enabled package as plain DOCX.
+		baseType = docmMediaType
+	}
 	if quickTimeAudioCandidate(policy, baseType, ext) || streamingAudio(baseType, ext) || policy.VideoAudioTrack && baseType == "video/mp4" && ext == ".mp4" {
 		return inspectAudio(reader, policy, baseType, ext)
 	}
@@ -205,7 +215,7 @@ func InspectCapability(ctx context.Context, reader io.Reader, policy InspectionP
 		record = inspectMHTML(data, ext, baseType, policy)
 	case isTextFamily(ext, baseType):
 		record = inspectText(data, ext, baseType, policy)
-	case isZIPFamily(ext, baseType, data):
+	case isZIPFamily(ext, baseType, data, policy.LocalOffice):
 		record = inspectZIP(data, ext, baseType, policy)
 	case strings.HasPrefix(baseType, "image/") || strings.HasPrefix(baseType, "video/"):
 		record = inspectVisualCapability(data, baseType, policy)
@@ -214,8 +224,12 @@ func InspectCapability(ctx context.Context, reader io.Reader, policy InspectionP
 	case strings.HasPrefix(baseType, "audio/"):
 		record = CapabilityRecord{Eligible: false, Reason: CapabilityReasonUnboundedFamily,
 			MediaFamily: "audio", MediaType: baseType, Format: strings.TrimPrefix(ext, ".")}
+	case legacyOfficeType(baseType) && policy.LocalOffice:
+		record = inspectLegacyOffice(data, ext, baseType)
+	case baseType == "application/rtf" && policy.LocalOffice:
+		record = inspectRTF(data, ext, baseType)
 	case baseType == "application/msword" || baseType == "application/vnd.ms-powerpoint" ||
-		baseType == "application/vnd.ms-excel":
+		baseType == "application/vnd.ms-excel" || legacyOfficeType(baseType) || baseType == "application/rtf":
 		record = CapabilityRecord{Eligible: false, Reason: CapabilityReasonUnboundedFamily,
 			MediaFamily: "document", MediaType: baseType, Format: strings.TrimPrefix(ext, ".")}
 	}
@@ -542,14 +556,106 @@ func inspectMHTML(data []byte, ext, mediaType string, policy InspectionPolicy) C
 	return record
 }
 
+// legacyOfficeType reports the compound-file Office media types.
+func legacyOfficeType(mediaType string) bool {
+	return slices.Contains([]string{"application/msword", "application/vnd.ms-powerpoint",
+		"application/vnd.ms-excel", "application/vnd.visio"}, mediaType)
+}
+
+// inspectLegacyOffice bounds a compound-file Office source for the sandboxed
+// local converter. The source byte limit already applied, and the later format
+// detection validates the compound header, sector chains and directory. The
+// converter runs without network access and writes flat ODF before PDF, so
+// macros and external references never reach rendering.
+func inspectLegacyOffice(data []byte, ext, mediaType string) CapabilityRecord {
+	record := CapabilityRecord{MediaType: mediaType, Format: strings.TrimPrefix(ext, ".")}
+	switch mediaType {
+	case "application/msword":
+		record.MediaFamily = "word"
+	case "application/vnd.ms-excel":
+		record.MediaFamily = "spreadsheet"
+	case "application/vnd.ms-powerpoint":
+		record.MediaFamily = "presentation"
+	default:
+		record.MediaFamily = "drawing"
+	}
+	if len(data) < 512 || !bytes.HasPrefix(data, []byte{0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1}) {
+		record.Reason = CapabilityReasonMalformed
+		return record
+	}
+	record.Measurements.CompressedBytes = int64(len(data))
+	record.Eligible, record.Reason = true, CapabilityReasonEligible
+	return record
+}
+
+// maxRTFGroupDepth bounds nested groups so a hostile file cannot exhaust a
+// recursive reader.
+const maxRTFGroupDepth = 1_000
+
+// inspectRTF checks the header and control-word sanity of an RTF source for the
+// sandboxed local converter: a "{\rtf" header, balanced groups within a depth
+// bound and no NUL bytes. Linked objects name an outside file, and embedded
+// objects hide another container, so both disqualify the source.
+func inspectRTF(data []byte, ext, mediaType string) CapabilityRecord {
+	record := CapabilityRecord{MediaFamily: "word", MediaType: mediaType, Format: strings.TrimPrefix(ext, ".")}
+	if !bytes.HasPrefix(data, []byte(`{\rtf`)) || bytes.IndexByte(data, 0) >= 0 {
+		record.Reason = CapabilityReasonMalformed
+		return record
+	}
+	depth := 0
+	for index := 0; index < len(data); index++ {
+		switch data[index] {
+		case '\\':
+			if index+1 < len(data) && (data[index+1] == '{' || data[index+1] == '}' || data[index+1] == '\\') {
+				index++
+			}
+		case '{':
+			depth++
+			if depth > maxRTFGroupDepth {
+				record.Reason = CapabilityReasonMalformed
+				return record
+			}
+		case '}':
+			depth--
+			if depth < 0 {
+				record.Reason = CapabilityReasonMalformed
+				return record
+			}
+		}
+	}
+	if depth != 0 {
+		record.Reason = CapabilityReasonMalformed
+		return record
+	}
+	lowered := bytes.ToLower(data)
+	switch {
+	case bytes.Contains(lowered, []byte(`\objlink`)) || bytes.Contains(lowered, []byte(`\objautlink`)):
+		record.Reason = CapabilityReasonExternalReference
+		return record
+	case bytes.Contains(lowered, []byte(`\objdata`)) || bytes.Contains(lowered, []byte(`\objemb`)):
+		record.Reason = CapabilityReasonNestedContainer
+		record.Measurements.NestingDepth = 2
+		return record
+	}
+	record.Measurements.CompressedBytes = int64(len(data))
+	record.Eligible, record.Reason = true, CapabilityReasonEligible
+	return record
+}
+
 func inspectZIP(data []byte, ext, mediaType string, policy InspectionPolicy) CapabilityRecord {
 	record := CapabilityRecord{MediaType: mediaType, Format: strings.TrimPrefix(ext, ".")}
-	switch ext {
-	case ".pptx":
+	switch {
+	case policy.LocalOffice && slices.Contains([]string{".docx", ".docm", ".odt"}, ext):
+		record.MediaFamily = "word"
+	case policy.LocalOffice && ext == ".vsdx":
+		record.MediaFamily = "drawing"
+	case policy.LocalOffice && ext == ".odp":
 		record.MediaFamily = "presentation"
-	case ".xlsx", ".ods":
+	case ext == ".pptx":
+		record.MediaFamily = "presentation"
+	case ext == ".xlsx", ext == ".ods":
 		record.MediaFamily = "spreadsheet"
-	case ".epub":
+	case ext == ".epub":
 		record.MediaFamily = "ebook"
 	default:
 		record.Reason = CapabilityReasonUnboundedFamily
@@ -1062,6 +1168,12 @@ func nonLocatorXMLAttribute(attribute xml.Attr) bool {
 	}
 	if attribute.Name.Space == "http://www.w3.org/XML/1998/namespace" &&
 		strings.EqualFold(attribute.Name.Local, "base") {
+		return true
+	}
+	// Word writes w:uri on compatSetting as a settings-namespace label, not a
+	// resource. Only the WordprocessingML attribute is exempt.
+	if attribute.Name.Space == "http://schemas.openxmlformats.org/wordprocessingml/2006/main" &&
+		strings.EqualFold(attribute.Name.Local, "uri") {
 		return true
 	}
 	switch strings.ToLower(attribute.Name.Local) {
@@ -2324,30 +2436,35 @@ func isTextFamily(ext, mediaType string) bool {
 	return slices.Contains([]string{".txt", ".md", ".csv", ".json", ".jsonl", ".xml", ".yaml", ".yml", ".eml"}, ext)
 }
 
-func isZIPFamily(ext, mediaType string, data []byte) bool {
+func isZIPFamily(ext, mediaType string, data []byte, localOffice bool) bool {
 	return len(data) >= 4 && bytes.Equal(data[:4], []byte("PK\x03\x04")) ||
 		strings.Contains(mediaType, "officedocument") || mediaType == "application/epub+zip" ||
-		slices.Contains([]string{".pptx", ".xlsx", ".ods", ".epub"}, ext)
+		slices.Contains([]string{".pptx", ".xlsx", ".ods", ".epub"}, ext) ||
+		localOffice && (mediaType == docmMediaType || mediaType == "application/vnd.ms-visio.drawing.main+xml" ||
+			strings.HasPrefix(mediaType, "application/vnd.oasis.opendocument.") ||
+			slices.Contains([]string{".docx", ".docm", ".odt", ".odp", ".vsdx"}, ext))
 }
 
 // isODFExtension reports whether a container states its part types in
 // META-INF/manifest.xml rather than in [Content_Types].xml.
 func isODFExtension(ext string) bool {
-	return slices.Contains([]string{".ods", ".odp"}, ext)
+	return slices.Contains([]string{".ods", ".odp", ".odt"}, ext)
 }
 
 func looksNestedContainer(name string) bool {
 	ext := strings.ToLower(filepath.Ext(name))
-	return slices.Contains([]string{".zip", ".epub", ".pptx", ".xlsx", ".docx", ".ods", ".odp"}, ext)
+	return slices.Contains([]string{".zip", ".epub", ".pptx", ".xlsx", ".docx", ".docm", ".ods", ".odp", ".odt", ".vsdx"}, ext)
 }
 
 func requiresDocumentFormatDetection(family string) bool {
-	return slices.Contains([]string{"text", "structured", "source", "mail", "pdf", "presentation", "spreadsheet", "ebook"}, family)
+	return slices.Contains([]string{"text", "structured", "source", "mail", "pdf", "presentation", "spreadsheet", "ebook", "word", "drawing"}, family)
 }
 
 func filenameAllowsFormat(extension, format string) bool {
 	allowed := map[string][]string{
 		"pdf": {".pdf"}, "pptx": {".pptx"}, "xlsx": {".xlsx"}, "ods": {".ods"},
+		"docx": {".docx"}, "docm": {".docm"}, "odt": {".odt"}, "odp": {".odp"}, "vsdx": {".vsdx"},
+		"doc": {".doc"}, "xls": {".xls"}, "ppt": {".ppt"}, "vsd": {".vsd"}, "rtf": {".rtf"},
 		"epub": {".epub"}, "csv": {".csv"}, "txt": {".txt"},
 		"markdown": {".md", ".markdown"}, "rst": {".rst"}, "latex": {".tex", ".latex"},
 		"json": {".json"}, "jsonl": {".jsonl", ".ndjson"}, "xml": {".xml"},

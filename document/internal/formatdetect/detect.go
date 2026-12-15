@@ -104,7 +104,7 @@ func DetectFormatContext(ctx context.Context, reader io.ReaderAt, size int64, de
 			err = fmt.Errorf("%w: %w", ErrPDFStructure, err)
 		}
 	case bytes.HasPrefix(prefix, []byte(`{\rtf`)):
-		detected, _ = CandidateFormatByID("rtf")
+		detected, _ = DetectableFormatByID("rtf")
 	case bytes.HasPrefix(prefix, compoundFileMagic):
 		detected, err = detectCompoundFormat(reader, size)
 	case bytes.HasPrefix(prefix, []byte("PK\x03\x04")) || bytes.HasPrefix(prefix, []byte("PK\x05\x06")):
@@ -1741,13 +1741,16 @@ func detectCompoundFormat(reader io.ReaderAt, size int64) (CandidateFormat, erro
 	if names["PowerPoint Document"] {
 		ids = append(ids, "ppt")
 	}
+	if names["VisioDocument"] {
+		ids = append(ids, "vsd")
+	}
 	if names["__properties_version1.0"] {
 		ids = append(ids, "msg")
 	}
 	if len(ids) != 1 {
 		return CandidateFormat{}, errors.New("compound document has missing or ambiguous family markers")
 	}
-	format, _ := CandidateFormatByID(ids[0])
+	format, _ := DetectableFormatByID(ids[0])
 	return format, nil
 }
 
@@ -2019,6 +2022,12 @@ func detectZIPFormatContext(ctx context.Context, reader io.ReaderAt, size int64)
 	case names["word/document.xml"] && hasOOXMLMainType(contentTypes, "/word/document.xml",
 		"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"):
 		id = "docx"
+	case names["word/document.xml"] && hasOOXMLMainType(contentTypes, "/word/document.xml",
+		"application/vnd.ms-word.document.macroEnabled.main+xml"):
+		id = "docm"
+	case names["visio/document.xml"] && hasOOXMLMainType(contentTypes, "/visio/document.xml",
+		"application/vnd.ms-visio.drawing.main+xml"):
+		id = "vsdx"
 	case names["ppt/presentation.xml"] && hasOOXMLMainType(contentTypes, "/ppt/presentation.xml",
 		"application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"):
 		id = "pptx"
@@ -2029,6 +2038,8 @@ func detectZIPFormatContext(ctx context.Context, reader io.ReaderAt, size int64)
 		id = "odt"
 	case mimeValue == "application/vnd.oasis.opendocument.spreadsheet" && names["META-INF/manifest.xml"]:
 		id = "ods"
+	case mimeValue == "application/vnd.oasis.opendocument.presentation" && names["META-INF/manifest.xml"]:
+		id = "odp"
 	case mimeValue == "application/epub+zip" && names["META-INF/container.xml"]:
 		id = "epub"
 	case hasNumbersMarker(names):
@@ -2036,7 +2047,7 @@ func detectZIPFormatContext(ctx context.Context, reader io.ReaderAt, size int64)
 	default:
 		return CandidateFormat{}, errors.New("zip container is not a supported document format")
 	}
-	format, _ := CandidateFormatByID(id)
+	format, _ := DetectableFormatByID(id)
 	return format, nil
 }
 

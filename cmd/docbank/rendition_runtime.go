@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/docbank/document/pdftext"
 	"go.kenn.io/docbank/document/plaintext"
 	"go.kenn.io/docbank/document/providerhttp"
+	"go.kenn.io/docbank/document/renderpdf"
 	"go.kenn.io/docbank/document/vision"
 	"go.kenn.io/docbank/internal/config"
 	"go.kenn.io/docbank/internal/processing"
@@ -161,6 +162,8 @@ func configureRenditionProviders(cfg config.Config) (
 			provider, err = plaintext.New(plaintext.Profile{MaxDocumentBytes: configured.MaxDocumentBytes})
 		case pdftext.AdapterContract:
 			provider, err = pdftext.New(pdftext.Profile{MaxDocumentBytes: configured.MaxDocumentBytes, MaxPages: int64(configured.MaxUnits)})
+		case renderpdf.AdapterContract:
+			provider, err = configureOfficeRendition(cfg, configured)
 		case epubRenditionAdapter:
 			provider, err = epub.New(epub.Profile{MaxDocumentBytes: configured.MaxDocumentBytes, MaxUnits: int64(configured.MaxUnits)})
 		case mhtmlRenditionAdapter:
@@ -181,7 +184,8 @@ func configureRenditionProviders(cfg config.Config) (
 		if configured.AdapterContract == pdftext.AdapterContract {
 			provider = &pdfTextPasswordsProvider{RenditionProvider: provider, passwordFile: cfg.Media.PDFPasswordsFile}
 		}
-		if configured.AdapterContract == plaintextRenditionAdapter || configured.AdapterContract == epubRenditionAdapter || configured.AdapterContract == mhtmlRenditionAdapter || configured.AdapterContract == pdftext.AdapterContract {
+		if configured.AdapterContract == plaintextRenditionAdapter || configured.AdapterContract == epubRenditionAdapter || configured.AdapterContract == mhtmlRenditionAdapter || configured.AdapterContract == pdftext.AdapterContract ||
+			configured.AdapterContract == renderpdf.AdapterContract {
 			descriptor := provider.Descriptor()
 			if descriptor.ID != configured.DescriptorID || descriptor.Fingerprint != configured.DescriptorFingerprint ||
 				string(descriptor.TrustBoundary) != configured.TrustBoundary {

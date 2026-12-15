@@ -22,6 +22,13 @@ later are within the
   is still treated as a Word document. Media inspection also bounds the parts
   and decoded size of `message/rfc822` sources.
 
+- The daemon can extract text from legacy Office (`.doc`, `.xls`, `.ppt`,
+  `.vsd`), OpenDocument (`.odt`, `.ods`, `.odp`), `.rtf`, `.vsdx`, and `.docm`
+  files. Add an `[office_pdf]` section that pins LibreOffice and select the
+  `docbank-office-rendition/v1` adapter. LibreOffice runs in a network-less
+  sandbox, and macros never run. Docbank now detects `.docm`, `.odp`, `.vsd`, and
+  `.vsdx`. Other providers still treat these formats as unbounded.
+
 - Processing search results report the raw score of each lane that returned
   them (`lexical_score` for keyword relevance and `semantic_score` for vector
   similarity) beside the fused score. The new `min_similarity` option

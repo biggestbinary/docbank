@@ -49,7 +49,7 @@ renditions; for the optional pinned local page runtime, see
 
 | Provider package | Where it runs | Contract and scope |
 |------------------|---------------|--------------------|
-| `document/pdftext` | In process | PDF text-layer pages and exact `no_text_layer` omissions |
+| `document/pdftext` | In process | PDF text-layer pages and exact `no_text_layer` omissions, with optional local per-page OCR |
 | `document/epub` | In process | EPUB XHTML spine text and virtual usage |
 | `document/mhtml` | In process | RFC 2557 web archives and `.doc` files that hold one; HTML text only, one section unit for each HTML part |
 | [`document/plaintext`](https://github.com/kenn-io/docbank/tree/main/document/plaintext) | In process | UTF-8 text, including declared source, structured-text, CSV, and mail formats; one generic unit with degraded provenance |
@@ -128,6 +128,64 @@ and tab. The retained Markdown keeps its frontmatter envelope even when its
 body is empty. Older binaries refuse omission-only evidence or its empty
 Markdown body. Use a version that supports local PDF text to read these
 results.
+
+### Read scanned pages with local OCR
+
+Set `Profile.OCR` to fall back to local OCR for the pages that have no text.
+Embedded text always wins: Docbank reads every page's text layer first and
+renders only the pages that lack readable text.
+
+```go
+runtime, err := pagerender.New(ctx, pageRuntimeProfile) // pinned Poppler runtime
+processor := glmocrClient                               // loopback GLM-OCR client
+provider, err := pdftext.New(pdftext.Profile{
+    MaxDocumentBytes: 16 << 20, MaxPages: 1000,
+    OCR: &pdftext.OCRProfile{Renderer: runtime, Processor: processor},
+})
+```
+
+`Renderer` is any `pdftext.PageRenderer`; `*pagerender.Runtime` implements it
+with `RenderPages`, which renders chosen one-based page numbers at 300 DPI. The
+processor must implement `ocr.LocalProcessor`. `LocalOnly` says that every
+request stays on the local host, `PolicyFingerprint` covers the settings that
+change its output, and `InternalRetries` must be zero so the page budget below
+is exact. Build the GLM-OCR client with
+`glmocr.NewClient(policy, glmocr.ClientConfig{DisableRetries: true})`.
+`glmocr.NewPolicy` rejects any endpoint that is not an explicit loopback HTTP
+URL, and the client reports `LocalOnly` only when it built its own loopback-only
+transport; a client given its own `HTTPClient` is refused. `pdftext.New` rejects
+a processor that is not local-only or retries on its own. The renderer, the
+processor identity and policy, DPI, page timeout, retry delay, and attempt count
+become part of the provider's policy fingerprint, so changing any of them
+creates a new rendition identity.
+
+Each missing page gets one attempt plus at most one retry. Docbank retries a
+transient or capacity failure and an attempt that exceeds `PageTimeout`
+(default two minutes). It does not retry a permanent rejection. A page that
+still fails does not fail the rendition. It becomes a unit with the text
+`[OCR failed for page N]`, the page locator `N`, and a `text` omission with the
+reason `ocr_failed`. Evidence for such a document is `partial`. If the page
+cannot be rendered, it fails the same way and never reaches the OCR service.
+Cancellation and authorization expiry still end the whole call.
+
+The receipt warns about machine text and any failure:
+
+| Situation | `Receipt.Warnings` |
+| --- | --- |
+| At least one page used OCR | `machine_ocr` |
+| At least one page is a placeholder | `partial_ocr_failure`, `degraded_provenance` |
+
+OCR text is machine-read and can be wrong. Treat `machine_ocr` pages as lower
+confidence than native text. When the authorization allows a structured
+artifact, the receipt also retains a `pdftext-evidence/v1` artifact that lists
+each page as `native_text`, `ocr`, or `ocr_failed_placeholder`, plus
+`failed_ocr_pages`. `Usage.Requests` counts the OCR requests and
+`Usage.Retries` counts retries. Docbank drops this optional artifact when it
+would push the encoded result past `MaxTotalResultBytes`; the page text is kept.
+Without `Profile.OCR`, behavior is unchanged.
+
+The daemon's `docbank-pdftext-rendition/v1` adapter does not configure OCR yet.
+Use the Go package to enable it.
 
 Text-only admission accepts DCT, JBIG2, and JPX image streams without decoding
 pixels and permits external references, though extraction opens no external
@@ -869,8 +927,8 @@ text to decide whether to retry.
 ## Convert office files locally to PDF
 
 Use `document/renderpdf` when your application needs a local PDF derived from
-DOCX, DOC, ODT, RTF, PPT, XLS, ODS, or XLSX. Using an operator-pinned
-LibreOffice executable, the converter first writes FODT, FODP, or FODS inside
+DOCX, DOCM, DOC, ODT, RTF, PPT, ODP, XLS, XLSX, ODS, VSD, or VSDX. Using
+an operator-pinned LibreOffice executable, the converter first writes FODT, FODP, FODS, or FODG inside
 the Linux sandbox, checks the normalized XML for external or active content,
 and then renders only admitted bytes to PDF.
 
@@ -889,7 +947,7 @@ executable's SHA-256 during operator setup:
 
 ```bash
 sudo apt-get update
-sudo apt-get install --no-install-recommends -y libreoffice-writer libreoffice-impress libreoffice-calc
+sudo apt-get install --no-install-recommends -y libreoffice-writer libreoffice-impress libreoffice-calc libreoffice-draw
 sha256sum /usr/lib/libreoffice/program/soffice.bin
 ```
 
@@ -939,8 +997,10 @@ if err != nil {
 // Keep receipt with pdfSource before a later caller authorizes upload.
 ```
 
-The DOCX, DOC, ODT, and RTF profiles emit FODT, PPT emits FODP, and XLS, ODS,
-and XLSX emit FODS. Normalization strips unsafe external and active constructs
+The DOCX, DOCM, DOC, ODT, and RTF profiles emit FODT. The PPT and ODP
+profiles emit FODP. The XLS, ODS, and XLSX profiles emit FODS. The VSD and VSDX
+profiles emit FODG through Draw. A DOCM file's macro project is never executed
+and never reaches the PDF stage. Normalization strips unsafe external and active constructs
 where LibreOffice can remove them, and the normalized scan rejects any such
 constructs that survive. It rejects every `xml:base` attribute, so local
 fragment links cannot inherit an external base URI. Local formulas, internal
@@ -968,6 +1028,28 @@ Mistral adapter reuses this receipt for its configured office route, which
 remains Go-only. The daemon runs the PDF rendition route through a configured
 [Mistral OCR profile](configuration.md#document-ocr-with-mistral), while native
 office authority remains separate when the render policy is absent.
+
+### Extract text from Office files in the daemon
+
+The daemon runs the same converter as a local rendition. Add an `[office_pdf]`
+section with the absolute path and SHA-256 of `soffice.bin`, install
+`libreoffice-draw` for Visio, and bind a rendition profile to
+`docbank-office-rendition/v1`:
+
+```toml
+[office_pdf]
+libreoffice = "/usr/lib/libreoffice/program/soffice.bin"
+libreoffice_sha256 = "<64 lowercase hexadecimal characters>"
+```
+
+Build the descriptor with
+`renderpdf.ProviderDescriptor(renderpdf.ProviderProfile{MaxDocumentBytes: 32 << 20, MaxPages: 500})`
+and copy its `ID` and `Fingerprint` into the rendition profile, with the same
+limits as `max_document_bytes` and `max_units` and the `local_process` trust
+boundary. The daemon qualifies the sandbox in the background; renditions retry
+until it reports `qualified`. Word formats keep page units. Slides, sheets, and
+drawings return one generic unit with degraded provenance. Every result carries
+the `converted_format` warning.
 
 ## Package boundary
 
