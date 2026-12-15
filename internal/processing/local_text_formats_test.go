@@ -169,3 +169,23 @@ func TestLocalTextIndexesEveryLocalFormat(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, semantic.Results, len(cases), "semantic search reaches every format")
 }
+
+// TestLocalTextDescriptorQualifiesTextCoverage checks the format-coverage/v1
+// states the local-text provider produces for the formats it executes. Office
+// formats stay unreported until a sandbox-qualified fixture binds their text.
+func TestLocalTextDescriptorQualifiesTextCoverage(t *testing.T) {
+	t.Parallel()
+	for _, office := range []bool{false, true} {
+		descriptor, err := localtext.Descriptor(localtext.Profile{OfficeEnabled: office})
+		require.NoError(t, err)
+		record, err := ComputeFormatCoverage([]document.RenditionDescriptor{descriptor}, SourceMetadataImplementationID)
+		require.NoError(t, err)
+		states := make(map[string]document.CapabilityState)
+		for _, format := range record.Formats {
+			states[format.ID] = format.Capabilities[document.CapabilityText].State
+		}
+		for _, id := range []string{"pdf", "eml", "mhtml", "epub"} {
+			require.Equal(t, document.CapabilityQualified, states[id], "%s text with office=%t", id, office)
+		}
+	}
+}
