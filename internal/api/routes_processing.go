@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -329,6 +330,7 @@ func registerProcessingRoutes(api huma.API, d Deps) {
 			RequestedOffset: window.RequestedOffset, ActualStart: window.ActualStart,
 			ActualEnd: window.ActualEnd, NextOffset: window.NextOffset,
 			EOF: window.EOF, ResponseBytes: window.ResponseBytes,
+			Warnings: append([]string{}, window.Warnings...),
 		}}, nil
 	})
 
@@ -711,7 +713,7 @@ func fromDocumentSearchReport(report processing.SearchReport, explain bool) Docu
 		converted := DocumentSearchResult{VaultUID: item.Document.VaultID, NodeID: item.Document.NodeID,
 			ContentVersionID: item.Document.ContentVersionID, Rank: item.Rank, Score: item.Score,
 			RerankRelevance: item.RerankRelevance, Path: item.Path, Excerpt: item.Excerpt, LexicalRank: item.LexicalRank,
-			SemanticRank: item.SemanticRank, LexicalScore: item.LexicalScore, SemanticScore: item.SemanticScore, Evidence: make([]DocumentEvidenceReference, len(item.Evidence))}
+			SemanticRank: item.SemanticRank, LexicalScore: item.LexicalScore, SemanticScore: item.SemanticScore, Warnings: slices.Clone(item.Warnings), Evidence: make([]DocumentEvidenceReference, len(item.Evidence))}
 		if v := item.Validity; v != nil {
 			converted.Validity = &DocumentResultValidity{State: string(v.State), EffectiveFrom: v.EffectiveFrom, EffectiveTo: v.EffectiveTo, SupersededBy: make([]DocumentValiditySuccessor, 0, len(v.SupersededBy))}
 			for _, next := range v.SupersededBy {

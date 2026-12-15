@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"go.kenn.io/docbank/document"
+	"go.kenn.io/docbank/document/localtext"
 	"go.kenn.io/docbank/document/renderpdf"
 	"go.kenn.io/docbank/internal/config"
 	"go.kenn.io/docbank/internal/jobs"
@@ -86,4 +87,23 @@ func startOfficeRuntimeProbe(cfg config.Config, supervisor *jobs.Supervisor, log
 		logger.Info("office renderer qualified", "status", renderpdf.StatusQualified)
 		return nil
 	})
+}
+
+// configureLocalTextRendition builds the composite local-text provider. The
+// Office reader attaches only when [office_pdf] pins a LibreOffice; its
+// descriptor then matches the one WithLocalText computed from the same config.
+func configureLocalTextRendition(cfg config.Config) (document.RenditionProvider, error) {
+	profile := localtext.Profile{}
+	if cfg.OfficePDF != nil {
+		runtime, err := officeRuntimeFor(*cfg.OfficePDF)
+		if err != nil {
+			return nil, err
+		}
+		office, err := renderpdf.NewProvider(runtime, localtext.DefaultOfficeProfile())
+		if err != nil {
+			return nil, err
+		}
+		profile.Office = office
+	}
+	return localtext.New(profile)
 }

@@ -14,6 +14,15 @@ later are within the
 
 ### New features
 
+- The built-in `local-text` profile now indexes PDF, email (`.eml`), web
+  archive, and EPUB files, and Office, OpenDocument, RTF and Visio files when
+  `[office_pdf]` is configured. All of it runs on this machine, with no hosted
+  provider and no extra consent grant. Search results and rendition text windows
+  now carry `warnings` (`converted_format`, `machine_ocr`,
+  `partial_ocr_failure`, `degraded_provenance`) so clients can weigh converted
+  or machine-read text. The profile fingerprint changes, so an existing
+  `local-text` index rebuilds once.
+
 - Extract text from web archives locally. Docbank now detects RFC 2557 archives
   (`.mhtml`, `.mht`, `multipart/related`) and Confluence "Export to Word" `.doc`
   files that hold one by their content, not their extension, and the new

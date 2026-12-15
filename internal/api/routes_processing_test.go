@@ -927,6 +927,7 @@ func TestProcessingRoutesRunReadCoverAndSearchOneExactVersion(t *testing.T) {
 	assert.Equal(t, job.AttachmentID, window.AttachmentID)
 	assert.Equal(t, node.CurrentVersionID, window.ContentVersionID)
 	assert.Equal(t, "text/markdown", window.MediaType)
+	assert.Equal(t, []string{"degraded_provenance"}, window.Warnings, "the window carries the build's warnings")
 
 	mismatchResponse, mismatchBody := do(t, ts, http.MethodPost, "/api/v1/renditions/windows", nil,
 		map[string]any{"vault_id": catalog.VaultID(), "node_id": node.ID + 1,
@@ -955,6 +956,10 @@ func TestProcessingRoutesRunReadCoverAndSearchOneExactVersion(t *testing.T) {
 	require.Equal(t, http.StatusOK, searchResponse.StatusCode, searchBody)
 	assert.Contains(t, searchBody, node.CurrentVersionID)
 	assert.NotContains(t, searchBody, outside.CurrentVersionID)
+	var searched api.DocumentSearchReport
+	require.NoError(t, json.Unmarshal([]byte(searchBody), &searched))
+	require.Len(t, searched.Results, 1)
+	assert.Equal(t, []string{"degraded_provenance"}, searched.Results[0].Warnings, "the result carries the build's warnings")
 }
 
 func TestDocumentSearchRejectsUnknownBinding(t *testing.T) {
