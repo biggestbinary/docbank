@@ -325,8 +325,8 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 	saved := !inherited && err == nil && choice.Profile == config.LocalTextProfile && choice.Targets == nil
 	inherited = inherited || saved
 	baseConfig := cfg
-	candidateProfiles := func(mode, name, model string) (map[string]processing.ProfileConfig, config.Config, error) {
-		candidate, err := localTextCandidate(baseConfig, mode, name, model)
+	candidateProfilesFor := func(from config.Config, mode, name, model string) (map[string]processing.ProfileConfig, config.Config, error) {
+		candidate, err := localTextCandidate(from, mode, name, model)
 		if err != nil {
 			return nil, candidate, err
 		}
@@ -337,8 +337,14 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 		profiles, err := executableProcessingProfiles(candidate, bundle)
 		return profiles, candidate, err
 	}
-	serverCandidateProfiles := func(target processing.LocalTextTarget, name string) (map[string]processing.ProfileConfig, config.Config, []processing.LocalTextRetained, error) {
-		candidate, retained, err := localTextServerCandidateWithRetainedMedia(baseConfig, choice, target, name)
+	candidateProfiles := func(mode, name, model string) (map[string]processing.ProfileConfig, config.Config, error) {
+		return candidateProfilesFor(baseConfig, mode, name, model)
+	}
+	// An embedding server selection saved before this release names built-in
+	// local-text; keep it to rebuild the earlier identities that held consent.
+	savedTargets := choice
+	serverCandidateProfilesFor := func(from config.Config, target processing.LocalTextTarget, name string) (map[string]processing.ProfileConfig, config.Config, []processing.LocalTextRetained, error) {
+		candidate, retained, err := localTextServerCandidateWithRetainedMedia(from, choice, target, name)
 		if err != nil {
 			return nil, candidate, retained, err
 		}
@@ -348,6 +354,9 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 		}
 		profiles, err := executableProcessingProfiles(candidate, bundle)
 		return profiles, candidate, retained, err
+	}
+	serverCandidateProfiles := func(target processing.LocalTextTarget, name string) (map[string]processing.ProfileConfig, config.Config, []processing.LocalTextRetained, error) {
+		return serverCandidateProfilesFor(baseConfig, target, name)
 	}
 	var selectedProfiles []string
 	if choice.Targets != nil {
@@ -459,6 +468,55 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 			return nil
 		},
 	}
+	// Consent binds to the exact profile fingerprint, which changed when the
+	// built-in local-text profile gained its format readers. Each earlier
+	// identity's service lets consent carry forward instead of dropping.
+	var earlierServices []*processing.Service
+	newEarlierService := func(profiles map[string]processing.ProfileConfig) {
+		service, err := processing.NewService(sigCtx, processing.ServiceConfig{Catalog: s, Blobs: blobs, Gate: operationGate, Profiles: profiles,
+			EmbeddingHoldsFrom: processingService, MediaMaxBytes: cfg.Media.MaxSourceBytes,
+			Principal: "daemon:operator", Scope: "document-processing", SpoolDirectory: layout.BlobTmpDir(), Lifecycle: sigCtx})
+		if err != nil {
+			logger.Warn("configure earlier local text identity; its consent will not carry over", "error", err)
+			return
+		}
+		earlierServices = append(earlierServices, service)
+		addCleanup(func(context.Context) { service.Stop() })
+	}
+	earlierConfigs, err := baseConfig.EarlierLocalTextConfigs()
+	if err != nil {
+		return nil, fmt.Errorf("configuring earlier local text identities: %w", err)
+	}
+	if inherited && !inheritedServer && choice.Profile == config.LocalTextProfile {
+		for _, earlier := range earlierConfigs {
+			for _, model := range []string{embedlocal.TextModel, embedlocal.Granite30MModel} {
+				if profiles, _, err := candidateProfilesFor(earlier, choice.Server, choice.Profile, model); err == nil {
+					newEarlierService(profiles)
+				}
+			}
+		}
+		localText.Earlier, earlierServices = earlierServices, nil
+	}
+	// earlierTargetServices builds the earlier identities of a saved or shared
+	// embedding server selection for the built-in local-text profile.
+	earlierTargetServices := func() []*processing.Service {
+		saved, ok := savedTargets.Targets[config.LocalTextProfile]
+		if !ok {
+			return nil
+		}
+		target := processing.LocalTextTarget{EmbeddingServer: saved.Target.Server, EmbeddingModel: saved.Target.Model, EmbeddingDimensions: saved.Target.Dimensions}
+		for _, earlier := range earlierConfigs {
+			if profiles, _, _, err := serverCandidateProfilesFor(earlier, target, config.LocalTextProfile); err == nil {
+				newEarlierService(profiles)
+			}
+		}
+		services := earlierServices
+		earlierServices = nil
+		return services
+	}
+	if inheritedServer {
+		localText.Earlier = earlierTargetServices()
+	}
 	if inherited && !inheritedServer && choice.Profile == config.LocalTextProfile {
 		previousProfiles, _, err := candidateProfiles(choice.Server, choice.Profile, embedlocal.TextModel)
 		if err != nil {
@@ -500,7 +558,15 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 	}
 	lanes := []*processing.LocalTextSetup{localText}
 	for _, name := range selectedProfiles {
-		lanes = append(lanes, &processing.LocalTextSetup{Service: processingService, Selected: name, ActivityBegin: tracker.Begin, ActivityEnd: tracker.End})
+		lane := &processing.LocalTextSetup{Service: processingService, Selected: name, ActivityBegin: tracker.Begin, ActivityEnd: tracker.End}
+		if name == config.LocalTextProfile {
+			// The saved selection's consent was granted under an earlier identity.
+			lane.Earlier = earlierTargetServices()
+			if _, err := lane.CarryEarlierConsent(sigCtx); err != nil {
+				return nil, fmt.Errorf("carrying earlier local text consent: %w", err)
+			}
+		}
+		lanes = append(lanes, lane)
 	}
 	pdfText := &processing.PDFTextRunner{Service: processingService}
 	if err := pdfText.Initialize(sigCtx); err != nil {
