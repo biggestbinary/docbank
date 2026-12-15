@@ -12,6 +12,7 @@ import (
 )
 
 type provenancePageOutput struct{ Body ProvenancePage }
+type provenanceVersionsOutput struct{ Body ProvenanceVersionPage }
 type provenanceAppendOutput struct {
 	ETag string `header:"ETag"`
 	Body ProvenanceAppendReceipt
@@ -40,6 +41,37 @@ func registerProvenanceRoutes(api huma.API, d Deps, g *gate) {
 		out.Body.Node.Path = page.Path
 		for _, fact := range page.Items {
 			out.Body.Items = append(out.Body.Items, fromStoreProvenanceFact(fact))
+		}
+		return out, nil
+	})
+	huma.Register(api, huma.Operation{
+		OperationID: "listProvenanceVersions", Method: http.MethodGet,
+		Path:    "/api/v1/provenance/versions",
+		Summary: "Find content versions by the origin fact bound to them",
+		Description: "Returns every version bound to a caller-supplied fact with exactly this " +
+			"source_kind and source_description, oldest binding first, with the node, version and blob hash. " +
+			"A consumer that recorded its own receipt ID as the description recovers what it published " +
+			"from this call alone. Superseded facts stay listed with active=false.",
+	}, func(ctx context.Context, in *struct {
+		SourceKind        string `query:"source_kind" minLength:"1" maxLength:"1024"`
+		SourceDescription string `query:"source_description" minLength:"1" maxLength:"8192"`
+		Limit             int    `query:"limit" default:"100" minimum:"1" maximum:"1000"`
+		Offset            int    `query:"offset" default:"0" minimum:"0"`
+	}) (*provenanceVersionsOutput, error) {
+		page, err := d.Store.ProvenanceVersions(ctx, in.SourceKind, in.SourceDescription, in.Limit, in.Offset)
+		if err != nil {
+			return nil, FromStoreError(err)
+		}
+		out := &provenanceVersionsOutput{Body: ProvenanceVersionPage{
+			Items: []ProvenanceVersion{}, Total: page.Total, Limit: page.Limit, Offset: page.Offset,
+		}}
+		for _, item := range page.Items {
+			out.Body.Items = append(out.Body.Items, ProvenanceVersion{
+				ProvenanceIdentity: item.ProvenanceIdentity, NodeID: item.NodeID,
+				ContentVersionID: item.ContentVersionID, BlobHash: item.BlobHash,
+				OriginalPath: item.OriginalPath, OriginalMTime: item.OriginalMTime,
+				ObservedAt: item.ObservedAt, Active: item.Active,
+			})
 		}
 		return out, nil
 	})

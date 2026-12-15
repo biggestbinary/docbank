@@ -184,7 +184,7 @@ func registerPushUploadOpenAPI(api huma.API) {
 	}
 	parameters := []*huma.Param{}
 	for _, param := range upload.Parameters {
-		if param.Name != "parent_id" && param.Name != "parent_path" && param.Name != "X-Docbank-URL-Fetch" {
+		if param.Name != "parent_id" && param.Name != "parent_path" && param.Name != "X-Docbank-URL-Fetch" && param.Name != ProvenanceHeader {
 			parameters = append(parameters, param)
 		}
 	}
