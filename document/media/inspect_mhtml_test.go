@@ -2,6 +2,7 @@ package media_test
 
 import (
 	"bytes"
+	"encoding/base64"
 	"fmt"
 	"strings"
 	"testing"
@@ -76,8 +77,7 @@ func TestInspectBoundsMHTMLPartsAndBytes(t *testing.T) {
 		{"part count", func(p *media.InspectionPolicy) { p.MaxEntries = 3 }, media.CapabilityReasonEntryCount},
 		{"part bytes", func(p *media.InspectionPolicy) { p.MaxEntryBytes = 20 }, media.CapabilityReasonEntryBytes},
 		{"expanded bytes", func(p *media.InspectionPolicy) { p.MaxExpandedBytes = 60 }, media.CapabilityReasonExpandedBytes},
-		{"characters", func(p *media.InspectionPolicy) { p.MaxCharacters = 50 }, media.CapabilityReasonSemanticUnits},
-		{"lines", func(p *media.InspectionPolicy) { p.MaxTextLines = 3 }, media.CapabilityReasonSemanticUnits},
+		{"characters", func(p *media.InspectionPolicy) { p.MaxCharacters = 30 }, media.CapabilityReasonSemanticUnits},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			record := inspectBytes(t, data, "page.mht", "multipart/related", test.configure)
@@ -134,4 +134,28 @@ func TestInspectBoundsEmailMIMETree(t *testing.T) {
 	record = inspectBytes(t, flat, "mail.eml", "message/rfc822", nil)
 	assert.True(t, record.Eligible)
 	assert.Zero(t, record.Measurements.Entries)
+}
+
+func TestInspectMeasuresDecodedMHTMLTextNotTheEncodedContainer(t *testing.T) {
+	lines := strings.Repeat("line\n", 400)
+	encoded := base64.StdEncoding.EncodeToString([]byte("<pre>" + lines + "</pre>"))
+	data := syntheticArchive("Content-Type: text/html\r\nContent-Transfer-Encoding: base64\r\n\r\n" + encoded)
+	record := inspectBytes(t, data, "pages.mht", "multipart/related", func(p *media.InspectionPolicy) { p.MaxTextLines = 100 })
+	assert.False(t, record.Eligible)
+	assert.Equal(t, media.CapabilityReasonSemanticUnits, record.Reason)
+
+	record = inspectBytes(t, data, "pages.mht", "multipart/related", func(p *media.InspectionPolicy) { p.MaxCharacters = 500 })
+	assert.Equal(t, media.CapabilityReasonSemanticUnits, record.Reason)
+
+	record = inspectBytes(t, data, "pages.mht", "multipart/related", nil)
+	require.True(t, record.Eligible, record.Reason)
+	assert.GreaterOrEqual(t, record.Measurements.TextLines, int64(400))
+	assert.GreaterOrEqual(t, record.Measurements.Characters, int64(2000))
+}
+
+func TestInspectRefusesAnHTMLPartThatCannotBeDecoded(t *testing.T) {
+	data := syntheticArchive(syntheticHTMLPart, "Content-Type: text/html\r\nContent-Transfer-Encoding: uuencode\r\n\r\nlost page")
+	record := inspectBytes(t, data, "pages.mht", "multipart/related", nil)
+	assert.False(t, record.Eligible)
+	assert.Equal(t, media.CapabilityReasonMalformed, record.Reason)
 }

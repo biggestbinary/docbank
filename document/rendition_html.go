@@ -27,7 +27,8 @@ func RenditionMarkdownFromHTML(source []byte, maxRunes int) (string, error) {
 	writer := renditionHTMLWriter{maxLinkChars: renditionMaxLinkChars, work: &renditionXHTMLWork{remaining: budget}}
 	tokenizer := html.NewTokenizer(bytes.NewReader(bytes.TrimPrefix(source, []byte{0xef, 0xbb, 0xbf})))
 	tokenizer.SetMaxBuf(int(min(int64(len(source))+1, 100<<20)))
-	inHead, depth := false, 0
+	inHead := false
+	var open []string
 	for {
 		tokenType := tokenizer.Next()
 		if tokenType == html.ErrorToken {
@@ -43,8 +44,8 @@ func RenditionMarkdownFromHTML(source []byte, maxRunes int) (string, error) {
 		case html.StartTagToken, html.SelfClosingTagToken:
 			token := tokenizer.Token()
 			if tokenType == html.StartTagToken && !isHTMLVoidElement(token.Data) {
-				depth++
-				if depth > 4*maxRenditionInlineDepth {
+				open = openHTMLElement(open, token.Data)
+				if len(open) > 4*maxRenditionInlineDepth {
 					return "", ErrRenditionXHTMLBudget
 				}
 			}
@@ -71,9 +72,7 @@ func RenditionMarkdownFromHTML(source []byte, maxRunes int) (string, error) {
 			if tag == "head" {
 				inHead = false
 			}
-			if !isHTMLVoidElement(tag) {
-				depth = max(depth-1, 0)
-			}
+			open = closeHTMLElement(open, tag)
 			if inHead || tag == "html" || tag == "head" || tag == "body" {
 				continue
 			}
@@ -95,4 +94,57 @@ func RenditionMarkdownFromHTML(source []byte, maxRunes int) (string, error) {
 		}
 	}
 	return finishRenditionMarkup(&writer, budget, maxRunes)
+}
+
+// openHTMLElement pushes a start tag after applying the HTML rules that end an
+// open paragraph, list item, definition or table part without an end tag, so
+// siblings written without end tags do not count as nesting.
+func openHTMLElement(open []string, tag string) []string {
+	for len(open) > 0 && impliesEnd(open[len(open)-1], tag) {
+		open = open[:len(open)-1]
+	}
+	return append(open, tag)
+}
+
+// impliesEnd reports whether starting next ends the open element without an
+// end tag, under the HTML parsing rules for optional end tags.
+func impliesEnd(open, next string) bool {
+	switch open {
+	case "p":
+		return endsParagraph(next)
+	case "li":
+		return next == "li"
+	case "dt", "dd":
+		return next == "dt" || next == "dd"
+	case "option":
+		return next == "option"
+	case "td", "th":
+		return next == "td" || next == "th" || next == "tr" || next == "tbody" || next == "thead" || next == "tfoot"
+	case "tr":
+		return next == "tr" || next == "tbody" || next == "thead" || next == "tfoot"
+	case "thead", "tbody", "tfoot":
+		return next == "tbody" || next == "thead" || next == "tfoot"
+	}
+	return false
+}
+
+func endsParagraph(tag string) bool {
+	switch tag {
+	case "p", "div", "ul", "ol", "dl", "table", "pre", "blockquote", "form", "hr", "address", "article", "aside",
+		"section", "header", "footer", "main", "nav", "figure", "h1", "h2", "h3", "h4", "h5", "h6", "li", "dt", "dd":
+		return true
+	}
+	return false
+}
+
+// closeHTMLElement pops the nearest open element with the end tag's name,
+// together with any element left open inside it. An unmatched end tag changes
+// nothing.
+func closeHTMLElement(open []string, tag string) []string {
+	for index := len(open) - 1; index >= 0; index-- {
+		if open[index] == tag {
+			return open[:index]
+		}
+	}
+	return open
 }

@@ -196,3 +196,21 @@ func TestProviderStopsOnCancellation(t *testing.T) {
 	require.True(t, ok, "%v", err)
 	assert.Equal(t, document.RenditionErrorCanceled, classified.Code())
 }
+
+func TestProviderRejectsAnArchiveWithAnUnreadableHTMLPage(t *testing.T) {
+	page := "Content-Type: text/html\r\n\r\n<p>readable</p>"
+	for name, bad := range map[string]string{
+		"unknown character set": "Content-Type: text/html; charset=x-no-such-set\r\n\r\n<p>lost</p>",
+		"unknown transfer":      "Content-Type: text/html\r\nContent-Transfer-Encoding: uuencode\r\n\r\n<p>lost</p>",
+	} {
+		t.Run(name, func(t *testing.T) {
+			data := "Content-Type: multipart/related; boundary=B1\r\n\r\n--B1\r\n" + page + "\r\n--B1\r\n" + bad + "\r\n--B1--\r\n"
+			result, err := render(t, qualifiedProfile, []byte(data), "page.mht")
+			requireClass(t, result, err, document.RenditionErrorUnsupportedInput)
+		})
+	}
+	// An unreadable attachment that is not HTML does not matter.
+	data := "Content-Type: multipart/related; boundary=B1\r\n\r\n--B1\r\n" + page + "\r\n--B1\r\nContent-Type: image/png\r\nContent-Transfer-Encoding: uuencode\r\n\r\nlost\r\n--B1--\r\n"
+	_, err := render(t, qualifiedProfile, []byte(data), "page.mht")
+	require.NoError(t, err)
+}

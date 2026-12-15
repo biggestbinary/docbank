@@ -512,7 +512,9 @@ func measureMIMETree(data []byte, policy InspectionPolicy, measurements *Capabil
 // or renders them.
 func inspectMHTML(data []byte, ext, mediaType string, policy InspectionPolicy) CapabilityRecord {
 	record := CapabilityRecord{MediaFamily: "text", MediaType: mediaType, Format: strings.TrimPrefix(ext, ".")}
-	archive, err := mhtmlparse.Parse(data, mhtmlLimits(policy), nil)
+	archive, err := mhtmlparse.Parse(data, mhtmlLimits(policy), func(partType string) bool {
+		return partType == "text/html" || partType == "application/xhtml+xml"
+	})
 	if err != nil {
 		record.Reason = mimeTreeReason(err)
 		return record
@@ -521,7 +523,17 @@ func inspectMHTML(data []byte, ext, mediaType string, policy InspectionPolicy) C
 	record.Measurements.ExpandedBytes = archive.ExpandedBytes
 	record.Measurements.MaxEntryBytes = archive.MaxPartBytes
 	record.Measurements.Records = 1
-	countTextMeasurements(data, &record.Measurements)
+	// Count the decoded HTML text a provider reads, not the encoded container.
+	for _, part := range archive.Parts {
+		if part.Undecodable && (part.MediaType == "text/html" || part.MediaType == "application/xhtml+xml") {
+			record.Reason = CapabilityReasonMalformed
+			return record
+		}
+		var counted CapabilityMeasurements
+		countTextMeasurements(part.Body, &counted)
+		record.Measurements.Characters = saturatingAdd(record.Measurements.Characters, counted.Characters)
+		record.Measurements.TextLines = saturatingAdd(record.Measurements.TextLines, counted.TextLines)
+	}
 	if record.Measurements.TextLines > policy.MaxTextLines || record.Measurements.Characters > policy.MaxCharacters {
 		record.Reason = CapabilityReasonSemanticUnits
 		return record

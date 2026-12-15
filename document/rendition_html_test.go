@@ -43,3 +43,22 @@ func TestRenditionMarkdownFromHTMLRejectsUnsafeOrOversizedInput(t *testing.T) {
 	_, err = RenditionMarkdownFromHTML([]byte(strings.Repeat("<div>", 1000)+"x"), 1000)
 	require.ErrorIs(t, err, ErrRenditionXHTMLBudget)
 }
+
+func TestRenditionMarkdownFromHTMLCountsRealNestingNotImpliedSiblings(t *testing.T) {
+	for name, source := range map[string]string{
+		"unclosed paragraphs":  strings.Repeat("<p>text ", 600),
+		"unclosed list items":  "<ul>" + strings.Repeat("<li>item ", 600) + "</ul>",
+		"unclosed table cells": "<table><tr>" + strings.Repeat("<td>cell ", 600) + "</tr></table>",
+		"unclosed table rows":  "<table>" + strings.Repeat("<tr><td>cell ", 600) + "</table>",
+	} {
+		t.Run(name, func(t *testing.T) {
+			text, err := RenditionMarkdownFromHTML([]byte(source), 1_000_000)
+			require.NoError(t, err)
+			assert.NotEmpty(t, text)
+		})
+	}
+	_, err := RenditionMarkdownFromHTML([]byte(strings.Repeat("<div><span>", 200)+"x"), 1000)
+	require.ErrorIs(t, err, ErrRenditionXHTMLBudget, "genuinely deep markup stays bounded")
+	_, err = RenditionMarkdownFromHTML([]byte(strings.Repeat("<ul><li>", 300)+"x"), 1000)
+	require.ErrorIs(t, err, ErrRenditionXHTMLBudget, "nested lists stay bounded")
+}

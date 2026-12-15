@@ -70,18 +70,18 @@ func Analyze(data []byte) (Analysis, error) {
 	root, _ := archive.Root()
 	order := []int{root.Index}
 	for index, part := range archive.Parts {
-		if index != root.Index && part.Body != nil {
+		if index != root.Index && isHTMLPart(part) {
 			order = append(order, index)
 		}
 	}
 	for _, index := range order {
 		part := archive.Parts[index]
 		if part.Undecodable || part.Body == nil {
-			continue
+			return Analysis{}, fmt.Errorf("%w: HTML part %d cannot be decoded", ErrMalformed, index)
 		}
 		utf8, err := toUTF8(part.Body, part.Params["charset"])
 		if err != nil {
-			continue
+			return Analysis{}, fmt.Errorf("%w: HTML part %d has an unsupported character set", ErrMalformed, index)
 		}
 		refs := archive.Classify(utf8)
 		analysis.References.Inline += refs.Inline
@@ -93,6 +93,12 @@ func Analyze(data []byte) (Analysis, error) {
 		return Analysis{}, fmt.Errorf("%w: no readable HTML part", ErrMalformed)
 	}
 	return analysis, nil
+}
+
+// isHTMLPart includes an HTML part that failed to decode, so the archive is
+// rejected rather than extracted from a subset of its pages.
+func isHTMLPart(part mhtmlparse.Part) bool {
+	return part.MediaType == "text/html" || part.MediaType == "application/xhtml+xml"
 }
 
 func toUTF8(body []byte, label string) ([]byte, error) {
