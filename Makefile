@@ -86,6 +86,12 @@ TEST_RUN_ARG = $(if $(filter undefined,$(origin TEST_RUN)),,-run '$(subst ','"'"
 test:
 	scripts/with-test-tmpdir.sh go test -timeout 20m -tags "$(BUILD_TAGS)" $(TEST_RUN_ARG) $(TEST_PACKAGES)
 
+# The fork evals measure behavior before and after a change; `make test` never
+# runs them. See docs/internal/development.md#fork-evals.
+.PHONY: eval
+eval:
+	scripts/with-test-tmpdir.sh go test -timeout 30m -count=1 -tags "$(BUILD_TAGS) docbank_eval" ./scripts/fork-evals/...
+
 .PHONY: backend-coverage test-pg
 backend-coverage:
 	go test -v -tags "$(BUILD_TAGS)" ./internal/store -run '^$$' -args -backend-coverage

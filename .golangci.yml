@@ -8,6 +8,8 @@ run:
   # //go:build constraints.
   build-tags:
     - fts5
+    # The fork evals in scripts/fork-evals compile only with this tag.
+    - docbank_eval
 
 linters:
   # Opt-in linter set: only the linters listed under `enable` run. Using
