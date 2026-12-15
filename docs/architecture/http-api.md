@@ -632,6 +632,15 @@ read to completion and compare the byte count and SHA-256 against those headers
 and the base64 SHA-256 `Content-Digest` trailer. Do not treat an incomplete
 stream or a missing digest as verified.
 
+Warnings are stable lowercase tokens that tell a consumer how far to trust the
+text. `degraded_provenance` means the source has no natural page or section
+position. `converted_format` means a converter changed the format first (for
+example, LibreOffice rendered an Office file to PDF). `machine_ocr` means
+local OCR read at least one page, and `partial_ocr_failure` means at least one
+page holds an `[OCR failed for page N]` placeholder. The same tokens appear as
+`warnings` on each search result and on each rendition text window, so a client
+can weigh a result before it reads the text.
+
 The GET route accepts a single `Range: bytes=...` header and returns `206` with
 `Content-Range`. The artifact identity headers still describe the complete
 rendition, while the digest trailer covers only the returned range. Invalid or
