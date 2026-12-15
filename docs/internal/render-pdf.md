@@ -114,8 +114,11 @@ after the next qualification.
 `docbank-office-rendition/v1`. It declares the `local_process` trust boundary,
 reads the verified upload once, detects the real format with the same detector
 that admitted it, converts through the runtime, and reads each converted page
-with `pdfproduction.ReadPDFTextPage`. Every receipt carries the
-`converted_format` warning. Word formats keep one page unit per converted page.
+through the page reader it shares with `pdftext` (`document/internal/pdfpage`).
+That reader classifies a memory-limit or deadline failure as `capacity`, so the
+job retries; any other read failure, a page count that disagrees with the
+converter's receipt, or a spent output budget is `policy_rejected`. Every
+receipt carries the `converted_format` warning. Word formats keep one page unit per converted page.
 Presentation, spreadsheet, and drawing sources report generic units with
 degraded provenance, because PDF pages do not identify slides, sheets, or
 drawing pages. The descriptor binds the byte and page limits, the converter

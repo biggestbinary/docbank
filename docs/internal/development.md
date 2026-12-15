@@ -151,8 +151,9 @@ tree, and `ingest.DetectMIME` picks `multipart/related` only from a
 web-archive name or an explicit archive content type, so a related email stays
 mail. `document/mhtml` reuses `document.RenditionMarkdownFromHTML`, which
 accepts HTML where the XHTML entry point requires well-formed XML. The
-[MHTML eval](#fork-evals) measures detection, admission, extraction, and
-blocking on a synthetic corpus.
+[MHTML eval](#fork-evals) measures detection, admission, extraction, and the
+`external_references_blocked` warning on a synthetic corpus, including CSS
+comment, escape and `cid:` cases.
 
 [epub-local]: ../document-understanding.md#extract-epub-locally
 

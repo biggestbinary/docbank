@@ -3,59 +3,35 @@ package mhtmlparse
 import (
 	"bytes"
 	"net/url"
-	"regexp"
+	"slices"
 	"strings"
 
 	"golang.org/x/net/html"
+
+	"go.kenn.io/docbank/document/internal/cssrefs"
 )
 
-// RefKind classifies one resource reference found in HTML.
-type RefKind int
-
-const (
-	// RefInline names a part inside the archive, by cid: or Content-Location.
-	RefInline RefKind = iota
-	// RefExternal names a resource outside the archive that a browser would fetch.
-	RefExternal
-	// RefUnresolved is a relative or opaque reference that matches no part.
-	RefUnresolved
-)
-
-// References counts resource references in one HTML document.
-type References struct {
-	Inline     int
-	External   int
-	Unresolved int
-}
-
-var (
-	cssURL    = regexp.MustCompile(`(?i)url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)`)
-	cssImport = regexp.MustCompile(`(?i)@import\s+(?:"([^"]*)"|'([^']*)')`)
-)
-
-// Classify counts every reference in html that would make a renderer fetch or
-// embed a resource: src, srcset, data, poster, background, link and base
-// href, SVG href, stylesheet url() and @import. Anchor hrefs are navigation,
-// not fetches, and are not counted. Classification never performs I/O.
-func (archive *Archive) Classify(source []byte) References {
-	known := archive.knownLocators()
-	var counts References
-	count := func(value string) {
-		switch classify(value, known) {
-		case RefInline:
-			counts.Inline++
-		case RefExternal:
-			counts.External++
-		default:
-			counts.Unresolved++
-		}
+// HasExternalReference reports whether source names a resource outside the
+// archive that a renderer would fetch: src, srcset, data, poster, background,
+// link and base href, SVG href, stylesheet url() and @import. Anchor hrefs are
+// navigation, not fetches. A reference to a part of this archive (cid: or a
+// Content-Location), a data: URI, and a relative or opaque value are not
+// external. It returns at the first external reference and never performs I/O.
+//
+// CSS comes from <style> elements and style attributes and is read with a
+// lexer, so url() inside a comment is ignored and an escape such as u\rl( is
+// seen. CSS the lexer rejects (an unterminated string, an invalid URL) yields
+// no references at all, so such a block is not counted as external.
+func (archive *Archive) HasExternalReference(source []byte) bool {
+	if archive.known == nil {
+		archive.known = archive.knownLocators()
 	}
 	tokenizer := html.NewTokenizer(bytes.NewReader(source))
 	inStyle := false
 	for {
 		switch tokenizer.Next() {
 		case html.ErrorToken:
-			return counts
+			return false
 		case html.StartTagToken, html.SelfClosingTagToken:
 			token := tokenizer.Token()
 			inStyle = token.Data == "style"
@@ -63,31 +39,41 @@ func (archive *Archive) Classify(source []byte) References {
 				key := strings.ToLower(attr.Key)
 				switch {
 				case key == "style":
-					for _, ref := range cssReferences(attr.Val) {
-						count(ref)
+					if archive.anyExternal(cssRefs(attr.Val)) {
+						return true
 					}
 				case key == "srcset":
 					for _, candidate := range strings.Split(attr.Val, ",") {
-						if fields := strings.Fields(candidate); len(fields) > 0 {
-							count(fields[0])
+						if fields := strings.Fields(candidate); len(fields) > 0 && archive.isExternal(fields[0]) {
+							return true
 						}
 					}
 				case isResourceAttribute(token.Data, key):
-					if strings.TrimSpace(attr.Val) != "" {
-						count(attr.Val)
+					if archive.isExternal(attr.Val) {
+						return true
 					}
 				}
 			}
 		case html.EndTagToken:
 			inStyle = false
 		case html.TextToken:
-			if inStyle {
-				for _, ref := range cssReferences(string(tokenizer.Text())) {
-					count(ref)
-				}
+			if inStyle && archive.anyExternal(cssRefs(string(tokenizer.Text()))) {
+				return true
 			}
 		}
 	}
+}
+
+func cssRefs(css string) []string {
+	refs, err := cssrefs.References([]byte(css))
+	if err != nil {
+		return nil
+	}
+	return refs
+}
+
+func (archive *Archive) anyExternal(refs []string) bool {
+	return slices.ContainsFunc(refs, archive.isExternal)
 }
 
 func isResourceAttribute(element, attribute string) bool {
@@ -98,26 +84,6 @@ func isResourceAttribute(element, attribute string) bool {
 		return element == "link" || element == "image" || element == "use" || element == "base"
 	}
 	return false
-}
-
-func cssReferences(css string) []string {
-	var refs []string
-	for _, match := range cssURL.FindAllStringSubmatch(css, -1) {
-		refs = append(refs, firstNonEmpty(match[1:]...))
-	}
-	for _, match := range cssImport.FindAllStringSubmatch(css, -1) {
-		refs = append(refs, firstNonEmpty(match[1:]...))
-	}
-	return refs
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if value != "" {
-			return value
-		}
-	}
-	return ""
 }
 
 // knownLocators lists the identifiers that name parts of this archive.
@@ -134,32 +100,24 @@ func (archive *Archive) knownLocators() map[string]bool {
 	return known
 }
 
-func classify(reference string, known map[string]bool) RefKind {
+// isExternal reports whether reference leaves the archive: it names a host or
+// a scheme that dereferences, and no part of the archive carries that locator.
+func (archive *Archive) isExternal(reference string) bool {
 	reference = strings.TrimSpace(reference)
-	if strings.HasPrefix(strings.ToLower(reference), "cid:") {
-		if known["cid:"+strings.ToLower(reference[len("cid:"):])] {
-			return RefInline
-		}
-		return RefUnresolved
-	}
-	if known[reference] {
-		return RefInline
+	if reference == "" || strings.HasPrefix(strings.ToLower(reference), "cid:") || archive.known[reference] {
+		return false
 	}
 	parsed, err := url.Parse(reference)
 	if err != nil {
-		return RefUnresolved
+		return false
 	}
 	switch strings.ToLower(parsed.Scheme) {
 	case "http", "https", "ftp", "ftps", "file", "ws", "wss":
-		return RefExternal
+		return true
 	case "":
-		if strings.HasPrefix(reference, "//") || parsed.Host != "" {
-			return RefExternal
-		}
+		return strings.HasPrefix(reference, "//") || parsed.Host != ""
 	case "data":
-		return RefInline
-	default:
-		return RefExternal
+		return false
 	}
-	return RefUnresolved
+	return true
 }

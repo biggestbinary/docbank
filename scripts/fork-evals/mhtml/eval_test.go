@@ -54,34 +54,51 @@ func measure(ctx context.Context, t *testing.T) *evalkit.Result {
 			group["misdetected"]++
 		}
 
-		extracted := false
+		extracted, warned := false, false
 		if input.Archive {
 			group["archives"]++
-			group["external_refs"] += float64(input.External)
-			group["inline_refs"] += float64(input.Inline)
+			if input.External > 0 {
+				group["expect_warn"]++
+			}
+			if input.External == 0 && input.Inline > 0 {
+				group["inline_only"]++
+			}
 		}
 		if record.Eligible {
 			if rendered := render(ctx, t, input, record); rendered != nil {
-				extracted = rendered.extracted
+				extracted, warned = rendered.extracted, rendered.warned
 				if rendered.extracted && input.Archive {
 					group["extracted"]++
 				}
-				group["external_seen"] += float64(rendered.externalSeen)
-				group["external_leaked"] += float64(rendered.leaked)
-				group["inline_resolved"] += float64(rendered.inlineResolved)
+				group["external_leaked"] += rendered.leaked
+				if input.Archive && rendered.rendered {
+					switch {
+					case rendered.warned && input.External > 0:
+						group["warned"]++
+					case rendered.warned:
+						group["warned"]++
+						group["false_warn"]++
+					case input.External > 0:
+						group["missed_warn"]++
+					}
+					if input.External == 0 && input.Inline > 0 && !rendered.warned {
+						group["inline_clean"]++
+					}
+				}
 			}
 		}
 		result.AddSample(input.Name, map[string]string{
-			"kind": input.Kind, "mime": mediaType, "detected_as": detected, "extracted": strconv.FormatBool(extracted)})
+			"kind": input.Kind, "mime": mediaType, "detected_as": detected,
+			"extracted": strconv.FormatBool(extracted), "warned": strconv.FormatBool(warned)})
 	}
 	return result
 }
 
 type rendering struct {
-	extracted      bool
-	externalSeen   int
-	leaked         int
-	inlineResolved int
+	rendered  bool
+	extracted bool
+	warned    bool
+	leaked    float64
 }
 
 func TestEval(t *testing.T) {
