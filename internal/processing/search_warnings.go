@@ -10,14 +10,14 @@ import (
 )
 
 // annotateRenditionWarnings copies each result's rendition warnings so a caller
-// can weigh converted or machine-recognized text. A result cites its exact build
-// when its evidence names one, which keeps a selected-media result tied to the
-// build it selected. Otherwise the profile's active rendition applies. A result
-// with neither (a name match, say) carries none.
-func (service *Service) annotateRenditionWarnings(ctx context.Context, report *retrieval.Report, profileFingerprint string) error {
+// can weigh converted or machine-recognized text. A result carries the warnings
+// of the builds its evidence cites and no others: a name match or a result whose
+// cited build was purged carries none. Callers cut the report to its limit first,
+// so the lookups cover only the results returned.
+func (service *Service) annotateRenditionWarnings(ctx context.Context, report *retrieval.Report) error {
 	for index := range report.Results {
 		result := &report.Results[index]
-		warnings, err := service.resultRenditionWarnings(ctx, *result, profileFingerprint)
+		warnings, err := service.resultRenditionWarnings(ctx, *result)
 		if err != nil {
 			return err
 		}
@@ -26,11 +26,20 @@ func (service *Service) annotateRenditionWarnings(ctx context.Context, report *r
 	return nil
 }
 
-func (service *Service) resultRenditionWarnings(ctx context.Context, result retrieval.Result, profileFingerprint string) ([]string, error) {
+// resultRenditionWarnings returns the sorted union of the warnings on every
+// build the result's evidence cites. It never falls back to the active
+// rendition, which a result that cites no build did not read.
+func (service *Service) resultRenditionWarnings(ctx context.Context, result retrieval.Result) ([]string, error) {
+	var warnings []string
+	seen := make(map[string]struct{})
 	for _, evidence := range result.Evidence {
 		if evidence.BuildID == "" {
 			continue
 		}
+		if _, done := seen[evidence.BuildID]; done {
+			continue
+		}
+		seen[evidence.BuildID] = struct{}{}
 		build, err := service.catalog.RenditionBuild(ctx, evidence.BuildID)
 		if errors.Is(err, store.ErrNotFound) {
 			continue
@@ -38,14 +47,8 @@ func (service *Service) resultRenditionWarnings(ctx context.Context, result retr
 		if err != nil {
 			return nil, err
 		}
-		return slices.Clone(build.Warnings), nil
+		warnings = append(warnings, build.Warnings...)
 	}
-	view, err := service.catalog.ActiveRendition(ctx, result.Document.ContentVersionID, profileFingerprint)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return slices.Clone(view.Build.Warnings), nil
+	slices.Sort(warnings)
+	return slices.Compact(warnings), nil
 }
