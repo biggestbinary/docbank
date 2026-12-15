@@ -18,7 +18,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"flag"
 	"fmt"
 	"io"
@@ -98,9 +99,11 @@ func main() {
 		os.Exit(1)
 	}
 	result.Label, result.Commit = *label, *commit
-	encoder := json.NewEncoder(os.Stdout)
-	encoder.SetIndent("", "  ")
-	_ = encoder.Encode(result)
+	if err := json.MarshalWrite(os.Stdout, result, jsontext.WithIndent("  ")); err != nil {
+		fmt.Fprintln(os.Stderr, "office-render-eval:", err)
+		os.Exit(1)
+	}
+	fmt.Println()
 }
 
 func run(ctx context.Context, fixtures string, reps int) (Result, error) {
