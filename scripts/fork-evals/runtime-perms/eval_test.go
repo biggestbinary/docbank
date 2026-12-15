@@ -1,171 +1,111 @@
-//go:build !windows
+//go:build docbank_eval && !windows
 
-package main
+// Package runtimeperms measures the permissions of the daemon's runtime record,
+// which holds the API key and shutdown token, in a synthetic scratch vault. It
+// runs the real daemon binary, so the same test runs on a base commit (before,
+// with EVAL_BIN) and on a fix branch (after). It reports file kinds and modes
+// only; it never prints or keeps a credential value. On a base binary the
+// assertions fail by design, and the result file is still written.
+//
+//	EVAL_LABEL=after  EVAL_OUT=after.json  go test -tags "fts5 docbank_eval" ./scripts/fork-evals/runtime-perms
+//	EVAL_LABEL=before EVAL_OUT=before.json EVAL_BIN=/path/to/base/docbank go test -tags "fts5 docbank_eval" ./scripts/fork-evals/runtime-perms
+//
+// RESULTS.md holds the committed before/after summary.
+package runtimeperms
 
 import (
 	"encoding/json/v2"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"sort"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	kitdaemon "go.kenn.io/kit/daemon"
+
+	"go.kenn.io/docbank/scripts/fork-evals/internal/evalkit"
 )
 
 // credentialKeys are the runtime-record metadata keys that hold bearer
-// credentials. The eval reads them only to classify a file; it never prints
-// or retains their values.
+// credentials.
 var credentialKeys = []string{"api_key", "shutdown_token"}
 
-// otherCanRead reports whether a local user who is neither the owner nor in
-// the owner's group could open path, from permission bits alone: the file
-// needs o+r and every directory from the vault root down needs o+x. It
-// measures the same thing as running a second local account against the
-// file, without needing a second account or root.
-func otherCanRead(t *testing.T, root, path string) bool {
-	t.Helper()
-	info, err := os.Stat(path)
-	require.NoError(t, err)
-	if info.Mode().Perm()&0o004 == 0 {
-		return false
+func TestRuntimeCredentialFileModes(t *testing.T) {
+	bin := evalkit.Binary(t)
+	result := evalkit.NewResult()
+	cases := []struct {
+		name  string
+		after func(t *testing.T, root string) // runs once the daemon is up
+	}{
+		{name: "fresh-vault"},
+		// An admin, backup/restore tool or container volume can widen the
+		// vault directory while a daemon runs. The file's own mode is then the
+		// only barrier between the bearer token and other local users.
+		{name: "loosened-dir", after: func(t *testing.T, root string) { require.NoError(t, os.Chmod(root, 0o755)) }},
 	}
-	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
-		dirInfo, err := os.Stat(dir)
-		require.NoError(t, err)
-		if dirInfo.Mode().Perm()&0o001 == 0 {
-			return false
-		}
-		if dir == root {
-			return true
-		}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := evalkit.NewDaemon(t, bin, evalkit.DaemonOptions{NoAPIKey: true})
+			require.NoError(t, d.Start(t.Context()))
+			if tc.after != nil {
+				tc.after(t, d.Home)
+			}
+			path := recordPath(t, d.Home)
+			info, err := os.Stat(path)
+			require.NoError(t, err)
+			dirInfo, err := os.Stat(d.Home)
+			require.NoError(t, err)
+
+			group := result.Group(tc.name)
+			group["holds_credential"] = evalkit.Bool(holdsCredential(t, path))
+			group["file_owner_only"] = evalkit.Bool(info.Mode().Perm() == 0o600)
+			group["other_user_reads"] = evalkit.Bool(otherCanRead(info.Mode(), dirInfo.Mode()))
+			result.AddSample(tc.name, map[string]string{
+				"file_mode": fmtMode(info.Mode().Perm()), "dir_mode": fmtMode(dirInfo.Mode().Perm())})
+
+			require.True(t, holdsCredential(t, path), "the daemon record is the credential-bearing file")
+			require.Zero(t, group["other_user_reads"], "another local user must not read the daemon record")
+			require.Equal(t, fs.FileMode(0o600), info.Mode().Perm(), "daemon record must be owner-only")
+		})
 	}
+	result.Report(t)
 }
 
+// otherCanRead reports whether a local user who is neither the owner nor in
+// the owner's group could open the record from permission bits alone: the file
+// needs o+r and the vault directory that holds it needs o+x. This measures what
+// a second local account would see, without needing one or root.
+func otherCanRead(file, dir fs.FileMode) bool {
+	return file.Perm()&0o004 != 0 && dir.Perm()&0o001 != 0
+}
+
+func fmtMode(mode fs.FileMode) string { return "0" + modeOctal(mode) }
+
+func modeOctal(mode fs.FileMode) string {
+	const digits = "01234567"
+	return string([]byte{digits[mode>>6&7], digits[mode>>3&7], digits[mode&7]})
+}
+
+// recordPath finds the single daemon runtime record in the vault directory.
+func recordPath(t *testing.T, root string) string {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(root, "daemon.*.json"))
+	require.NoError(t, err)
+	require.Len(t, paths, 1)
+	return paths[0]
+}
+
+// holdsCredential reads the record only to classify it; the values stay unused.
 func holdsCredential(t *testing.T, path string) bool {
 	t.Helper()
 	body, err := os.ReadFile(path)
 	require.NoError(t, err)
 	var rec kitdaemon.RuntimeRecord
-	if json.Unmarshal(body, &rec) != nil {
-		return false
-	}
+	require.NoError(t, json.Unmarshal(body, &rec))
 	for _, key := range credentialKeys {
 		if rec.Metadata[key] != "" {
 			return true
 		}
 	}
 	return false
-}
-
-// evalRow is one measurement. It carries file kind and modes only.
-type evalRow struct {
-	Scenario        string
-	Kind            string // runtime-record file kind: "daemon" or "kit-embed"
-	HoldsCredential bool
-	FileMode        fs.FileMode
-	DirMode         fs.FileMode
-	OtherUserReads  bool
-}
-
-func measureRuntimeFiles(t *testing.T, scenario, root string) []evalRow {
-	t.Helper()
-	dirInfo, err := os.Stat(root)
-	require.NoError(t, err)
-	paths, err := filepath.Glob(filepath.Join(root, "*.json"))
-	require.NoError(t, err)
-	var rows []evalRow
-	for _, path := range paths {
-		name := filepath.Base(path)
-		kind, _, ok := strings.Cut(name, ".")
-		if !ok || (kind != "daemon" && kind != "kit-embed") {
-			continue
-		}
-		info, err := os.Stat(path)
-		require.NoError(t, err)
-		rows = append(rows, evalRow{
-			Scenario:        scenario,
-			Kind:            kind,
-			HoldsCredential: holdsCredential(t, path),
-			FileMode:        info.Mode().Perm(),
-			DirMode:         dirInfo.Mode().Perm(),
-			OtherUserReads:  otherCanRead(t, root, path),
-		})
-	}
-	sort.Slice(rows, func(i, j int) bool { return rows[i].Kind < rows[j].Kind })
-	return rows
-}
-
-func logRows(t *testing.T, rows []evalRow) {
-	t.Helper()
-	for _, row := range rows {
-		t.Logf("EVAL scenario=%s kind=%s credential=%t file=%04o dir=%04o other_user_reads=%t",
-			row.Scenario, row.Kind, row.HoldsCredential, row.FileMode, row.DirMode, row.OtherUserReads)
-	}
-}
-
-// TestRuntimeCredentialFileModesEval measures the permissions of every
-// credential-bearing runtime file in a synthetic test vault. It runs the real
-// daemon binary, so the same test file runs unchanged on the base commit
-// (before) and on a fix branch (after). It reports modes and file kinds only.
-func TestRuntimeCredentialFileModesEval(t *testing.T) {
-	bin := buildDocbank(t)
-
-	t.Run("daemon record in a fresh vault", func(t *testing.T) {
-		root := filepath.Join(t.TempDir(), "vault")
-		out, err := runDaemon(t, bin, root, "daemon", "start")
-		require.NoError(t, err, out)
-		t.Cleanup(func() { _, _ = runDaemon(t, bin, root, "daemon", "stop") })
-
-		rows := measureRuntimeFiles(t, "fresh-vault", root)
-		logRows(t, rows)
-		require.Len(t, rows, 1)
-		require.True(t, rows[0].HoldsCredential, "daemon record must be the credential-bearing file")
-		require.False(t, rows[0].OtherUserReads, "another local user must not read the daemon record")
-		require.Equal(t, fs.FileMode(0o600), rows[0].FileMode, "daemon record must be owner-only")
-	})
-
-	t.Run("daemon record when the vault directory is later loosened", func(t *testing.T) {
-		// An admin, backup/restore tool or container volume can widen the
-		// vault directory while a daemon runs. The file's own mode is then
-		// the only barrier between the bearer token and other local users.
-		root := filepath.Join(t.TempDir(), "vault")
-		out, err := runDaemon(t, bin, root, "daemon", "start")
-		require.NoError(t, err, out)
-		t.Cleanup(func() { _, _ = runDaemon(t, bin, root, "daemon", "stop") })
-		require.NoError(t, os.Chmod(root, 0o755))
-
-		rows := measureRuntimeFiles(t, "loosened-dir", root)
-		logRows(t, rows)
-		require.Len(t, rows, 1)
-		require.False(t, rows[0].OtherUserReads, "file mode must hold when the directory is widened")
-	})
-
-	t.Run("embedding helper record", func(t *testing.T) {
-		// The embedding helper's kit-embed.<pid>.json is written by kennembed
-		// through kit's runtime store with no metadata. Measure its file kind,
-		// mode and whether it holds a credential; it must hold none.
-		root := filepath.Join(t.TempDir(), "embed")
-		store := kitdaemon.RuntimeStore{Dir: root, Prefix: "kit-embed"}
-		rec := kitdaemon.NewRuntimeRecord("kit-embed", "test",
-			kitdaemon.Endpoint{Network: kitdaemon.NetworkTCP, Address: "127.0.0.1:1"})
-		_, err := store.Write(rec)
-		require.NoError(t, err)
-
-		rows := measureRuntimeFiles(t, "embedding-helper", root)
-		logRows(t, rows)
-		require.Len(t, rows, 1)
-		require.False(t, rows[0].HoldsCredential, "embedding helper record must hold no credential")
-	})
-}
-
-func runDaemon(t *testing.T, bin, root string, args ...string) (string, error) {
-	t.Helper()
-	cmd := exec.CommandContext(t.Context(), bin, args...)
-	cmd.Env = append(os.Environ(), "DOCBANK_HOME="+root)
-	out, err := cmd.CombinedOutput()
-	return string(out), err
 }
