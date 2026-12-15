@@ -31,6 +31,7 @@ import (
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/document/docling"
 	"go.kenn.io/docbank/document/embedding"
+	"go.kenn.io/docbank/document/localtext"
 	"go.kenn.io/docbank/document/media"
 	"go.kenn.io/docbank/document/openaicompat"
 	"go.kenn.io/docbank/document/pdftext"
@@ -3051,8 +3052,8 @@ func inspectionPolicy(filename string, version store.ContentVersion, profile con
 	return media.InspectionPolicy{Filename: filename, DeclaredMediaType: declaredMediaType,
 		VideoAudioTrack:     contract == docling.ASRVideoAdapterContract || quickTimeAudioTrack,
 		QuickTimeAudioTrack: quickTimeAudioTrack,
-		PDFTextOnly:         profile.portable.Rendition.AdapterContract == pdftext.AdapterContract,
-		LocalOffice:         profile.portable.Rendition.AdapterContract == renderpdf.AdapterContract,
+		PDFTextOnly:         contract == pdftext.AdapterContract || contract == localtext.AdapterContract,
+		LocalOffice:         contract == renderpdf.AdapterContract || contract == localtext.AdapterContract,
 		ExpectedBytes:       version.Size, ExpectedSHA256: version.BlobHash,
 		DescriptorFingerprint: profile.provider.Descriptor().Fingerprint,
 		ProfileFingerprint:    profile.record.Fingerprint,

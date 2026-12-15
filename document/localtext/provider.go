@@ -82,13 +82,11 @@ type route struct {
 type Provider struct {
 	descriptor document.RenditionDescriptor
 	readers    map[route]reader
-	limits     map[route]int64
 }
 
 type reader struct {
 	name     string
 	provider document.RenditionProvider
-	maxBytes int64
 }
 
 // New builds the composite provider. A nil Office reader with OfficeEnabled
@@ -102,17 +100,17 @@ func New(profile Profile) (*Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	routes, limits := make(map[route]reader), make(map[route]int64)
+	routes := make(map[route]reader)
 	for _, r := range readers {
 		for _, format := range r.provider.Descriptor().SupportedFormats {
 			key := route{format.MediaFamily, format.MediaType}
 			if _, exists := routes[key]; exists {
 				return nil, fmt.Errorf("localtext: %s/%s is claimed by two readers", key.family, key.mediaType)
 			}
-			routes[key], limits[key] = r, r.maxBytes
+			routes[key] = r
 		}
 	}
-	return &Provider{descriptor: descriptor, readers: routes, limits: limits}, nil
+	return &Provider{descriptor: descriptor, readers: routes}, nil
 }
 
 // Descriptor is the composite identity New would produce, without constructing
@@ -147,8 +145,8 @@ func buildReaders(profile Profile) ([]reader, error) {
 		return nil, err
 	}
 	readers := []reader{
-		{"plaintext", withoutMail{plain}, plaintextMaxBytes}, {"eml", mail, emlMaxBytes},
-		{"mhtml", web, archiveMaxBytes}, {"epub", book, archiveMaxBytes}, {"pdftext", pdf, pdfMaxBytes},
+		{"plaintext", withoutMail{plain}}, {"eml", mail},
+		{"mhtml", web}, {"epub", book}, {"pdftext", pdf},
 	}
 	switch {
 	case profile.Office != nil:
@@ -159,13 +157,13 @@ func buildReaders(profile Profile) ([]reader, error) {
 		if got := profile.Office.Descriptor(); got.Fingerprint != want.Fingerprint {
 			return nil, errors.New("localtext: Office reader does not use the expected limits")
 		}
-		readers = append(readers, reader{"renderpdf", profile.Office, officeMaxBytes})
+		readers = append(readers, reader{"renderpdf", profile.Office})
 	case profile.OfficeEnabled:
 		descriptor, err := renderpdf.ProviderDescriptor(DefaultOfficeProfile())
 		if err != nil {
 			return nil, err
 		}
-		readers = append(readers, reader{"renderpdf", unavailable{descriptor}, officeMaxBytes})
+		readers = append(readers, reader{"renderpdf", unavailable{descriptor}})
 	}
 	return readers, nil
 }
@@ -228,16 +226,6 @@ func (p *Provider) Render(
 	result.Receipt.PolicyFingerprint = p.descriptor.PolicyFingerprint
 	result.Receipt.AuthorizationFingerprint = fingerprint
 	return result, nil
-}
-
-// SourceLimit is the largest source the reader for a format accepts, or zero
-// when no reader handles the format. Admission uses it so a large file of a
-// small-limit format never reaches a reader.
-func (p *Provider) SourceLimit(mediaFamily, mediaType string) int64 {
-	if p == nil {
-		return 0
-	}
-	return p.limits[route{mediaFamily, mediaType}]
 }
 
 // PDFPasswords lets the daemon open encrypted PDFs for the PDF reader.
