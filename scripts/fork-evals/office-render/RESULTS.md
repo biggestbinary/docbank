@@ -192,7 +192,7 @@ Before = before, After = after.
 
 ## Refactor eval: one Office runtime built at startup
 
-`TestRefactorEval` (synthetic fixtures) with a daemon built from `origin/main` (`5d21aa14`'s parent, before) vs the refactor branch (after), in the `docbank-lo-test` image (LibreOffice 26.2). Compare with `compare_refactor.py`; it exits 1 on any difference.
+`TestRefactorEval` (synthetic fixtures) run with this file copied into a checkout of `origin/main` (`e0b2972e`, before; its daemon and conversion code) and in the refactor branch (after), so both the daemon logs and the conversions come from the matching source, in the `docbank-lo-test` image (LibreOffice 26.2). Compare with `compare_refactor.py`; it exits 1 on any difference.
 
 | Measure | Before | After | Same |
 | --- | --- | --- | --- |

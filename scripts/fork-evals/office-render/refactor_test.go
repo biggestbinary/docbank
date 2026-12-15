@@ -13,8 +13,10 @@ package officerendereval
 //     digest of the extracted text).
 //
 // Run it where LibreOffice and bubblewrap exist, with DOCBANK_TEST_LIBREOFFICE_EXECUTABLE
-// set to soffice.bin. EVAL_BIN names a prebuilt daemon to measure instead of
-// the checkout under test (the before run). The sandbox re-executes the daemon
+// set to soffice.bin. The conversions link the checkout the test runs in, and
+// EVAL_BIN names the daemon whose startup logs are measured, so a before run
+// copies this file and compare_refactor.py into a checkout of the base commit
+// and sets EVAL_BIN to a daemon built from that same commit. The sandbox re-executes the daemon
 // binary, so it must be readable and executable by the user that runs the test
 // (a binary on a bind mount owned by another user fails with "permission denied").
 //
