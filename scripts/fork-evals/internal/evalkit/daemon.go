@@ -65,15 +65,16 @@ type DaemonOptions struct {
 	NoAPIKey bool
 }
 
-// NewDaemon prepares a private scratch vault under t.TempDir(). It does not
-// start the daemon. Parent DOCBANK_* settings never reach the scratch daemon.
+// NewDaemon prepares a private scratch vault path under t.TempDir(). The daemon
+// creates the vault directory itself unless a Config needs it earlier. It does
+// not start the daemon. Parent DOCBANK_* settings never reach the scratch daemon.
 func NewDaemon(t *testing.T, bin string, opts DaemonOptions) *Daemon {
 	t.Helper()
 	dir := t.TempDir()
 	d := &Daemon{Bin: bin, Home: filepath.Join(dir, "vault"), UserHome: filepath.Join(dir, "home"), hasKey: !opts.NoAPIKey}
-	require.NoError(t, os.MkdirAll(d.Home, 0o700))
 	require.NoError(t, os.MkdirAll(d.UserHome, 0o700))
 	if opts.Config != "" {
+		require.NoError(t, os.MkdirAll(d.Home, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(d.Home, "config.toml"), []byte(opts.Config), 0o600))
 	}
 	for _, kv := range os.Environ() {
