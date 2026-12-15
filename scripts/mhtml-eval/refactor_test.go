@@ -1,3 +1,5 @@
+//go:build !mhtml_eval_before
+
 package mhtmleval
 
 // This file measures the MHTML and EPUB refactor of the local_only catalog
@@ -40,6 +42,8 @@ type RefactorResult struct {
 	MistralFormats []string `json:"mistral_formats"`
 	// CatalogLocalOnly lists catalog rows that only local providers extract.
 	CatalogLocalOnly []string `json:"catalog_local_only"`
+	// Catalog holds every catalog row without its local_only flag.
+	Catalog []string `json:"catalog"`
 	// Coverage holds the format-coverage row for each refactored format.
 	Coverage map[string]json.RawMessage `json:"coverage"`
 	// Detected maps each synthetic web archive to the format admitted for it.
@@ -109,8 +113,7 @@ func renderWith(ctx context.Context, t *testing.T, provider document.RenditionPr
 	authorization.MaxTotalResultBytes = maxBytes
 	rendered, err := document.RenderRendition(ctx, provider, upload, authorization)
 	if err != nil {
-		var coded *document.RenditionProviderError
-		if errors.As(err, &coded) {
+		if coded, ok := errors.AsType[*document.RenditionProviderError](err); ok {
 			return BudgetOutcome{Error: string(coded.Code())}
 		}
 		return BudgetOutcome{Error: "unclassified"}
@@ -128,14 +131,14 @@ func renderWith(ctx context.Context, t *testing.T, provider document.RenditionPr
 // layouts holds the section text for each budget case. A virtual unit holds 48
 // lines of 80 code points, so line counts decide where each limit trips.
 func layouts() map[string][]string {
-	line := func(count int) string { return strings.Repeat("a", 80*count) }
+	full := strings.Repeat("a", 80*48) // exactly one virtual unit
 	return map[string][]string{
 		"one-short":      {"alpha"},
-		"one-exact-unit": {line(48)},
-		"one-over-unit":  {line(48) + "b"},
+		"one-exact-unit": {full},
+		"one-over-unit":  {full + "b"},
 		"two-short":      {"alpha", "beta"},
-		"two-full-units": {line(48), line(48)},
-		"three-mixed":    {"alpha", line(48), "gamma"},
+		"two-full-units": {full, full},
+		"three-mixed":    {"alpha", full, "gamma"},
 		"four-empty-mid": {"alpha", "", "beta", "gamma"},
 	}
 }
@@ -147,6 +150,8 @@ func TestRefactorEval(t *testing.T) {
 		result.MistralFormats = append(result.MistralFormats, format.ID)
 	}
 	for _, format := range document.FormatMetadataCatalog() {
+		result.Catalog = append(result.Catalog, fmt.Sprintf("%s|%s|%s|%s|%s|%v", format.ID, format.Family,
+			format.QueryFamily, format.MediaType, format.UnitKind, format.Provider))
 		if format.LocalOnly {
 			result.CatalogLocalOnly = append(result.CatalogLocalOnly, format.ID)
 		}
@@ -171,11 +176,13 @@ func TestRefactorEval(t *testing.T) {
 
 	providers := []budgetProvider{
 		{"epub", func(t *testing.T, data []byte, units int64, maxBytes int) BudgetOutcome {
+			t.Helper()
 			provider, err := epub.New(epub.Profile{MaxDocumentBytes: 16 << 20, MaxUnits: units})
 			require.NoError(t, err)
 			return renderWith(ctx, t, provider, data, "book.epub", "ebook", "application/epub+zip", maxBytes)
 		}},
 		{"mhtml", func(t *testing.T, data []byte, units int64, maxBytes int) BudgetOutcome {
+			t.Helper()
 			provider, err := mhtml.New(mhtml.Profile{MaxDocumentBytes: 16 << 20, MaxUnits: units})
 			require.NoError(t, err)
 			return renderWith(ctx, t, provider, data, "page.mhtml", "text", "multipart/related", maxBytes)

@@ -461,6 +461,7 @@ var localDocumentKinds = []localDocumentKind{
 			return provider.Descriptor(), nil
 		},
 		source: func(t *testing.T, text string) ([]byte, []string) {
+			t.Helper()
 			var source bytes.Buffer
 			writer := zip.NewWriter(&source)
 			for _, entry := range []struct{ name, body string }{

@@ -471,6 +471,7 @@ func TestBudgetChargesUnitsAndBytesAndRejectsOverspend(t *testing.T) {
 	assert.False(t, small.Take("12345"))
 	assert.True(t, small.Take("1234"))
 	assert.True(t, small.Take(""), "an empty part is free")
-	_, ok = NewBudget(1, -1).MaxRunes()
+	overspent := NewBudget(1, -1)
+	_, ok = overspent.MaxRunes()
 	assert.False(t, ok, "an overspent byte budget has no room")
 }

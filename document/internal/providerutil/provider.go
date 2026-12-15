@@ -366,7 +366,7 @@ func NewBudget(maxUnits, maxBytes int64) Budget {
 
 // MaxRunes returns the most code points the next part may normalize to. It
 // reports false when the byte budget is already overspent.
-func (budget Budget) MaxRunes() (int64, bool) {
+func (budget *Budget) MaxRunes() (int64, bool) {
 	remainingBytes := budget.maxBytes - budget.bytes
 	if remainingBytes < 0 {
 		return 0, false
@@ -387,7 +387,7 @@ func (budget *Budget) Take(markdown string) bool {
 }
 
 // Units returns the virtual units charged so far.
-func (budget Budget) Units() int64 { return budget.units }
+func (budget *Budget) Units() int64 { return budget.units }
 
 // OutputBytes returns the output bytes charged so far.
-func (budget Budget) OutputBytes() int64 { return budget.bytes }
+func (budget *Budget) OutputBytes() int64 { return budget.bytes }
