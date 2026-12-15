@@ -69,6 +69,23 @@ func checkRetainedVersionFences(t *testing.T, open func(*testing.T) *Store) {
 		require.Len(t, page, 1)
 		assert.Equal(t, f.node.ID, page[0].Node.ID)
 	})
+	t.Run("filter-only page", func(t *testing.T) {
+		anchored := SearchOptions{ContentVersionIDs: []string{f.v1}, ModifiedSince: "2000-01-01T00:00:00Z"}
+		page, _, err := s.SearchPageWithOptions(ctx, "", 10, anchored)
+		require.NoError(t, err)
+		require.Len(t, page, 1)
+		assert.Equal(t, f.v1, page[0].Node.CurrentVersionID, "the row names the fenced version")
+		anchored.ContentVersionIDs = nil
+		page, _, err = s.SearchPageWithOptions(ctx, "", 10, anchored)
+		require.NoError(t, err)
+		var heads []string
+		for _, hit := range page {
+			if hit.Node.ID == f.node.ID {
+				heads = append(heads, hit.Node.CurrentVersionID)
+			}
+		}
+		assert.Equal(t, []string{f.v2}, heads, "unfenced stays on the head")
+	})
 	t.Run("unfenced search stays on the current version", func(t *testing.T) {
 		hits, _, err := s.SearchExplainedLexicalCandidates(ctx, "mercury", 10, SearchOptions{}, true)
 		require.NoError(t, err)

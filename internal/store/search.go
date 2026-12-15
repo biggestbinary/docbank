@@ -1087,8 +1087,8 @@ func liveSearchScopeSQL(opts SearchOptions, postgres bool, offset int) (string, 
 
 // currentEmbeddingHeadsSQL keeps coverage and semantic retrieval on the same
 // current-source, binding and rendition authority.
-func currentEmbeddingHeadsSQL() string {
-	return `FROM ` + nodeFrom + `
+func currentEmbeddingHeadsSQL(from string) string {
+	return `FROM ` + from + `
 		JOIN embedding_heads eh ON eh.content_version_id=cv.version_id
 		JOIN embedding_sets es ON es.embedding_set_id=eh.embedding_set_id
 		 AND es.content_version_id=eh.content_version_id AND es.binding_id=eh.binding_id
@@ -1205,7 +1205,7 @@ func (s *Store) semanticSearchCoverageTx(ctx context.Context, tx metadataQuerier
 	filterSQL, filterArgs := searchFilterSQL(opts, s.postgresSchema != "", 4)
 	args := []any{profileFingerprint, bindingID, inputKind, vectorSpaceID}
 	args = append(args, filterArgs...)
-	err = tx.QueryRowContext(ctx, `SELECT COUNT(DISTINCT n.id) `+currentEmbeddingHeadsSQL()+`
+	err = tx.QueryRowContext(ctx, `SELECT COUNT(DISTINCT n.id) `+currentEmbeddingHeadsSQL(searchNodeFrom(opts))+`
 		AND eh.profile_fingerprint=$1 AND eh.binding_id=$2 AND eh.input_kind=$3 AND eh.vector_space_id=$4 `+filterSQL,
 		args...).Scan(&complete)
 	return required, complete, err
@@ -3535,6 +3535,11 @@ func (s *Store) searchFilterPage(
 	ctx context.Context, limit int, opts SearchOptions,
 ) ([]SearchHit, bool, error) {
 	filterSQL, args := searchFilterSQL(opts, s.postgresSchema != "", 0)
+	from, sameVersion := searchNodeFrom(opts), ""
+	if len(opts.ContentVersionIDs) != 0 {
+		// A fence may name a retained version, so the page carries its version.
+		sameVersion = " AND cv.version_id = page.version_id"
+	}
 	args = append(args, limit+1)
 	limitParameter := "?"
 	if s.postgresSchema != "" {
@@ -3542,8 +3547,8 @@ func (s *Store) searchFilterPage(
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		WITH RECURSIVE page AS (
-			SELECT n.id, n.parent_id, n.name, n.modified_at
-			FROM `+nodeFrom+`
+			SELECT n.id, n.parent_id, n.name, n.modified_at, cv.version_id AS version_id
+			FROM `+from+`
 			WHERE n.trashed_at IS NULL AND n.parent_id IS NOT NULL
 			  `+filterSQL+`
 			ORDER BY n.modified_at DESC, n.name, n.id
@@ -3555,9 +3560,9 @@ func (s *Store) searchFilterPage(
 			       CASE WHEN n.name = '' THEN '/' || a.path ELSE n.name || '/' || a.path END
 			FROM nodes n JOIN ancestry a ON n.id = a.parent_id
 		)
-		SELECT `+nodeCols+`, paths.path
-		FROM `+nodeFrom+`
-		JOIN page ON page.id = n.id
+		SELECT `+searchNodeCols+`, paths.path
+		FROM `+from+`
+		JOIN page ON page.id = n.id`+sameVersion+`
 		JOIN ancestry paths ON paths.node_id = n.id AND paths.parent_id IS NULL
 		ORDER BY page.modified_at DESC, page.name, page.id`, args...)
 	if err != nil {

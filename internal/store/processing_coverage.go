@@ -192,7 +192,7 @@ func (s *Store) processingCoverageTx(ctx context.Context, tx *sql.Tx, scope Proc
 			if err != nil {
 				return ProcessingCoverageSnapshot{}, err
 			}
-			rows, err := tx.QueryContext(ctx, `SELECT DISTINCT cv.version_id FROM `+nodeFrom+`
+			rows, err := tx.QueryContext(ctx, `SELECT DISTINCT cv.version_id FROM `+fencedNodeFrom+`
 				JOIN embedding_jobs j ON j.content_version_id=cv.version_id
 				JOIN embedding_input_generations g ON g.generation_id=j.generation_id
 				WHERE n.kind='file' AND n.trashed_at IS NULL AND j.profile_fingerprint=$1 AND j.binding_id=$2
@@ -291,11 +291,11 @@ func (s *Store) processingEmbeddingCompleteTx(ctx context.Context, tx *sql.Tx, p
 	}
 	var count int
 	d := metadataJSONDialect{s.postgresSchema != ""}
-	query := `SELECT DISTINCT n.id ` + currentEmbeddingHeadsSQL() + `
+	query := `SELECT DISTINCT n.id ` + currentEmbeddingHeadsSQL(fencedNodeFrom) + `
  AND eh.profile_fingerprint=$1 AND eh.binding_id=$2 AND eh.input_kind=$3 AND eh.vector_space_id=$4
  AND cv.version_id IN (SELECT value FROM ` + d.arrayValues("$5") + `)`
 	if kind == document.EmbeddingInputRenditionChunk {
-		query += ` UNION SELECT n.id FROM ` + nodeFrom + ` WHERE n.kind='file' AND n.trashed_at IS NULL
+		query += ` UNION SELECT n.id FROM ` + fencedNodeFrom + ` WHERE n.kind='file' AND n.trashed_at IS NULL
  AND cv.version_id IN (SELECT value FROM ` + d.arrayValues("$5") + `)
  AND ` + emptyRenditionChunkSQL("cv.version_id", "$1")
 	}

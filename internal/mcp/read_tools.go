@@ -804,11 +804,20 @@ func getDocument(
 			items[0].ContentVersionID != input.ContentVersionID || items[0].Path != node.Path {
 			return response{}, store.ErrProcessingSourceFenceStaleVersion
 		}
+		// Source metadata belongs to the version, not to the node's current head.
+		version, callErr := c.API().GetContentVersion(ctx, &apiclient.GetContentVersionRequestOptions{
+			PathParams: &apiclient.GetContentVersionPath{VersionID: input.ContentVersionID}})
+		if callErr != nil {
+			return response{}, callErr
+		}
+		if version.NodeID != node.ID {
+			return response{}, store.ErrProcessingSourceFenceStaleVersion
+		}
 		info, callErr := c.API().VaultIdentity(ctx)
 		if callErr != nil {
 			return response{}, callErr
 		}
-		return response{document: items[0], vaultID: info.VaultID, pdfFacts: pdfFacts(node.SourceMetadata)}, nil
+		return response{document: items[0], vaultID: info.VaultID, pdfFacts: pdfFacts(version.SourceMetadata)}, nil
 	})
 	if err != nil {
 		return documentOutput{}, nil, err

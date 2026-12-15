@@ -940,6 +940,13 @@ func newReadToolDaemon(t *testing.T) *httptest.Server {
 			}}})
 		case "/api/v1/nodes/7":
 			writeDaemonJSON(t, response, api.Node{ID: 7, Name: "synthetic.pdf", Kind: "file",
+				CurrentVersionID: testVersionID, Size: 12, MimeType: "application/pdf",
+				ModifiedAt: "2026-08-28T00:00:00Z", Path: "/synthetic.pdf"})
+		case "/api/v1/versions/" + testVersionID:
+			// The node carries no metadata, so facts must come from the requested version.
+			writeDaemonJSON(t, response, api.ContentVersion{ID: testVersionID, NodeID: 7,
+				BlobHash: strings.Repeat("a", 64), Size: 12, MimeType: "application/pdf",
+				RecordedAt: "2026-08-28T00:00:00Z",
 				SourceMetadata: &api.SourceMetadata{Fields: []document.SourceMetadataFieldV1{
 					{Key: "pdf.info.encrypted", Namespace: "pdf.info", Value: document.SourceMetadataValueV1{Kind: document.SourceMetadataBoolean, Boolean: new(true)}},
 					{Key: "pdf.info.signature_field_count", Namespace: "pdf.info", Value: document.SourceMetadataValueV1{Kind: document.SourceMetadataInteger, Integer: new(int64(2))}},
@@ -949,9 +956,7 @@ func newReadToolDaemon(t *testing.T) *httptest.Server {
 					{Key: "pdf.info.has_javascript", Namespace: "pdf.info", Value: document.SourceMetadataValueV1{Kind: document.SourceMetadataBoolean, Boolean: new(true)}},
 					{Key: "pdf.info.has_launch_actions", Namespace: "pdf.info", Value: document.SourceMetadataValueV1{Kind: document.SourceMetadataBoolean, Boolean: new(true)}},
 					{Key: "title", Namespace: "pdf.info", Value: document.SourceMetadataValueV1{Kind: document.SourceMetadataString, String: new("Synthetic PDF")}},
-				}},
-				CurrentVersionID: testVersionID, Size: 12, MimeType: "application/pdf",
-				ModifiedAt: "2026-08-28T00:00:00Z", Path: "/synthetic.pdf"})
+				}}})
 		case "/api/v1/nodes/7/versions":
 			writeDaemonJSON(t, response, api.ContentVersionPage{Items: []api.ContentVersion{{ID: testVersionID,
 				NodeID: 7, BlobHash: strings.Repeat("a", 64), Size: 12,

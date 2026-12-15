@@ -324,3 +324,26 @@ func TestProcessingCoverageQueuedEmbedding(t *testing.T) {
 	assert.Equal(t, 1, coverage.Embeddings[0].Rebuilding)
 	assert.Zero(t, coverage.Embeddings[0].Unavailable)
 }
+
+func TestProcessingCoverageCountsRetainedVersionEmbeddings(t *testing.T) {
+	t.Parallel()
+	s, version, profile, _ := newEmbeddingCatalogFixture(t)
+	ctx := t.Context()
+	record := embeddingSetFixture(ctx, s, version, profile.Fingerprint, document.EmbeddingInputOriginalFile, "optional", "")
+	require.NoError(t, s.StageEmbeddingSet(ctx, record))
+	require.NoError(t, s.PublishEmbeddingHead(ctx, EmbeddingHeadRecord{
+		Key:   EmbeddingHeadKey{ContentVersionID: version, BindingID: record.BindingID, InputKind: record.InputKind},
+		SetID: record.ID, VectorSpaceID: record.VectorSpace.ID,
+		ProcessingProfileFingerprint: profile.Fingerprint, PublishedAt: embeddingCatalogTime, FencingToken: 1,
+	}))
+	node, err := s.NodeByPath(ctx, "/synthetic-source-a.pdf")
+	require.NoError(t, err)
+	require.Equal(t, version, node.CurrentVersionID)
+	_, _, err = s.ReplaceContent(ctx, node.ID, node.Revision, fakeHash("77"), 9, "application/pdf")
+	require.NoError(t, err)
+	coverage, err := s.ProcessingCoverage(ctx, ProcessingCoverageScope{ContentVersionIDs: []string{version},
+		ProcessingProfileFingerprint: profile.Fingerprint, Bindings: []ProcessingCoverageBinding{{BindingID: "optional"}}})
+	require.NoError(t, err)
+	require.Len(t, coverage.Embeddings, 1)
+	assert.Equal(t, 1, coverage.Embeddings[0].Complete, "a retained version keeps its completed embedding")
+}

@@ -39,6 +39,10 @@ fence names.
   version ID.
 - A fence may name only one version of each file. Two versions of the same file
   in one fence are a `validation` error.
+- Semantic retrieval still reads only current versions. A fence that names a
+  retained version returns lexical matches for it, and a semantic or hybrid
+  search finds no semantic matches for it, because the vector index holds
+  current versions only.
 - A text read for a retained version accepts a node revision from the time the
   version was written up to the current node revision. The current version still
   requires the exact current revision.
