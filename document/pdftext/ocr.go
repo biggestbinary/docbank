@@ -80,9 +80,6 @@ func (o OCRProfile) normalize() (OCRProfile, error) {
 	if !o.Processor.LocalOnly() {
 		return OCRProfile{}, errors.New("pdftext: OCR processor must be local-only")
 	}
-	if o.Processor.InternalRetries() != 0 {
-		return OCRProfile{}, errors.New("pdftext: OCR processor must not retry on its own; the page budget is one retry")
-	}
 	if o.Renderer.Fingerprint() == "" {
 		return OCRProfile{}, errors.New("pdftext: OCR page renderer is unavailable")
 	}
@@ -95,16 +92,10 @@ func (o OCRProfile) normalize() (OCRProfile, error) {
 	if o.DPI < document.MinPDFPageDPI || o.DPI > document.MaxPDFPageDPI {
 		return OCRProfile{}, errors.New("pdftext: OCR DPI is outside the supported range")
 	}
-	if o.PageTimeout == 0 {
-		o.PageTimeout = defaultOCRPageTimeout
-	}
-	if o.PageTimeout < 0 || o.PageTimeout > maxOCRPageTimeout {
+	if !providerutil.Bounded(&o.PageTimeout, defaultOCRPageTimeout, maxOCRPageTimeout) {
 		return OCRProfile{}, errors.New("pdftext: OCR page timeout is outside the supported range")
 	}
-	if o.RetryDelay == 0 {
-		o.RetryDelay = defaultOCRRetryDelay
-	}
-	if o.RetryDelay < 0 || o.RetryDelay > maxOCRRetryDelay {
+	if !providerutil.Bounded(&o.RetryDelay, defaultOCRRetryDelay, maxOCRRetryDelay) {
 		return OCRProfile{}, errors.New("pdftext: OCR retry delay is outside the supported range")
 	}
 	return o, nil
@@ -144,7 +135,7 @@ type pageEntry struct {
 	reason string
 }
 
-// recognition summarizes the OCR stage for the receipt.
+// recognition accumulates the OCR request accounting for the receipt.
 type recognition struct {
 	requests, retries int64
 }
@@ -164,22 +155,16 @@ func pageSource(data []byte) document.PageSource {
 	return document.PageSource{VersionID: id.String(), SHA256: hex.EncodeToString(digest[:]), Size: int64(len(data))}
 }
 
-// recognize fills entries for pages without native text. Page failures become
+// recognize fills entries for the one-based missing pages, which lack native
+// text, and adds its request accounting to stats. Page failures become
 // placeholders; only operation cancellation or expiry returns an error.
-func (p *Provider) recognize(ctx context.Context, operation *providerutil.Operation, data []byte, entries []pageEntry, remaining *int) (recognition, error) {
+func (p *Provider) recognize(ctx context.Context, operation *providerutil.Operation, data []byte, missing []int, entries []pageEntry, remaining *int, stats *recognition) error {
 	profile := p.profile.OCR
-	var stats recognition
-	var missing []int
-	for index, entry := range entries {
-		if entry.state == stateMissing {
-			missing = append(missing, index+1)
-		}
-	}
 	source := pageSource(data)
 	for batch := range slices.Chunk(missing, document.MaxRenderPages) {
 		rendered, err := profile.Renderer.RenderPages(ctx, data, source, batch, profile.DPI)
 		if checkErr := operation.Check(); checkErr != nil {
-			return stats, checkErr
+			return checkErr
 		}
 		if err != nil || len(rendered) != len(batch) {
 			rendered = make([]pagerender.RenderedPage, len(batch))
@@ -193,12 +178,10 @@ func (p *Provider) recognize(ctx context.Context, operation *providerutil.Operat
 				entry.state = stateFailed
 				continue
 			}
-			text, used, retries, err := p.recognizePage(ctx, operation, page.PNG)
-			stats.requests += used
-			stats.retries += retries
+			text, err := p.recognizePage(ctx, operation, page.PNG, stats)
 			if err != nil {
 				if checkErr := operation.Check(); checkErr != nil {
-					return stats, checkErr
+					return checkErr
 				}
 				entry.state = stateFailed
 				continue
@@ -212,18 +195,18 @@ func (p *Provider) recognize(ctx context.Context, operation *providerutil.Operat
 			entry.state, entry.text = stateOCR, text
 		}
 	}
-	return stats, nil
+	return nil
 }
 
 // recognizePage runs OCR with at most one retry on a transient failure or a
-// timeout. It returns the request and retry counts it used.
-func (p *Provider) recognizePage(ctx context.Context, operation *providerutil.Operation, png []byte) (text string, requests, retries int64, err error) {
+// timeout and adds the requests and retries it used to stats.
+func (p *Provider) recognizePage(ctx context.Context, operation *providerutil.Operation, png []byte, stats *recognition) (text string, err error) {
 	profile := p.profile.OCR
-	digest := sha256.Sum256(png)
+	digest := providerutil.SHA256Hex(png)
 	for attempt := range ocrAttempts {
-		source, sourceErr := ocr.NewSource(io.NopCloser(bytes.NewReader(png)), "image/png", int64(len(png)), hex.EncodeToString(digest[:]))
+		source, sourceErr := ocr.NewSource(io.NopCloser(bytes.NewReader(png)), "image/png", int64(len(png)), digest)
 		if sourceErr != nil {
-			return "", requests, retries, sourceErr
+			return "", sourceErr
 		}
 		attemptCtx, cancel := context.WithTimeout(ctx, profile.PageTimeout)
 		result, processErr := profile.Processor.Process(attemptCtx, source)
@@ -232,8 +215,8 @@ func (p *Provider) recognizePage(ctx context.Context, operation *providerutil.Op
 		if processErr != nil {
 			metrics = ocr.MetricsFromError(processErr)
 		}
-		requests += max(int64(metrics.Requests), 1)
-		retries += int64(metrics.Retries)
+		stats.requests += max(int64(metrics.Requests), 1)
+		stats.retries += int64(metrics.Retries)
 		if processErr == nil {
 			var parts []string
 			for _, unit := range result.Document.Units {
@@ -242,24 +225,24 @@ func (p *Provider) recognizePage(ctx context.Context, operation *providerutil.Op
 				}
 			}
 			if len(parts) == 0 {
-				return "", requests, retries, errors.New("OCR returned no text")
+				return "", errors.New("OCR returned no text")
 			}
-			return strings.Join(parts, "\n\n"), requests, retries, nil
+			return strings.Join(parts, "\n\n"), nil
 		}
 		err = processErr
 		if checkErr := operation.Check(); checkErr != nil {
-			return "", requests, retries, checkErr
+			return "", checkErr
 		}
 		retryable := ocr.IsRetryable(processErr) || errors.Is(processErr, context.DeadlineExceeded)
 		if !retryable || attempt == ocrAttempts-1 {
-			return "", requests, retries, err
+			return "", err
 		}
-		retries++
+		stats.retries++
 		if waitErr := operation.Wait(profile.RetryDelay); waitErr != nil {
-			return "", requests, retries, waitErr
+			return "", waitErr
 		}
 	}
-	return "", requests, retries, err
+	return "", err
 }
 
 // provenanceArtifact builds the per-page artifact for the receipt and evidence.
@@ -283,8 +266,7 @@ func (p *Provider) provenanceArtifact(entries []pageEntry) (document.RenditionAr
 	if err != nil {
 		return document.RenditionArtifact{}, document.SourceEvidenceArtifactV1{}, fmt.Errorf("encode PDF text evidence: %w", err)
 	}
-	digest := sha256.Sum256(payload)
-	checksum := hex.EncodeToString(digest[:])
+	checksum := providerutil.SHA256Hex(payload)
 	return document.RenditionArtifact{Role: document.EvidenceArtifactStructured, MediaType: "application/json", Payload: payload, SHA256: checksum},
 		document.SourceEvidenceArtifactV1{Pointer: evidencePointer, ProviderID: "pdftext", Role: document.EvidenceArtifactStructured, SHA256: checksum}, nil
 }
