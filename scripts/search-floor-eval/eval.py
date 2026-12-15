@@ -17,7 +17,9 @@ query comes from fixture.json; the script reads no other data.
   * a sweep of `min_similarity` floors over the same queries;
   * the share of hits that carry the raw score of each lane that returned them;
   * requests whose actual mode differs from the requested mode, and the
-    degradation reasons the response gives.
+    degradation reasons the response gives, for document search and for a
+    media-source search, with the index ready and while it rebuilds;
+  * the error text an invalid `min_similarity` gets on the CLI, MCP and HTTP.
 A binary without the floor reports the sweep rows as `unsupported`.
 """
 import argparse, hashlib, http.client, json, math, os, random, re, shutil, subprocess, sys
@@ -218,8 +220,9 @@ class Vault:
     def covered_path(self):
         return os.path.join(self.home, "local-text.covered")
 
-    def search(self, query, mode, profile=PROFILE, floor=None, limit=10):
-        body = {"query": query, "mode": mode, "profile": profile, "limit": limit, "scope": {"kind": "all_live"}}
+    def search(self, query, mode, profile=PROFILE, floor=None, limit=10, **extra):
+        body = {"query": query, "mode": mode, "profile": profile, "limit": limit}
+        body.update(extra or {"scope": {"kind": "all_live"}})
         if floor is not None:
             body["min_similarity"] = floor
         status, raw = self.http("POST", "/api/v1/search", body)
@@ -228,6 +231,17 @@ class Vault:
         except ValueError:
             report = {}
         return status, report
+
+    def version_id(self, name):
+        p = self.cli("document", "stat", "/eval/" + name, "--json")
+        return json.loads(p.stdout)["current_version_id"]
+
+    def media_search(self, query, mode, version_id):
+        """Search one media source selector whose transcript is not ready."""
+        status, raw = self.http("POST", "/api/v1/processing/source-fences/resolve", {"content_version_ids": [version_id]})
+        fence = json.loads(raw)["fence"]
+        source = {"source_id": "eval-source", "source_version_id": "eval-source-version", "content_version_id": version_id}
+        return self.search(query, mode, fence=fence, media_sources=[source])
 
 
 def wait_for(condition, what, timeout=90):
@@ -296,10 +310,12 @@ def mode_row(requested, status, report):
 
 def measure_modes(v, embedder, fixture, query):
     scenarios = {}
+    version = v.version_id(fixture["docs"][0]["name"])
     # Embedded index ready: every request runs as asked.
     ready = {}
     for mode in ("lexical", "semantic", "hybrid"):
         ready[mode] = mode_row(mode, *v.search(query, mode))
+    ready["hybrid (media sources)"] = mode_row("hybrid", *v.media_search(query, "hybrid", version))
     scenarios["index ready"] = ready
     # A profile with no embedding binding: hybrid has no vector lane to run.
     scenarios["profile without embeddings"] = {
@@ -314,10 +330,72 @@ def measure_modes(v, embedder, fixture, query):
     building = {}
     for mode in ("hybrid", "semantic"):
         building[mode] = mode_row(mode, *v.search(query, mode))
+    building["hybrid (media sources)"] = mode_row("hybrid", *v.media_search(query, "hybrid", version))
+    building["auto (media sources)"] = mode_row("auto", *v.media_search(query, "auto", version))
     scenarios["index rebuilding"] = building
     embedder.hold.clear()
     wait_for(lambda: os.path.exists(v.covered_path()), "index rebuild")
     return scenarios
+
+
+class MCP:
+    """Minimal stdio client for `docbank mcp`."""
+
+    def __init__(self, v):
+        self.p = subprocess.Popen([v.bin, "mcp"], env=v.env, stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        self.id = 0
+        self.call("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                 "clientInfo": {"name": "eval", "version": "1"}})
+        self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
+        self.p.stdin.flush()
+
+    def call(self, method, params=None):
+        self.id += 1
+        self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.id, "method": method, "params": params or {}}) + "\n")
+        self.p.stdin.flush()
+        while True:
+            line = self.p.stdout.readline()
+            if not line:
+                raise RuntimeError("mcp closed")
+            message = json.loads(line)
+            if message.get("id") == self.id:
+                return message
+
+    def close(self):
+        self.p.stdin.close()
+        try:
+            self.p.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.p.kill()
+
+
+def measure_floor_errors(v, query, version):
+    """Error text for each invalid min_similarity, per boundary.
+    HTTP cannot carry NaN (JSON has no such number), so it has only the mode case."""
+    cases = [("lexical mode with a floor", "lexical", "0.4"), ("auto mode with a floor", "auto", "0.4"),
+             ("hybrid mode with a NaN floor", "hybrid", "NaN")]
+    out = {}
+    mcp = MCP(v)
+    try:
+        for label, mode, floor in cases:
+            row = {}
+            p = v.cli("search", query, "--mode", mode, "--profile", PROFILE, "--source-version", version,
+                      "--min-similarity", floor)
+            row["cli"] = "exit %d: %s" % (p.returncode, (p.stderr or p.stdout).strip().splitlines()[0][:160])
+            if floor != "NaN":
+                status, report = v.search(query, mode, floor=float(floor))
+                row["http"] = "HTTP %d: %s" % (status, report.get("detail") or report.get("title") or "")[:160]
+                reply = mcp.call("tools/call", {"name": "search_documents", "arguments": {
+                    "query": query, "mode": mode, "profile": PROFILE, "min_similarity": float(floor), "filters": {}}})
+                err = reply.get("error") or {}
+                row["mcp"] = "error %s: %s" % (err.get("code"), err.get("message", "")[:160]) if err else "accepted"
+            else:
+                row["http"] = row["mcp"] = "n/a"
+            out[label] = row
+    finally:
+        mcp.close()
+    return out
 
 
 def measure(binary, fixture):
@@ -343,6 +421,7 @@ def measure(binary, fixture):
                   "documents": len(fixture["docs"])}
         result["quality"] = measure_quality(v, fixture["queries"], limit)
         result["scores"] = measure_scores(v, fixture["queries"], limit)
+        result["floor_errors"] = measure_floor_errors(v, fixture["queries"][0]["text"], v.version_id(fixture["docs"][0]["name"]))
         result["modes"] = measure_modes(v, embedder, fixture, fixture["queries"][0]["text"])
         semantic_rows = result["quality"]["semantic"]
         usable = [r for r in semantic_rows if "unsupported" not in r]
@@ -452,6 +531,13 @@ def cmd_compare(a):
     print(f"\nRequests run: {total}. Actual mode differs: before {differs['before']}, after {differs['after']}.")
     if unreported["before"] or unreported["after"]:
         print(f"Responses without an actual mode: before {unreported['before']}, after {unreported['after']} (not counted above).")
+    print("\n### Error text for an invalid `min_similarity`\n")
+    print("| Case | Boundary | Before | After |")
+    print("| --- | --- | --- | --- |")
+    for case, row in after.get("floor_errors", {}).items():
+        for boundary in ("cli", "mcp", "http"):
+            old = before.get("floor_errors", {}).get(case, {}).get(boundary, "n/a")
+            print(f"| {case} | {boundary.upper()} | {old} | {row[boundary]} |")
     named = lambda r: sum(1 for rows in r["modes"].values() for x in rows.values()
                           if x["status"] == 200 and x["actual"] not in (None, x["requested"]) and x["degradations"])
     print(f"Of those, with a named reason: before {named(before)}, after {named(after)}.")

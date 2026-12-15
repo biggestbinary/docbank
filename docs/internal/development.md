@@ -356,7 +356,9 @@ returns deterministic hash vectors, so it needs no model, network or download.
 - a sweep of floors from 0.05 to 0.5, with the lowest floor that rejects every
   absent query while keeping semantic recall within 0.05 of the unfloored run;
 - the share of hits that carry the raw score of each lane that returned them;
-- requests whose actual mode differs from the requested mode, with the reasons.
+- requests whose actual mode differs from the requested mode, with the reasons;
+- the same for a media-source search, with the index ready and while it rebuilds;
+- the error text an invalid `min_similarity` gets on the CLI, MCP and HTTP.
 
 A binary without the floor reports every swept floor as `HTTP 422`. Run it on
 the base commit and on the branch, then `eval.py compare before.json after.json`
