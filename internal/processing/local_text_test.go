@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/docbank/document"
+	"go.kenn.io/docbank/document/localtext"
 	"go.kenn.io/docbank/document/media/mediatest"
 	"go.kenn.io/docbank/document/plaintext"
 	"go.kenn.io/docbank/internal/config"
@@ -680,7 +681,7 @@ func TestLocalTextPermanentFailureLeavesSweep(t *testing.T) {
 			provider := localTextEmbeddingProvider{descriptor: embeddingWorkerDescriptor(t), values: []float32{1}, embed: func(context.Context) error { calls++; return nil }}
 			fixture, setup := newLocalTextBackfillFixture(t, renderer, provider)
 			if failure == "tokenizer_limit" {
-				plain, err := plaintext.New(plaintext.Profile{MaxDocumentBytes: 16 << 20})
+				plain, err := localtext.New(localtext.Profile{})
 				require.NoError(t, err)
 				cfg, err := config.Default().WithLocalText("")
 				require.NoError(t, err)

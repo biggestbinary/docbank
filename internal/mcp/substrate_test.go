@@ -63,3 +63,11 @@ func TestToolNamesCoverEveryOptionalFamily(t *testing.T) {
 		assert.Contains(t, names, want)
 	}
 }
+
+func TestValidateToolAllowlistRejectsUnknownNames(t *testing.T) {
+	t.Parallel()
+	require.NoError(t, ValidateToolAllowlist(nil))
+	require.NoError(t, ValidateToolAllowlist([]string{"search_documents", "start_processing"}))
+	err := ValidateToolAllowlist([]string{"search_documents", "serch_documents"})
+	require.ErrorContains(t, err, `"serch_documents" is not a Docbank MCP tool`)
+}

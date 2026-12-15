@@ -956,10 +956,7 @@ func (c Config) Validate() error {
 	if err := validateMCPConfig(c); err != nil {
 		return err
 	}
-	if err := validateSubstrate(c.Substrate); err != nil {
-		return err
-	}
-	if err := validateSubstrateWatches(c); err != nil {
+	if err := validateSubstrate(c); err != nil {
 		return err
 	}
 	if err := validateMediaOrigins(c); err != nil {

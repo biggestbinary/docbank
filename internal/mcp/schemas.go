@@ -742,6 +742,7 @@ func searchDocumentsSchemas() (schema, schema) {
 		"semantic_score":     schema{"type": jsonSchemaNumber},
 		"path":               schema{"type": "string", "minLength": 1, "maxLength": maxPathCharacters, "pattern": "^/"},
 		"excerpt":            stringSchema(512),
+		"warnings":           renditionWarningsSchema(),
 		"evidence_ids":       arraySchema(stringSchema(1024), 64),
 	}, "node_id", "content_version_id", "rank", "score", "path", "evidence_ids")
 	output := rootObjectSchema(withPrivateCache(schema{
@@ -842,6 +843,12 @@ func listDocumentVersionsSchemas() (schema, schema) {
 	return input, output
 }
 
+// renditionWarningsSchema describes the stable provenance and confidence tokens
+// of a rendition build, such as converted_format and machine_ocr.
+func renditionWarningsSchema() schema {
+	return arraySchema(schema{"type": "string", "minLength": 1, "maxLength": 63, "pattern": "^[a-z0-9_.-]+$"}, 256)
+}
+
 func readRenditionTextSchemas() (schema, schema) {
 	input := rootObjectSchema(schema{
 		"vault_id":           uuidSchema(),
@@ -858,7 +865,7 @@ func readRenditionTextSchemas() (schema, schema) {
 		"checksum": sha256Schema(), "requested_offset": integerSchema(0, 1<<31-1),
 		"actual_start": integerSchema(0, 1<<31-1), "actual_end": integerSchema(0, 1<<31-1),
 		"next_offset": integerSchema(0, 1<<31-1), "eof": booleanSchema(),
-		"response_bytes": integerSchema(0, maxToolResponseBytes),
+		"response_bytes": integerSchema(0, maxToolResponseBytes), "warnings": renditionWarningsSchema(),
 	}), cacheRequired("vault_id", "node_id", "content_version_id", "attachment_id", "build_id", "profile_fingerprint",
 		"text", "media_type", "checksum", "requested_offset", "actual_start", "actual_end", "next_offset", "eof", "response_bytes")...)
 	return input, output

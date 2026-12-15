@@ -55,6 +55,9 @@ type RenditionTextWindow struct {
 	NextOffset         int    `json:"next_offset" minimum:"0" maximum:"2147483647"`
 	EOF                bool   `json:"eof"`
 	ResponseBytes      int    `json:"response_bytes" minimum:"0" maximum:"1048576"`
+	// Warnings are the build's provenance and confidence tokens, such as
+	// converted_format, machine_ocr and partial_ocr_failure.
+	Warnings []string `json:"warnings,omitzero" maxItems:"256" doc:"Stable provenance and confidence warnings for the rendition build."`
 }
 
 // EvidenceWindowRequest requires exact current/live file and rendition identity.

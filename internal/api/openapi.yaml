@@ -4735,6 +4735,11 @@ components:
         vault_uid:
           format: uuid
           type: string
+        warnings:
+          items:
+            type: string
+          maxItems: 256
+          type: array
       required:
         - vault_uid
         - node_id
@@ -19668,6 +19673,12 @@ components:
         vault_id:
           format: uuid
           type: string
+        warnings:
+          description: Stable provenance and confidence warnings for the rendition build.
+          items:
+            type: string
+          maxItems: 256
+          type: array
       required:
         - vault_id
         - node_id

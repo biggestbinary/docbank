@@ -13,7 +13,7 @@ import (
 )
 
 // officeCases maps each synthetic fixture to its declared media type. The
-// fixtures are built by scripts/office-render-eval/make_fixtures.py and carry
+// fixtures are built by scripts/fork-evals/office-render/make_fixtures.py and carry
 // only the phrase "docbank synthetic <ext> cedar 7319".
 var officeCases = []struct{ id, mediaType string }{
 	{"doc", "application/msword"},

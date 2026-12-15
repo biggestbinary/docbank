@@ -136,6 +136,9 @@ type Result struct {
 	// similarity. Each is nil when its lane did not return the result.
 	LexicalScore  *float64
 	SemanticScore *float64
+	// Warnings are the stable provenance and confidence tokens of the active
+	// rendition (converted_format, machine_ocr, partial_ocr_failure, ...).
+	Warnings      []string
 	Evidence      []EvidenceReference
 	Explanation   []Contribution
 	rerankExcerpt string
