@@ -90,11 +90,22 @@ func startOfficeRuntimeProbe(cfg config.Config, supervisor *jobs.Supervisor, log
 }
 
 // configureLocalTextRendition builds the composite local-text provider. The
-// Office reader attaches only when [office_pdf] pins a LibreOffice; its
-// descriptor then matches the one WithLocalText computed from the same config.
-func configureLocalTextRendition(cfg config.Config) (document.RenditionProvider, error) {
+// Office reader attaches only when [office_pdf] pins a LibreOffice and the
+// profile declares Office formats; its descriptor then matches the one
+// WithLocalText computed from the same config. An earlier identity that the
+// daemon rebuilds only to find consent never renders, so it may declare Office
+// formats without a runtime, or omit them.
+func configureLocalTextRendition(cfg config.Config, configured config.RenditionProfileConfig) (document.RenditionProvider, error) {
+	declared, err := localtext.Descriptor(localtext.Profile{OfficeEnabled: true})
+	if err != nil {
+		return nil, err
+	}
 	profile := localtext.Profile{}
-	if cfg.OfficePDF != nil {
+	switch {
+	case configured.DescriptorFingerprint != declared.Fingerprint:
+	case cfg.OfficePDF == nil:
+		profile.OfficeEnabled = true
+	default:
 		runtime, err := officeRuntimeFor(*cfg.OfficePDF)
 		if err != nil {
 			return nil, err

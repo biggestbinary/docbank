@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -98,4 +99,45 @@ func TestLocalTextNomicFingerprint(t *testing.T) {
 	_, fingerprints, err := document.CanonicalProfile(profile.Document)
 	require.NoError(t, err)
 	require.Equal(t, "402b15fcfdce26f18fa910e1b08c49ca8e22df4f10ba82d79d6ef74010ad370f", fingerprints.Profile)
+}
+
+// TestLocalTextIdentities pins the built-in recipe identities that earlier
+// releases granted consent against. Consent binds to the exact profile
+// fingerprint, so these values must never drift.
+func TestLocalTextIdentities(t *testing.T) {
+	fingerprint := func(t *testing.T, model string, identity LocalTextIdentity) string {
+		t.Helper()
+		cfg := mustIdentity(t, model, identity)
+		profile, err := cfg.ProcessingProfile(LocalTextProfile)
+		require.NoError(t, err)
+		_, fingerprints, err := document.CanonicalProfile(profile.Document)
+		require.NoError(t, err)
+		return fingerprints.Profile
+	}
+	legacy := LocalTextIdentity{Legacy: true}
+	require.Equal(t, "d1f826046b2db49311c21df0b54e24d11d51116250749ab71c89c49aa84c86ff", fingerprint(t, embedlocal.TextModel, legacy))
+	require.Equal(t, "646ab62dcf8c84e2f475ca24280f30150c08050121bfd2be0478a942c2ed1caf", fingerprint(t, embedlocal.Granite30MModel, legacy))
+	require.Equal(t, "402b15fcfdce26f18fa910e1b08c49ca8e22df4f10ba82d79d6ef74010ad370f", fingerprint(t, embedlocal.TextModel, LocalTextIdentity{}))
+	require.NotEqual(t, fingerprint(t, embedlocal.TextModel, LocalTextIdentity{}), fingerprint(t, embedlocal.TextModel, LocalTextIdentity{Office: true}))
+
+	// WithLocalText follows the vault's [office_pdf] setting.
+	plain, err := Default().WithLocalText(embedlocal.TextModel)
+	require.NoError(t, err)
+	withOffice := Default()
+	withOffice.OfficePDF = &OfficePDFConfig{LibreOffice: "/opt/office/soffice.bin", LibreOfficeSHA256: strings.Repeat("a", 64)}
+	office, err := withOffice.WithLocalText(embedlocal.TextModel)
+	require.NoError(t, err)
+	require.Equal(t, plain.RenditionProfiles[LocalTextProfile].DescriptorFingerprint,
+		mustIdentity(t, embedlocal.TextModel, LocalTextIdentity{}).RenditionProfiles[LocalTextProfile].DescriptorFingerprint)
+	require.Equal(t, office.RenditionProfiles[LocalTextProfile].DescriptorFingerprint,
+		mustIdentity(t, embedlocal.TextModel, LocalTextIdentity{Office: true}).RenditionProfiles[LocalTextProfile].DescriptorFingerprint)
+}
+
+func mustIdentity(t *testing.T, model string, identity LocalTextIdentity) Config {
+	t.Helper()
+	cfg, err := Default().WithLocalText(model)
+	require.NoError(t, err)
+	cfg, err = cfg.WithLocalTextRendition(identity)
+	require.NoError(t, err)
+	return cfg
 }

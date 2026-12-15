@@ -88,8 +88,11 @@ type LocalTextPlan struct {
 // LocalTextSetup builds a private service for the reviewed profile. Activation
 // happens on daemon restart, so all consumers keep one effective identity.
 type LocalTextSetup struct {
-	Service       *Service
-	Previous      *Service
+	Service *Service
+	// Previous holds the same profile under each earlier rendition identity. A
+	// grant on any of them carries over, because consent binds to the exact
+	// profile fingerprint and an upgrade can change it.
+	Previous      []*Service
 	Candidate     func(mode, name string) (*Service, error)
 	Selected      string
 	Startup       func(context.Context, bool, string) error
@@ -631,17 +634,24 @@ func (setup *LocalTextSetup) listTargets(ctx context.Context, after string, limi
 // inheritedConsent checks whether every operation is active or every operation
 // is undecided and the vault has no revocation fence.
 func (setup *LocalTextSetup) inheritedConsent(ctx context.Context) (bool, bool, error) {
+	eligible, undecided, _, err := setup.inheritedConsentFrom(ctx)
+	return eligible, undecided, err
+}
+
+// inheritedConsentFrom is inheritedConsent that also names the earlier service
+// whose active grants carry over, when one does.
+func (setup *LocalTextSetup) inheritedConsentFrom(ctx context.Context) (bool, bool, *Service, error) {
 	service := setup.Service
 	profile, ok := service.profiles[setup.Selected]
 	if !ok {
-		return false, false, ErrProfileNotConfigured
+		return false, false, nil, ErrProfileNotConfigured
 	}
 	required, active := 0, 0
 	for _, request := range service.profileConsentRequests(profile) {
 		_, err := service.catalog.AuthorizeProviderOperation(ctx, request)
 		state, err := processingConsentState(err)
 		if err != nil {
-			return false, false, err
+			return false, false, nil, err
 		}
 		switch state {
 		case "required":
@@ -649,40 +659,83 @@ func (setup *LocalTextSetup) inheritedConsent(ctx context.Context) (bool, bool, 
 		case "active":
 			active++
 		default:
-			return false, false, nil
+			return false, false, nil, nil
 		}
 	}
 	if active != 0 {
-		return required == 0, false, nil
+		return required == 0, false, nil, nil
 	}
-	if setup.Previous != nil {
-		previous := setup.Previous
+	source, decided, err := setup.earlierConsent(ctx)
+	if err != nil || source != nil {
+		return err == nil, err == nil, source, err
+	}
+	if decided {
+		return false, false, nil, nil
+	}
+	revoked, err := service.catalog.HasConsentRevocation(ctx, service.principal, service.scope)
+	return !revoked && err == nil, required != 0, nil, err
+}
+
+// earlierConsent returns the first earlier identity with every operation
+// active. Without one, decided reports an earlier identity whose consent is
+// expired, revoked or partial, which blocks a fresh grant.
+func (setup *LocalTextSetup) earlierConsent(ctx context.Context) (source *Service, decided bool, err error) {
+	for _, previous := range setup.Previous {
 		profile, ok := previous.profiles[setup.Selected]
 		if !ok {
-			return false, false, ErrProfileNotConfigured
+			return nil, false, ErrProfileNotConfigured
 		}
-		oldActive, oldRequired := 0, 0
+		active, required, other := 0, 0, 0
 		for _, request := range previous.profileConsentRequests(profile) {
 			_, err := previous.catalog.AuthorizeProviderOperation(ctx, request)
 			state, err := processingConsentState(err)
 			if err != nil {
-				return false, false, err
+				return nil, false, err
 			}
 			switch state {
 			case "active":
-				oldActive++
+				active++
 			case "required":
-				oldRequired++
+				required++
 			default:
-				return false, false, nil
+				other++
 			}
 		}
-		if oldActive != 0 {
-			return oldRequired == 0, oldRequired == 0, nil
+		switch {
+		case other == 0 && required == 0 && active != 0:
+			return previous, false, nil
+		case active != 0 || other != 0:
+			decided = true
 		}
 	}
-	revoked, err := service.catalog.HasConsentRevocation(ctx, service.principal, service.scope)
-	return !revoked && err == nil, required != 0, err
+	return nil, decided, nil
+}
+
+// CarryConsent copies an earlier identity's active consent to this profile when
+// the profile holds none. It never grants consent nobody gave, so a saved
+// selection keeps the approval it already had and no more.
+func (setup *LocalTextSetup) CarryConsent(ctx context.Context) (bool, error) {
+	if len(setup.Previous) == 0 {
+		return false, nil
+	}
+	carried := false
+	err := setup.Service.gate.MutateContext(ctx, func() error {
+		profile, ok := setup.Service.profiles[setup.Selected]
+		if !ok {
+			return ErrProfileNotConfigured
+		}
+		if active, err := setup.Service.ProfileConsentActive(ctx, setup.Selected); err != nil || active {
+			return err
+		}
+		source, _, err := setup.earlierConsent(ctx)
+		if err != nil || source == nil {
+			return err
+		}
+		old := source.profiles[setup.Selected]
+		carried, err = setup.Service.catalog.GrantInheritedConsentSet(ctx, source.profileConsentRequests(old), setup.Service.profileConsentGrants(profile, nil))
+		return err
+	})
+	return carried, err
 }
 
 // InheritedConsentEligible reports whether the setup holds consent or can still carry it over.
@@ -734,15 +787,14 @@ func (setup *LocalTextSetup) InitializeInherited(ctx context.Context, managed bo
 	}
 	active := false
 	err = setup.Service.gate.MutateContext(ctx, func() error {
-		eligible, undecided, err := setup.inheritedConsent(ctx)
+		eligible, undecided, source, err := setup.inheritedConsentFrom(ctx)
 		if err != nil || !eligible {
 			return err
 		}
 		if undecided {
 			grants := setup.Service.profileConsentGrants(setup.Service.profiles[setup.Selected], nil)
-			if setup.Previous != nil {
-				old := setup.Previous
-				active, err = setup.Service.catalog.GrantInheritedConsentSet(ctx, old.profileConsentRequests(old.profiles[setup.Selected]), grants)
+			if source != nil {
+				active, err = setup.Service.catalog.GrantInheritedConsentSet(ctx, source.profileConsentRequests(source.profiles[setup.Selected]), grants)
 			} else {
 				active, err = setup.Service.catalog.GrantConsentSetIfUndecided(ctx, grants)
 			}

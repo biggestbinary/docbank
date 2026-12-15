@@ -853,7 +853,9 @@ func TestLocalTextInheritedConsent(t *testing.T) {
 				}
 				return nil
 			}}
-			setup.Previous = previous
+			if previous != nil {
+				setup.Previous = []*Service{previous}
+			}
 			if tc.name == "revoked after grant" {
 				require.NoError(t, service.grantProfileConsent(t.Context(), service.profiles["inherited"], nil))
 			}

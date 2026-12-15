@@ -185,7 +185,7 @@ func configureRenditionProviders(cfg config.Config) (
 		case renderpdf.AdapterContract:
 			provider, err = configureOfficeRendition(cfg, configured)
 		case localtext.AdapterContract:
-			provider, err = configureLocalTextRendition(cfg)
+			provider, err = configureLocalTextRendition(cfg, configured)
 		case epubRenditionAdapter:
 			provider, err = epub.New(epub.Profile{MaxDocumentBytes: configured.MaxDocumentBytes, MaxUnits: int64(configured.MaxUnits)})
 		case mhtmlRenditionAdapter:

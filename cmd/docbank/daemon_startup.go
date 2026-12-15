@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/kit/embedlocal"
 	"go.kenn.io/kit/telemetry/posthog"
 
+	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/internal/api"
 	"go.kenn.io/docbank/internal/blob"
 	"go.kenn.io/docbank/internal/config"
@@ -325,6 +326,7 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 	saved := !inherited && err == nil && choice.Profile == config.LocalTextProfile && choice.Targets == nil
 	inherited = inherited || saved
 	baseConfig := cfg
+	savedTargets := choice.Targets
 	candidateProfiles := func(mode, name, model string) (map[string]processing.ProfileConfig, config.Config, error) {
 		candidate, err := localTextCandidate(baseConfig, mode, name, model)
 		if err != nil {
@@ -459,19 +461,73 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 			return nil
 		},
 	}
+	// An upgrade can change the built-in recipe's fingerprint, and consent binds to
+	// the exact fingerprint. Rebuild each earlier identity so its grants carry over.
+	var earlierLocalText []*processing.Service
+	earlierLocalTextFor := func(base func(model string) (config.Config, error), models ...string) error {
+		configs, err := earlierLocalTextConfigs(base, models...)
+		if err != nil {
+			return fmt.Errorf("configuring previous local text profile: %w", err)
+		}
+		current := ""
+		for _, profile := range processingService.Profiles() {
+			if profile.Name == config.LocalTextProfile {
+				current = profile.Fingerprint
+			}
+		}
+		seen := map[string]bool{current: true}
+		for _, candidate := range configs {
+			bundle, err := configureEmbeddingRuntimeBundle(candidate)
+			if err != nil {
+				return fmt.Errorf("configuring previous local text profile: %w", err)
+			}
+			previousProfiles, err := executableProcessingProfiles(candidate, bundle)
+			if err != nil {
+				return fmt.Errorf("configuring previous local text profile: %w", err)
+			}
+			// Skip an identity that matches the running one or an earlier one.
+			earlier, ok := previousProfiles[config.LocalTextProfile]
+			if !ok {
+				continue
+			}
+			_, fingerprints, err := document.CanonicalProfile(earlier.Profile)
+			if err != nil {
+				return fmt.Errorf("configuring previous local text profile: %w", err)
+			}
+			if seen[fingerprints.Profile] {
+				continue
+			}
+			seen[fingerprints.Profile] = true
+			previous, err := processing.NewService(sigCtx, processing.ServiceConfig{Catalog: s, Blobs: blobs, Gate: operationGate, Profiles: previousProfiles,
+				EmbeddingHoldsFrom: processingService, MediaMaxBytes: cfg.Media.MaxSourceBytes,
+				Principal: "daemon:operator", Scope: "document-processing", SpoolDirectory: layout.BlobTmpDir(), Lifecycle: sigCtx})
+			if err != nil {
+				return fmt.Errorf("configuring previous local text service: %w", err)
+			}
+			earlierLocalText = append(earlierLocalText, previous)
+			addCleanup(func(context.Context) { previous.Stop() })
+		}
+		return nil
+	}
 	if inherited && !inheritedServer && choice.Profile == config.LocalTextProfile {
-		previousProfiles, _, err := candidateProfiles(choice.Server, choice.Profile, embedlocal.TextModel)
-		if err != nil {
-			return nil, fmt.Errorf("configuring previous local text profile: %w", err)
+		if err := earlierLocalTextFor(func(model string) (config.Config, error) {
+			return localTextCandidate(baseConfig, choice.Server, config.LocalTextProfile, model)
+		}, embedlocal.TextModel, embedlocal.Granite30MModel); err != nil {
+			return nil, err
 		}
-		previous, err := processing.NewService(sigCtx, processing.ServiceConfig{Catalog: s, Blobs: blobs, Gate: operationGate, Profiles: previousProfiles,
-			EmbeddingHoldsFrom: processingService, MediaMaxBytes: cfg.Media.MaxSourceBytes,
-			Principal: "daemon:operator", Scope: "document-processing", SpoolDirectory: layout.BlobTmpDir(), Lifecycle: sigCtx})
-		if err != nil {
-			return nil, fmt.Errorf("configuring previous local text service: %w", err)
+		localText.Previous = earlierLocalText
+	}
+	if selection, ok := savedTargets[config.LocalTextProfile]; ok && (inheritedServer && choice.Profile == config.LocalTextProfile || slices.Contains(selectedProfiles, config.LocalTextProfile)) {
+		target := processing.LocalTextTarget{EmbeddingServer: selection.Target.Server, EmbeddingModel: selection.Target.Model, EmbeddingDimensions: selection.Target.Dimensions}
+		if err := earlierLocalTextFor(func(string) (config.Config, error) {
+			candidate, _, err := localTextServerCandidateWithRetainedMedia(baseConfig, config.LocalTextConfig{Targets: savedTargets}, target, config.LocalTextProfile)
+			return candidate, err
+		}, ""); err != nil {
+			return nil, err
 		}
-		localText.Previous = previous
-		addCleanup(func(context.Context) { previous.Stop() })
+		if inheritedServer {
+			localText.Previous = earlierLocalText
+		}
 	}
 	localText.Candidate = func(mode, name string) (*processing.Service, error) {
 		profiles, _, err := candidateProfiles(mode, name, embedlocal.Granite30MModel)
@@ -500,7 +556,15 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 	}
 	lanes := []*processing.LocalTextSetup{localText}
 	for _, name := range selectedProfiles {
-		lanes = append(lanes, &processing.LocalTextSetup{Service: processingService, Selected: name, ActivityBegin: tracker.Begin, ActivityEnd: tracker.End})
+		lane := &processing.LocalTextSetup{Service: processingService, Selected: name, ActivityBegin: tracker.Begin, ActivityEnd: tracker.End}
+		if name == config.LocalTextProfile {
+			lane.Previous = earlierLocalText
+			// Carry saved approval across the fingerprint change before any request reads it.
+			if _, err := lane.CarryConsent(sigCtx); err != nil {
+				return nil, fmt.Errorf("carrying local text consent: %w", err)
+			}
+		}
+		lanes = append(lanes, lane)
 	}
 	pdfText := &processing.PDFTextRunner{Service: processingService}
 	if err := pdfText.Initialize(sigCtx); err != nil {
