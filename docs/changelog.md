@@ -14,6 +14,14 @@ later are within the
 
 ### New features
 
+- Extract text from web archives locally. Docbank now detects RFC 2557 archives
+  (`.mhtml`, `.mht`, `multipart/related`) and Confluence "Export to Word" `.doc`
+  files that hold one by their content, not their extension, and the new
+  `docbank-mhtml-rendition/v1` adapter keeps their visible text without ever
+  fetching an external resource. A `.doc` file with the compound-file signature
+  is still treated as a Word document. Media inspection also bounds the parts
+  and decoded size of `message/rfc822` sources.
+
 - Processing search results report the raw score of each lane that returned
   them (`lexical_score` for keyword relevance and `semantic_score` for vector
   similarity) beside the fused score. The new `min_similarity` option

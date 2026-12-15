@@ -1107,7 +1107,11 @@ useful:
   EPUB packages while keeping source locations. Its plan reports `local_process`
   and the `in-process` destination before consent; see
   [local EPUB extraction](../document-understanding.md#extract-epub-locally) for
-  limits and counting rules. The `docbank-pdftext-rendition/v1` adapter reads
+  limits and counting rules. The `docbank-mhtml-rendition/v1` adapter extracts
+  the text of `.mhtml`, `.mht` and Confluence `.doc` web archives locally and
+  never fetches an external resource; see
+  [local web archive extraction](../document-understanding.md#extract-web-archives-locally).
+  The `docbank-pdftext-rendition/v1` adapter reads
   existing PDF text locally and records exact page omissions for pages with no
   text layer. An image-only PDF completes with those omissions and an empty text
   body. See
