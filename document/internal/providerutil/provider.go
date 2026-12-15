@@ -297,6 +297,7 @@ type Receipt struct {
 	StartedAt     time.Time
 	CompletedAt   time.Time
 	Warnings      []string
+	Conversion    *document.RenditionConversionV1
 	Usage         document.RenditionUsage
 	RetryDelay    time.Duration
 }
@@ -319,6 +320,7 @@ func NewReceipt(provider Provider, input Receipt) (document.RenditionReceipt, er
 		StartedAt:                   input.StartedAt.UTC().Format(TimestampForm),
 		CompletedAt:                 input.CompletedAt.UTC().Format(TimestampForm),
 		Warnings:                    input.Warnings,
+		Conversion:                  input.Conversion,
 		Usage:                       input.Usage,
 		RetryDelayMillis:            input.RetryDelay.Milliseconds(),
 	}, nil

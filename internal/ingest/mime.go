@@ -154,6 +154,11 @@ func closedMIMERefinement(
 		if detected.Is("application/zip") {
 			return "application/epub+zip"
 		}
+	case ".docm":
+		// Content sniffing types a macro-enabled package as plain DOCX.
+		if detected.Is("application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
+			return "application/vnd.ms-word.document.macroenabled.12"
+		}
 	case ".mka":
 		if detected.Is("video/x-matroska") {
 			return "audio/x-matroska"

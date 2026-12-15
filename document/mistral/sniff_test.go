@@ -37,6 +37,17 @@ func TestDetectFormatRecognizesBoundedDocumentFamilies(t *testing.T) {
 		"mimetype": "application/epub+zip", "META-INF/container.xml": "<container/>",
 	})
 	compound := compoundDocument(t, "WordDocument")
+	docm := documentZIP(t, map[string]string{
+		ooxmlContentTypesName: docxContentTypes("application/vnd.ms-word.document.macroEnabled.main+xml"), "word/document.xml": "<document/>",
+	})
+	odp := documentZIP(t, map[string]string{
+		"mimetype": "application/vnd.oasis.opendocument.presentation", "META-INF/manifest.xml": "<manifest/>",
+	})
+	vsdx := documentZIP(t, map[string]string{
+		ooxmlContentTypesName: `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+			`<Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/></Types>`,
+		"visio/document.xml": "<VisioDocument/>",
+	})
 
 	tests := []struct {
 		name      string
@@ -49,6 +60,10 @@ func TestDetectFormatRecognizesBoundedDocumentFamilies(t *testing.T) {
 		{name: "DOCX", content: docx, mediaType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", wantID: "docx"},
 		{name: "EPUB", content: epub, mediaType: "application/epub+zip", wantID: "epub"},
 		{name: "legacy DOC", content: compound, mediaType: "application/msword", wantID: "doc"},
+		{name: "legacy Visio", content: compoundDocument(t, "VisioDocument"), mediaType: "application/vnd.visio", wantID: "vsd"},
+		{name: "DOCM", content: docm, mediaType: "application/vnd.ms-word.document.macroenabled.12", wantID: "docm"},
+		{name: "ODP", content: odp, mediaType: "application/vnd.oasis.opendocument.presentation", wantID: "odp"},
+		{name: "VSDX", content: vsdx, mediaType: "application/vnd.ms-visio.drawing.main+xml", wantID: "vsdx"},
 		{name: "CSV", content: []byte("name,value\nalpha,42\n"), mediaType: "text/csv", wantID: "csv"},
 		{name: "JSON", content: []byte(`{"alpha":42}`), mediaType: "application/json", wantID: "json"},
 		{name: "JSONL", content: []byte("{\"alpha\":1}\n{\"alpha\":2}\n"), mediaType: "application/x-ndjson", wantID: "jsonl"},
@@ -150,8 +165,9 @@ func TestDetectFormatRejectsMismatchUnsafeZIPAndAmbiguousCompound(t *testing.T) 
 		ooxmlContentTypesName: docxContentTypes("application/vnd.ms-word.document.macroEnabled.main+xml"),
 		"word/document.xml":   "<document/>",
 	})
+	// A macro-enabled package is its own format. Declaring it as plain DOCX is a mismatch.
 	_, err = DetectFormat(bytes.NewReader(macroEnabled), int64(len(macroEnabled)), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
-	require.ErrorContains(err, "not a supported document format")
+	require.ErrorContains(err, "not declared")
 
 	wrongNamespace := documentZIP(t, map[string]string{
 		ooxmlContentTypesName: `<Types xmlns="urn:unrelated"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
