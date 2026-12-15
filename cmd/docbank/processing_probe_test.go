@@ -69,7 +69,7 @@ func TestRunMistralProbePublishesManifestWithoutReplacingExistingFile(t *testing
 	require.Len(t, fingerprints, 2)
 	configured.DescriptorFingerprint, configured.DisclosureFingerprint = fingerprints[0][2], fingerprints[1][2]
 	cfg.RenditionProfiles["documents"] = configured
-	providers, _, err := configureRenditionProviders(cfg)
+	providers, _, err := configureRenditionProviders(cfg, nil)
 	require.NoError(t, err)
 	require.Contains(t, providers, "documents")
 

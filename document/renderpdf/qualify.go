@@ -42,11 +42,11 @@ type Runtime struct {
 	policy atomic.Pointer[Policy]
 }
 
-// Status values a daemon reports for the runtime.
-const (
-	StatusQualified    = "qualified"
-	StatusUnconfigured = "unconfigured"
-)
+var errExecutablePath = errors.New("render PDF executable must be an absolute clean path")
+
+func validExecutablePath(path string) bool {
+	return filepath.IsAbs(path) && filepath.Clean(path) == path
+}
 
 // ValidateRuntime checks everything that does not require converting a
 // document: the platform, the pinned executable, the discovered runtime
@@ -56,8 +56,8 @@ func ValidateRuntime(config RuntimeConfig) (Policy, error) {
 	if runtime.GOOS != "linux" && config.Runner == nil {
 		return Policy{}, fmt.Errorf("%w: the sandboxed office renderer needs Linux", ErrUnavailable)
 	}
-	if !filepath.IsAbs(config.Executable) || filepath.Clean(config.Executable) != config.Executable {
-		return Policy{}, errors.New("render PDF executable must be an absolute clean path")
+	if !validExecutablePath(config.Executable) {
+		return Policy{}, errExecutablePath
 	}
 	pin := config.ExecutableSHA256
 	if pin == "" {
@@ -93,31 +93,14 @@ func ValidateRuntime(config RuntimeConfig) (Policy, error) {
 
 // NewRuntime records config without touching the host.
 func NewRuntime(config RuntimeConfig) (*Runtime, error) {
-	if !filepath.IsAbs(config.Executable) || filepath.Clean(config.Executable) != config.Executable {
-		return nil, errors.New("render PDF executable must be an absolute clean path")
+	if !validExecutablePath(config.Executable) {
+		return nil, errExecutablePath
 	}
 	return &Runtime{config: config}, nil
 }
 
 // Qualified reports whether Qualify has succeeded.
 func (r *Runtime) Qualified() bool { return r != nil && r.policy.Load() != nil }
-
-// Status is StatusQualified once Qualify has succeeded, else StatusUnconfigured.
-func (r *Runtime) Status() string {
-	if r.Qualified() {
-		return StatusQualified
-	}
-	return StatusUnconfigured
-}
-
-// Policy returns the qualified conversion policy. The zero Policy means the
-// runtime is not qualified.
-func (r *Runtime) Policy() Policy {
-	if policy := r.policy.Load(); policy != nil {
-		return *policy
-	}
-	return Policy{}
-}
 
 // Qualify validates the installation, then proves the sandbox can run
 // LibreOffice by converting a trusted DOCX to a counted PDF. A failure leaves

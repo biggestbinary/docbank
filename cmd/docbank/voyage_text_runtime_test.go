@@ -21,7 +21,7 @@ func TestConfigureVoyageRetainedTextRuntime(t *testing.T) {
 	assert.True(t, descriptor.SupportsTextQuery)
 	assert.Equal(t, profile.DescriptorFingerprint, descriptor.Fingerprint)
 
-	profiles, err := executableProcessingProfiles(cfg, bundle)
+	profiles, err := executableProcessingProfiles(cfg, bundle, nil)
 	require.NoError(t, err)
 	require.Contains(t, profiles, "private-text", "a configured Voyage text binding must produce an executable processing profile")
 	configured := profiles["private-text"]
