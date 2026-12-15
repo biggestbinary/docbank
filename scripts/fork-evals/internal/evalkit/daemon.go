@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -47,7 +48,11 @@ func Binary(t *testing.T) string {
 	if bin := os.Getenv(EnvBin); bin != "" {
 		return bin
 	}
-	bin := filepath.Join(t.TempDir(), "docbank")
+	name := "docbank"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	bin := filepath.Join(t.TempDir(), name)
 	cmd := exec.CommandContext(t.Context(), "go", "build", "-tags", "fts5", "-o", bin, "go.kenn.io/docbank/cmd/docbank")
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "build docbank: %s", out)

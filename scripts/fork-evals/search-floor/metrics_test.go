@@ -49,12 +49,40 @@ func TestSynonymsShareOneDirection(t *testing.T) {
 	assert.Equal(t, e.vector("search_query: darutub"), e.vector("sokagat"))
 }
 
-func TestRefusalsPassOnlyForALegacyBinaryRejectingAFloor(t *testing.T) {
-	floorRefused := map[string][]qualityRow{"semantic": {{}, {floor: new(0.1), unsupported: 422}}}
-	serverError := map[string][]qualityRow{"semantic": {{}, {floor: new(0.1), unsupported: 500}}}
+func TestOnlyALegacyBinaryMayRejectAFloor(t *testing.T) {
 	t.Setenv("EVAL_BIN", "/legacy/docbank")
-	require.NoError(t, unexpectedRefusal(floorRefused))
-	require.Error(t, unexpectedRefusal(serverError), "an unexpected HTTP failure fails even for a legacy binary")
+	assert.True(t, legacyFloorRejection(new(0.1), 422), "a legacy binary may refuse a floor it predates")
+	assert.False(t, legacyFloorRejection(new(0.1), 500), "an unexpected HTTP failure is never a rejection")
+	assert.False(t, legacyFloorRejection(nil, 422), "a request without a floor is never a floor rejection")
 	t.Setenv("EVAL_BIN", "")
-	require.Error(t, unexpectedRefusal(floorRefused), "the checkout under test must accept every floor")
+	assert.False(t, legacyFloorRejection(new(0.1), 422), "the checkout under test must accept every floor")
+}
+
+func TestCheckModesFlagsWrongActualModeAndMissingDegradation(t *testing.T) {
+	good := func() []modeOutcome {
+		return []modeOutcome{
+			{"index ready", "lexical", 200, report{ActualMode: "lexical"}},
+			{"index ready", "semantic", 200, report{ActualMode: "semantic"}},
+			{"index ready", "hybrid", 200, report{ActualMode: "hybrid"}},
+			{"profile without embeddings", "hybrid", 422, report{Code: "semantic_unavailable"}},
+			{"index rebuilding", "hybrid", 200, report{ActualMode: "lexical", Degradations: []string{"semantic_index_building"}}},
+			{"index rebuilding", "semantic", 422, report{Code: "semantic_unavailable"}},
+		}
+	}
+	require.NoError(t, checkModes(good(), true))
+
+	wrong := good()
+	wrong[1].rep.ActualMode = "lexical"
+	require.Error(t, checkModes(wrong, true))
+
+	server := good()
+	server[0].status = 500
+	require.Error(t, checkModes(server, false))
+
+	unnamed := good()
+	unnamed[4].rep.Degradations = nil
+	require.Error(t, checkModes(unnamed, true), "the floor-era binary must name the degradation")
+	require.NoError(t, checkModes(unnamed, false), "a legacy binary names none")
+
+	require.Error(t, checkModes(good()[:5], true), "every scenario must be measured")
 }

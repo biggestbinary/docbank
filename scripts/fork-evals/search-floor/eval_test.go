@@ -120,18 +120,24 @@ type vault struct {
 	embedder *embedder
 }
 
-func (v *vault) search(ctx context.Context, query, mode, profileName string, floor *float64, limit int) (int, report) {
+// search sends one search request. It returns an error for a transport or read
+// failure, and for a 200 answer that is not a decodable report. A non-200 answer
+// is returned as its status with the problem body's code, for the caller to judge.
+func (v *vault) search(ctx context.Context, query, mode, profileName string, floor *float64, limit int) (int, report, error) {
 	body := map[string]any{"query": query, "mode": mode, "profile": profileName, "limit": limit,
 		"scope": map[string]any{"kind": "all_live"}}
 	if floor != nil {
 		body["min_similarity"] = *floor
 	}
 	status, raw, err := v.d.HTTP(ctx, http.MethodPost, "/api/v1/search", body, nil)
-	var out report
-	if err != nil || json.Unmarshal([]byte(raw), &out) != nil {
-		return status, report{}
+	if err != nil {
+		return 0, report{}, fmt.Errorf("search %s %q: %w", mode, query, err)
 	}
-	return status, out
+	var out report
+	if decodeErr := json.Unmarshal([]byte(raw), &out); decodeErr != nil && status == http.StatusOK {
+		return status, report{}, fmt.Errorf("search %s %q: decode report: %w", mode, query, decodeErr)
+	}
+	return status, out, nil
 }
 
 func (v *vault) coveredPath() string { return filepath.Join(v.d.Home, "local-text.covered") }
@@ -160,35 +166,32 @@ func TestEval(t *testing.T) {
 	}
 
 	result := evalkit.NewResult()
+	// Every binary this eval measures, legacy or not, must set up: the pre-floor
+	// binary the comparison uses runs `processing local` the same way.
 	setup, err := d.CLI(ctx, "processing", "local", "--server", "local")
-	// The checkout under test must set up. A supplied legacy binary may not,
-	// and then it measures nothing here.
-	if err != nil && evalkit.Legacy() {
-		result.Group("setup")["supported"] = 0
-		result.AddSample("setup", map[string]string{"error": firstLine(setup)})
-		result.Report(t)
-		return
-	}
-	require.NoError(t, err, setup)
+	require.NoError(t, err, firstLine(setup))
 	require.NoError(t, d.Refresh(ctx))
 	readyCtx, readyCancel := context.WithTimeout(ctx, readyTimeout)
 	defer readyCancel()
 	require.NoError(t, evalkit.WaitFor(readyCtx, "index build", v.covered))
 	require.NoError(t, evalkit.WaitFor(readyCtx, "semantic results", func() bool {
-		status, r := v.search(ctx, f.Queries[0].Text, "semantic", profile, nil, f.Limit)
-		return status == http.StatusOK && len(r.Results) > 0
+		status, r, err := v.search(ctx, f.Queries[0].Text, "semantic", profile, nil, f.Limit)
+		return err == nil && status == http.StatusOK && len(r.Results) > 0
 	}))
 	result.Group("setup")["supported"] = 1
 	result.Group("setup")["documents"] = float64(len(f.Docs))
 
 	rows := measureQuality(ctx, t, v, f, result)
-	require.NoError(t, unexpectedRefusal(rows))
-	measureModes(ctx, t, v, f, result)
+	floorSupported := !slices.ContainsFunc(rows["semantic"], func(row qualityRow) bool { return row.refused })
+	modeOutcomes := measureModes(ctx, t, v, f, result)
 	result.Report(t)
 
-	// A binary that predates the floor cannot meet these checks; its run is
-	// the "before" side of the comparison.
-	if slices.ContainsFunc(rows["semantic"], func(row qualityRow) bool { return row.unsupported != 0 }) {
+	// The reported mode is checked for every binary; only the named degradation
+	// reason needs the floor-era binary.
+	require.NoError(t, checkModes(modeOutcomes, floorSupported))
+	// A legacy binary that predates the floor stops here: it is the "before"
+	// side of the comparison and meets none of the checks below.
+	if !floorSupported {
 		return
 	}
 	for _, mode := range modes {
@@ -196,9 +199,9 @@ func TestEval(t *testing.T) {
 		require.InDelta(t, g["lexical_returned"], g["lexical_with_score"], 0, "%s: every lexical hit carries its score", mode)
 		require.InDelta(t, g["semantic_returned"], g["semantic_with_score"], 0, "%s: every semantic hit carries its score", mode)
 	}
-	if floor, ok := chooseFloor(rows["semantic"]); ok {
-		require.InDelta(t, 1, rowAt(rows["hybrid"], floor).absent, 0, "the chosen floor rejects every absent query in hybrid mode")
-	}
+	floor, ok := chooseFloor(rows["semantic"])
+	require.True(t, ok, "some floor must reject every absent query and keep semantic recall")
+	require.InDelta(t, 1, rowAt(rows["hybrid"], floor).absent, 0, "the chosen floor rejects every absent query in hybrid mode")
 }
 
 // registerEmbedder tells the scratch daemon where the stand-in embedding
@@ -217,7 +220,8 @@ func registerEmbedder(t *testing.T, d *evalkit.Daemon, addr string) {
 // qualityRow is one system's measurement: a mode at a floor.
 type qualityRow struct {
 	floor       *float64
-	unsupported int // HTTP status of a refused floor, 0 when supported
+	refused     bool // a legacy binary refused the floor
+	status      int  // the refusing HTTP status
 	absent      float64
 	recall, mrr float64
 }
@@ -230,7 +234,7 @@ type runner struct {
 	f       fixture
 	systems map[string]system
 	absent  map[string][][]string // system ID -> names returned per absent query
-	refused map[string]int        // system ID -> HTTP status that was not 200
+	refused map[string]int        // system ID -> HTTP status of a legacy binary's floor rejection
 	scores  map[string]*scorePresence
 }
 
@@ -239,32 +243,53 @@ type system struct {
 	floor *float64
 }
 
+// Search runs one query. It fails on a transport or decode error and on any
+// non-200 answer, except that a supplied legacy binary may reject a floor it
+// predates with HTTP 422; that marks the system refused and returns no hits.
 func (r *runner) Search(_ context.Context, sys embeddingeval.System, _ embeddingeval.Corpus, query embeddingeval.Query) (embeddingeval.SearchResult, error) {
-	s := r.systems[sys.ID]
 	if _, done := r.absent[sys.ID]; !done {
 		r.absent[sys.ID] = nil
 		for _, q := range r.f.Queries {
 			if q.Kind != "absent" {
 				continue
 			}
-			status, rep := r.v.search(r.ctx, q.Text, s.mode, profile, s.floor, r.f.Limit)
-			r.note(sys.ID, status, rep)
+			rep, err := r.ask(sys.ID, q.Text)
+			if err != nil {
+				return embeddingeval.SearchResult{}, err
+			}
 			r.absent[sys.ID] = append(r.absent[sys.ID], rep.names())
 		}
 	}
-	status, rep := r.v.search(r.ctx, query.Text, s.mode, profile, s.floor, r.f.Limit)
-	r.note(sys.ID, status, rep)
+	rep, err := r.ask(sys.ID, query.Text)
+	if err != nil {
+		return embeddingeval.SearchResult{}, err
+	}
 	return embeddingeval.SearchResult{DocumentIDs: rep.names()}, nil
 }
 
-func (r *runner) note(id string, status int, rep report) {
-	if status != http.StatusOK {
-		r.refused[id] = status
-		return
+func (r *runner) ask(id, text string) (report, error) {
+	s := r.systems[id]
+	status, rep, err := r.v.search(r.ctx, text, s.mode, profile, s.floor, r.f.Limit)
+	if err != nil {
+		return report{}, err
 	}
-	if r.systems[id].floor == nil {
+	if status != http.StatusOK {
+		if !legacyFloorRejection(s.floor, status) {
+			return report{}, fmt.Errorf("%s answered HTTP %d (%s)", id, status, rep.Code)
+		}
+		r.refused[id] = status
+		return report{}, nil
+	}
+	if s.floor == nil {
 		r.scores[id] = r.scores[id].add(rep.Results)
 	}
+	return rep, nil
+}
+
+// legacyFloorRejection reports whether a supplied legacy binary refused a floor
+// it predates. The checkout under test never may.
+func legacyFloorRejection(floor *float64, status int) bool {
+	return evalkit.Legacy() && floor != nil && status == http.StatusUnprocessableEntity
 }
 
 func measureQuality(ctx context.Context, t *testing.T, v *vault, f fixture, result *evalkit.Result) map[string][]qualityRow {
@@ -308,7 +333,7 @@ func measureQuality(ctx context.Context, t *testing.T, v *vault, f fixture, resu
 		row := qualityRow{floor: s.floor}
 		group := result.Group("quality/" + id)
 		if status, refused := r.refused[id]; refused {
-			row.unsupported = status
+			row.refused, row.status = true, status
 			group["supported"] = 0
 			group["http_status"] = float64(status)
 		} else {
@@ -337,28 +362,13 @@ func measureQuality(ctx context.Context, t *testing.T, v *vault, f fixture, resu
 	}
 	chosen := "none"
 	semantic := rows["semantic"]
-	if !slices.ContainsFunc(semantic, func(row qualityRow) bool { return row.unsupported != 0 }) {
+	if !slices.ContainsFunc(semantic, func(row qualityRow) bool { return row.refused }) {
 		if floor, ok := chooseFloor(semantic); ok {
 			chosen = strconv.FormatFloat(floor, 'f', -1, 64)
 		}
 	}
 	result.AddSample("chosen_floor", map[string]string{"floor": chosen})
 	return rows
-}
-
-// unexpectedRefusal returns an error for any refused system unless a supplied
-// legacy binary rejected a floor it predates (HTTP 422). The checkout under
-// test must answer every request.
-func unexpectedRefusal(rows map[string][]qualityRow) error {
-	for mode, modeRows := range rows {
-		for _, row := range modeRows {
-			legacyRejection := evalkit.Legacy() && row.floor != nil && row.unsupported == http.StatusUnprocessableEntity
-			if row.unsupported != 0 && !legacyRejection {
-				return fmt.Errorf("%s at floor %v answered HTTP %d", mode, row.floor, row.unsupported)
-			}
-		}
-	}
-	return nil
 }
 
 func systemID(mode string, floor *float64) string {
@@ -414,13 +424,65 @@ func rowAt(rows []qualityRow, floor float64) qualityRow {
 	return qualityRow{}
 }
 
+// modeOutcome is one mode request and the daemon's answer.
+type modeOutcome struct {
+	scenario, mode string
+	status         int
+	rep            report
+}
+
+// modeExpectation is what the daemon must answer for a scenario. Degradation is
+// the reason the floor-era binary names; a legacy binary names none.
+type modeExpectation struct {
+	status      int
+	actual      string
+	code        string
+	degradation string
+}
+
+var modeExpectations = map[string]modeExpectation{
+	"index ready/lexical":               {status: 200, actual: "lexical"},
+	"index ready/semantic":              {status: 200, actual: "semantic"},
+	"index ready/hybrid":                {status: 200, actual: "hybrid"},
+	"profile without embeddings/hybrid": {status: 422, code: "semantic_unavailable"},
+	"index rebuilding/hybrid":           {status: 200, actual: "lexical", degradation: "semantic_index_building"},
+	"index rebuilding/semantic":         {status: 422, code: "semantic_unavailable"},
+}
+
+// checkModes compares every outcome with its expectation. The named degradation
+// is required only when degradations are expected (the floor-era binary).
+func checkModes(outcomes []modeOutcome, wantDegradations bool) error {
+	if len(outcomes) != len(modeExpectations) {
+		return fmt.Errorf("%d mode outcomes, want %d", len(outcomes), len(modeExpectations))
+	}
+	for _, o := range outcomes {
+		key := o.scenario + "/" + o.mode
+		want, ok := modeExpectations[key]
+		if !ok {
+			return fmt.Errorf("unexpected mode outcome %s", key)
+		}
+		if o.status != want.status || o.rep.ActualMode != want.actual || o.rep.Code != want.code {
+			return fmt.Errorf("%s: status %d actual %q code %q, want status %d actual %q code %q",
+				key, o.status, o.rep.ActualMode, o.rep.Code, want.status, want.actual, want.code)
+		}
+		if wantDegradations && want.degradation != "" && !slices.Contains(o.rep.Degradations, want.degradation) {
+			return fmt.Errorf("%s: degradations %v, want %q", key, o.rep.Degradations, want.degradation)
+		}
+	}
+	return nil
+}
+
 // measureModes records how the daemon reports the mode it actually ran, in an
 // index that is ready, a profile without embeddings, and a rebuilding index.
-func measureModes(ctx context.Context, t *testing.T, v *vault, f fixture, result *evalkit.Result) {
+func measureModes(ctx context.Context, t *testing.T, v *vault, f fixture, result *evalkit.Result) []modeOutcome {
 	t.Helper()
 	query := f.Queries[0].Text
 	group := result.Group("modes")
-	record := func(scenario, mode string, status int, rep report) {
+	var outcomes []modeOutcome
+	ask := func(scenario, mode, profileName string) {
+		status, rep, err := v.search(ctx, query, mode, profileName, nil, f.Limit)
+		require.NoError(t, err)
+		outcomes = append(outcomes, modeOutcome{scenario, mode, status, rep})
 		attrs := map[string]string{"status": strconv.Itoa(status), "code": rep.Code, "actual": rep.ActualMode,
 			"degradations": strings.Join(rep.Degradations, ",")}
 		result.AddSample("modes/"+scenario+"/"+mode, attrs)
@@ -438,12 +500,10 @@ func measureModes(ctx context.Context, t *testing.T, v *vault, f fixture, result
 		}
 	}
 	for _, mode := range modes {
-		status, rep := v.search(ctx, query, mode, profile, nil, f.Limit)
-		record("index ready", mode, status, rep)
+		ask("index ready", mode, profile)
 	}
 	// A profile with no embedding binding: hybrid has no vector lane to run.
-	status, rep := v.search(ctx, query, "hybrid", noEmbeddingProfile, nil, f.Limit)
-	record("profile without embeddings", "hybrid", status, rep)
+	ask("profile without embeddings", "hybrid", noEmbeddingProfile)
 
 	// Built-in index rebuilding: hold embedding, queue a new document, restart.
 	release := v.embedder.hold()
@@ -453,13 +513,13 @@ func measureModes(ctx context.Context, t *testing.T, v *vault, f fixture, result
 	require.NoError(t, os.Remove(v.coveredPath()))
 	require.NoError(t, v.d.Start(ctx))
 	for _, mode := range []string{"hybrid", "semantic"} {
-		status, rep := v.search(ctx, query, mode, profile, nil, f.Limit)
-		record("index rebuilding", mode, status, rep)
+		ask("index rebuilding", mode, profile)
 	}
 	release()
 	waitCtx, cancel := context.WithTimeout(ctx, readyTimeout)
 	defer cancel()
 	require.NoError(t, evalkit.WaitFor(waitCtx, "index rebuild", v.covered))
+	return outcomes
 }
 
 func firstLine(value string) string {

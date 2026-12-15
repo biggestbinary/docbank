@@ -86,9 +86,10 @@ func fakePages(texts []string, errs map[int]error, reported int) func(context.Co
 }
 
 func TestReadPageEval(t *testing.T) {
-	out := os.Getenv("EVAL_OUT")
-	if out == "" {
-		t.Skip("set EVAL_OUT to run the eval")
+	// run.sh sets the flag. The copy lives in document/renderpdf only while
+	// run.sh runs, and an ordinary test run there must skip it.
+	if os.Getenv("READPAGE_EVAL") != "1" {
+		t.Skip("run scripts/fork-evals/readpage/run.sh to run the eval")
 	}
 	type evalCase struct {
 		name, file, family, mediaType string
@@ -182,5 +183,9 @@ func TestReadPageEval(t *testing.T) {
 	}
 	data, err := json.MarshalIndent(result, "", "  ")
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(out, append(data, '\n'), 0o600))
+	data = append(data, '\n')
+	if out := os.Getenv("EVAL_OUT"); out != "" {
+		require.NoError(t, os.WriteFile(out, data, 0o600))
+	}
+	t.Logf("%s", data)
 }
