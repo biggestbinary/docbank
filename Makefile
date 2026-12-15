@@ -91,6 +91,7 @@ test:
 .PHONY: eval
 eval:
 	scripts/with-test-tmpdir.sh go test -timeout 30m -count=1 -tags "$(BUILD_TAGS) docbank_eval" ./scripts/fork-evals/...
+	scripts/fork-evals/readpage/run.sh
 
 .PHONY: backend-coverage test-pg
 backend-coverage:

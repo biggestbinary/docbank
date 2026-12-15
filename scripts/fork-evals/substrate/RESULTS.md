@@ -56,3 +56,16 @@ Before = before, After = after.
 | substrate/mcp_tool/get_vault_info | listed | - | true |
 | substrate/mcp_tool/search_documents | listed | - | true |
 | substrate/start | error | daemon config invalid | - |
+
+## Daemon status connections
+
+`TestStatusConnections` counts the connections `docbank daemon status --json` opens. Before is `28ad4999`; after is `780f4e63` (one status connection, PR #10). The status output is identical.
+
+Before = before, After = after.
+
+### daemon status
+
+| Measure | Before | After | Delta |
+| --- | --- | --- | --- |
+| proven_connections_for_reads | 2 | 1 | -1 |
+| status_reads | 2 | 2 | 0 |

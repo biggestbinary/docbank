@@ -5,6 +5,15 @@
 // provider's unexported readPage, then runs TestReadPageEval. It uses only
 // symbols that exist at the PR base and on the PR branch. Every input is
 // synthetic: fake page text and a fake converter.
+//
+// The copy cannot import the internal evalkit package, so the result is written
+// in evalkit's schema (label, groups, samples) and compared with evalcompare.
+// It stays excluded from every build here (`ignore`) because it only compiles
+// inside document/renderpdf.
+//
+//	EVAL_LABEL=after  EVAL_OUT=after.json  scripts/fork-evals/readpage/run.sh
+//	EVAL_LABEL=before EVAL_OUT=before.json (cd /path/to/base && sh /path/to/branch/scripts/fork-evals/readpage/run.sh)
+//	go run -tags docbank_eval ./scripts/fork-evals/internal/evalkit/cmd/evalcompare before.json after.json
 
 package renderpdf
 
@@ -26,17 +35,42 @@ import (
 	"go.kenn.io/docbank/internal/pdfproduction"
 )
 
+// evalRow is one case's outcome. It becomes an evalkit sample.
 type evalRow struct {
-	Case         string   `json:"case"`
-	Outcome      string   `json:"outcome"`
-	Detail       string   `json:"detail,omitempty"`
-	Family       string   `json:"family,omitempty"`
-	Completeness string   `json:"completeness,omitempty"`
-	Units        int      `json:"units,omitempty"`
-	Omissions    []string `json:"omissions,omitempty"`
-	Warnings     []string `json:"warnings,omitempty"`
-	Usage        string   `json:"usage,omitempty"`
-	TextSHA256   string   `json:"text_sha256,omitempty"`
+	Case         string
+	Outcome      string
+	Detail       string
+	Family       string
+	Completeness string
+	Units        int
+	Omissions    []string
+	Warnings     []string
+	Usage        string
+	TextSHA256   string
+}
+
+// evalResult is evalkit.Result's JSON shape; evalkit is internal to the eval tree.
+type evalResult struct {
+	Label   string                        `json:"label"`
+	Groups  map[string]map[string]float64 `json:"groups"`
+	Samples []evalSample                  `json:"samples"`
+}
+
+type evalSample struct {
+	Name  string            `json:"name"`
+	Attrs map[string]string `json:"attrs"`
+}
+
+func (row evalRow) sample() evalSample {
+	attrs := map[string]string{"outcome": row.Outcome, "detail": row.Detail, "family": row.Family,
+		"completeness": row.Completeness, "omissions": strings.Join(row.Omissions, ","),
+		"warnings": strings.Join(row.Warnings, ","), "usage": row.Usage, "text_sha256": row.TextSHA256}
+	for key, value := range attrs {
+		if value == "" {
+			delete(attrs, key)
+		}
+	}
+	return evalSample{Name: row.Case, Attrs: attrs}
 }
 
 // fakePages returns a readPage serving the given escaped-before text per page.
@@ -52,9 +86,9 @@ func fakePages(texts []string, errs map[int]error, reported int) func(context.Co
 }
 
 func TestReadPageEval(t *testing.T) {
-	out := os.Getenv("READPAGE_EVAL_OUT")
+	out := os.Getenv("EVAL_OUT")
 	if out == "" {
-		t.Skip("set READPAGE_EVAL_OUT to run the eval")
+		t.Skip("set EVAL_OUT to run the eval")
 	}
 	type evalCase struct {
 		name, file, family, mediaType string
@@ -138,7 +172,15 @@ func TestReadPageEval(t *testing.T) {
 		row.Usage = fmt.Sprintf("%+v", result.Receipt.Usage)
 		rows = append(rows, row)
 	}
-	data, err := json.MarshalIndent(rows, "", "  ")
+	result := evalResult{Label: os.Getenv("EVAL_LABEL"), Groups: map[string]map[string]float64{"cases": {"count": float64(len(rows))}}}
+	if result.Label == "" {
+		result.Label = "run"
+	}
+	for _, row := range rows {
+		result.Groups["cases"]["units_total"] += float64(row.Units)
+		result.Samples = append(result.Samples, row.sample())
+	}
+	data, err := json.MarshalIndent(result, "", "  ")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(out, append(data, '\n'), 0o600))
 }
