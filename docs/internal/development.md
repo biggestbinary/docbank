@@ -153,10 +153,7 @@ mail. `document/mhtml` reuses `document.RenditionMarkdownFromHTML`, which
 accepts HTML where the XHTML entry point requires well-formed XML. The
 [MHTML eval](#fork-evals) measures detection, admission, extraction, and the
 `external_references_blocked` warning on a synthetic corpus, including CSS
-comment, escape and `cid:` cases. Its `TestRefactorEval` compares the catalog
-`local_only` flag, format coverage, and the EPUB and MHTML unit and byte
-budgets before and after a change. The catalog marks `mhtml` `local_only`, so
-the hosted Mistral probe skips it without a format-specific exception.
+comment, escape and `cid:` cases.
 
 The built-in `local-text` profile uses the `document/localtext` composite
 (`docbank-local-text-rendition/v1`). It routes each upload by media family and
