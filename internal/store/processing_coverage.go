@@ -125,7 +125,7 @@ func (s *Store) processingCoverageTx(ctx context.Context, tx *sql.Tx, scope Proc
 			JOIN rendition_jobs j ON j.job_id=w.job_id
 			WHERE w.content_version_id=cv.version_id AND w.profile_fingerprint=$1 AND w.state='waiting'
 			AND `+d.originalFileWaiter()+` AND j.state IN ('queued','running','retry_wait'))
-		FROM `+nodeFrom+`
+		FROM `+fencedNodeFrom+`
 		LEFT JOIN rendition_heads h ON h.content_version_id=cv.version_id AND h.profile_fingerprint=$1
 		LEFT JOIN rendition_attachments a ON a.attachment_id=h.attachment_id
 		WHERE n.kind='file' AND n.trashed_at IS NULL AND cv.version_id IS NOT NULL AND cv.version_id IN (SELECT value FROM `+d.arrayValues("$2")+`)`,

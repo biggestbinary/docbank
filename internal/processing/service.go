@@ -819,7 +819,7 @@ func (service *Service) PlanStreamsLargeSource(ctx context.Context, selector Sel
 }
 
 func (service *Service) Plan(ctx context.Context, selector Selector) (Plan, error) {
-	node, version, profile, err := service.resolve(ctx, selector)
+	node, version, profile, err := service.resolveRetained(ctx, selector)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -981,7 +981,7 @@ func (service *Service) StartWithProgress(ctx context.Context, request StartRequ
 	defer finish()
 	ctx = context.WithValue(ctx, processingRunActivityKey{}, true)
 
-	node, version, profile, err := service.resolve(ctx, request.Selector)
+	node, version, profile, err := service.resolveRetained(ctx, request.Selector)
 	if err != nil {
 		return Job{}, err
 	}
@@ -1152,7 +1152,7 @@ func processingConsentBoundaryError(err error) error {
 }
 
 func (service *Service) GrantConsent(ctx context.Context, request ConsentGrantRequest) (ConsentGrant, error) {
-	node, version, profile, err := service.resolve(ctx, request.Selector)
+	node, version, profile, err := service.resolveRetained(ctx, request.Selector)
 	if err != nil {
 		return ConsentGrant{}, err
 	}
@@ -1717,7 +1717,7 @@ func aggregateStatus(jobID string, rendition *store.RenditionJob,
 }
 
 func (service *Service) Rendition(ctx context.Context, selector Selector, limit int64) (Rendition, error) {
-	node, _, profile, err := service.resolve(ctx, selector)
+	node, _, profile, err := service.resolveRetained(ctx, selector)
 	if err != nil {
 		return Rendition{}, err
 	}
@@ -2574,6 +2574,19 @@ func (service *Service) profileFence(name string, fence SourceFence) (configured
 }
 
 func (service *Service) resolve(ctx context.Context, selector Selector) (store.Node, store.ContentVersion, configuredProfile, error) {
+	node, version, profile, err := service.resolveRetained(ctx, selector)
+	if err != nil {
+		return store.Node{}, store.ContentVersion{}, configuredProfile{}, err
+	}
+	if node.CurrentVersionID != version.ID {
+		return store.Node{}, store.ContentVersion{}, configuredProfile{}, store.ErrNotFound
+	}
+	return node, version, profile, nil
+}
+
+// resolveRetained accepts any retained version of a live file, so reviewed
+// text stays readable and plannable after a newer version arrives.
+func (service *Service) resolveRetained(ctx context.Context, selector Selector) (store.Node, store.ContentVersion, configuredProfile, error) {
 	profile, ok := service.profiles[selector.Profile]
 	if !ok || profile.hasFaces() {
 		return store.Node{}, store.ContentVersion{}, configuredProfile{}, ErrProfileNotConfigured
@@ -2589,7 +2602,7 @@ func (service *Service) resolve(ctx context.Context, selector Selector) (store.N
 	if err != nil {
 		return store.Node{}, store.ContentVersion{}, configuredProfile{}, err
 	}
-	if version.NodeID != node.ID || node.CurrentVersionID != version.ID || node.TrashedAt != nil {
+	if version.NodeID != node.ID || node.IsDir() || node.TrashedAt != nil {
 		return store.Node{}, store.ContentVersion{}, configuredProfile{}, store.ErrNotFound
 	}
 	return node, version, profile, nil

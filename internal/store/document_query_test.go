@@ -205,13 +205,19 @@ func checkResolveDocumentSummariesRejectsEntireStaleBatch(t *testing.T, s *Store
 	current := DocumentCatalogIdentity{NodeID: file.ID, ContentVersionID: file.CurrentVersionID, Path: "/report.bin"}
 	missing := current
 	missing.NodeID += 1000
-	for _, stale := range []DocumentCatalogIdentity{old, missing} {
+	moved := current
+	moved.Path = "/moved.bin"
+	for _, stale := range []DocumentCatalogIdentity{moved, missing} {
 		for _, identities := range [][]DocumentCatalogIdentity{{current, stale}, {stale, current}} {
 			items, err := s.ResolveDocumentSummaries(t.Context(), identities)
 			require.ErrorIs(t, err, ErrProcessingSourceFenceStaleVersion)
 			require.Nil(t, items)
 		}
 	}
+	retained, err := s.ResolveDocumentSummaries(t.Context(), []DocumentCatalogIdentity{old})
+	require.NoError(t, err, "a retained version of a live file still resolves")
+	require.Len(t, retained, 1)
+	assert.Equal(t, int64(7), retained[0].Size)
 	items, err := s.ResolveDocumentSummaries(t.Context(), []DocumentCatalogIdentity{current})
 	require.NoError(t, err)
 	require.Len(t, items, 1)

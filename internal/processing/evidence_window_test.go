@@ -94,7 +94,8 @@ func TestEvidenceWindowAuthority(t *testing.T) {
 				require.NoError(t, err)
 			}
 			got, err := f.service.ReadEvidenceWindow(t.Context(), f.request)
-			if kind == "rename" {
+			if kind == "rename" || kind == "content replacement" {
+				// A retained version of a live file stays readable after a newer head.
 				require.NoError(t, err)
 				assert.Equal(t, f.text, got.Text)
 			} else {

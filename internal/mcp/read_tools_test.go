@@ -107,7 +107,7 @@ var (
 	}()
 )
 
-func TestGetDocumentReportsStaleVersion(t *testing.T) {
+func TestGetDocumentReadsRetainedVersionAndReportsTrashAsStale(t *testing.T) {
 	for _, change := range []string{"replacement", "trash"} {
 		t.Run(change, func(t *testing.T) {
 			f := newNativeExportFixture(t)
@@ -133,6 +133,11 @@ func TestGetDocumentReportsStaleVersion(t *testing.T) {
 			}
 			raw := call()
 			result := decodeResult(t, raw)
+			if change == "replacement" {
+				require.NotEqual(t, true, result["isError"], "a retained version of a live file stays readable")
+				require.Equal(t, file.VersionID, objectField(t, result, "structuredContent")["content_version_id"])
+				return
+			}
 			require.Equal(t, true, result["isError"])
 			require.Equal(t, "stale_version", objectField(t, result, "structuredContent")["code"])
 			require.NotContains(t, string(raw), "synthetic-private-name.txt")
@@ -918,13 +923,18 @@ func newReadToolDaemon(t *testing.T) *httptest.Server {
 			if !assert.Len(t, input.Identities, 1) {
 				return
 			}
-			if !assert.Equal(t, api.DocumentIdentity{NodeID: 7, ContentVersionID: testVersionID,
-				Path: "/synthetic.md"}, input.Identities[0]) {
+			identity := input.Identities[0]
+			if !assert.Equal(t, api.DocumentIdentity{NodeID: 7, ContentVersionID: testVersionID, Path: identity.Path}, identity) ||
+				!assert.Contains(t, []string{"/synthetic.md", "/synthetic.pdf"}, identity.Path) {
 				return
 			}
+			name, mediaType := identity.Path[1:], "text/markdown"
+			if identity.Path == "/synthetic.pdf" {
+				mediaType = "application/pdf"
+			}
 			writeDaemonJSON(t, response, api.DocumentSummaryResolveResponse{Items: []api.DocumentSummary{{
-				NodeID: 7, ContentVersionID: testVersionID, Path: "/synthetic.md", Name: "synthetic.md",
-				MediaType: "text/markdown", Size: 12, ModifiedAt: "2026-08-28T00:00:00Z",
+				NodeID: 7, ContentVersionID: testVersionID, Path: identity.Path, Name: name,
+				MediaType: mediaType, Size: 12, ModifiedAt: "2026-08-28T00:00:00Z",
 				ActiveRenditions: []api.DocumentRenditionIdentity{{ProfileFingerprint: testProfileID,
 					AttachmentID: testAttachmentID, BuildID: testBuildID}},
 			}}})
