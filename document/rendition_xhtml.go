@@ -98,6 +98,12 @@ func renditionMarkdownFromXHTMLWithAttrLimit(source []byte, maxRunes, maxAttribu
 	if roots != 1 || depth != 0 {
 		return "", errors.New("XHTML document is incomplete")
 	}
+	return finishRenditionMarkup(&writer, budget, maxRunes)
+}
+
+// finishRenditionMarkup serializes a fully fed writer or reports that the
+// document exceeded its work or output budget.
+func finishRenditionMarkup(writer *renditionHTMLWriter, budget int64, maxRunes int) (string, error) {
 	writer.finalize()
 	canonicalizeRenditionBlocks(writer.blocks)
 	if writer.work.exceeded || !renditionXHTMLSerializationFits(writer.blocks, budget) {

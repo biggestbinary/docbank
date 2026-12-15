@@ -80,18 +80,18 @@ func TestFormatCoverageComposesQualifiedOwnersWithoutInflatingClaims(t *testing.
 	t.Parallel()
 	record, err := ComputeFormatCoverage(nil, SourceMetadataImplementationID)
 	require.NoError(t, err)
-	assert.Len(t, record.Formats, 56)
+	assert.Len(t, record.Formats, 57)
 	assert.Equal(t, SourceMetadataImplementationID, record.GeneratedBy.ExtractorID)
 
 	qualifiedDetect := map[string]bool{
 		"csv": true, "doc": true, "docm": true, "docx": true, "eml": true, "epub": true,
-		"gif": true, "jpeg": true, "json": true, "jsonl": true,
+		"gif": true, "jpeg": true, "json": true, "jsonl": true, "mhtml": true,
 		"latex": true, "mp4": true, "odp": true, "pdf": true, "png": true, "vsd": true, "vsdx": true, "webp": true,
 		"xml": true, "yaml": true,
 	}
 	qualifiedMetadata := map[string]bool{
 		"calendar": true, "docx": true, "eml": true, "gif": true, "jpeg": true,
-		"mp3": true, "mp4": true, "pdf": true, "png": true, "pptx": true,
+		"mhtml": true, "mp3": true, "mp4": true, "pdf": true, "png": true, "pptx": true,
 		"tiff": true, "webp": true, "xlsx": true,
 	}
 	for _, format := range record.Formats {

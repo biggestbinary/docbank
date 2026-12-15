@@ -53,6 +53,15 @@ func TestSourceMetadataQualificationsExecuteRegisteredFixtures(t *testing.T) {
 		{catalogID: "jpeg", evidence: "TestExtractSourceMetadataFromSyntheticFormats",
 			payload: func(*testing.T) []byte { return syntheticExifJPEG() },
 			assert:  assertQualifiedContainerFormat("jpeg")},
+		{catalogID: "mhtml", evidence: "TestExtractSourceMetadataFromSyntheticMHTML",
+			payload: func(*testing.T) []byte {
+				return []byte("From: <Saved by Synthetic Exporter>\r\nSubject: Synthetic archive\r\nDate: Tue, 2 Jan 2024 03:04:05 -0700\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related; type=\"text/html\"; boundary=\"B1\"\r\n\r\n--B1\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>body</p>\r\n--B1--\r\n")
+			}, assert: func(t *testing.T, metadata document.SourceMetadataV1) {
+				t.Helper()
+				subject, found := sourceMetadataString(metadata, "email.subject")
+				require.True(t, found)
+				assert.Equal(t, "Synthetic archive", subject)
+			}},
 		{catalogID: "mp3", evidence: "TestExtractID3TextEncodingsAndFrameBoundary",
 			payload: func(*testing.T) []byte {
 				return syntheticID3Tag(4, syntheticID3Frame{id: "TIT2", encoding: 3, text: []byte("Synthetic song")})

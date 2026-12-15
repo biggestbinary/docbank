@@ -14,6 +14,14 @@ later are within the
 
 ### New features
 
+- Extract text from web archives locally. Docbank now detects RFC 2557 archives
+  (`.mhtml`, `.mht`, `multipart/related`) and Confluence "Export to Word" `.doc`
+  files that hold one by their content, not their extension, and the new
+  `docbank-mhtml-rendition/v1` adapter keeps their visible text without ever
+  fetching an external resource. A `.doc` file with the compound-file signature
+  is still treated as a Word document. Media inspection also bounds the parts
+  and decoded size of `message/rfc822` sources.
+
 - The daemon can extract text from legacy Office (`.doc`, `.xls`, `.ppt`,
   `.vsd`), OpenDocument (`.odt`, `.ods`, `.odp`), `.rtf`, `.vsdx`, and `.docm`
   files. Add an `[office_pdf]` section that pins LibreOffice and select the

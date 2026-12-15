@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-07
+last_edited: 2026-12-14
 title: Document processing
 description: How Docbank derives readable text and search data while keeping original versions and requiring consent for processing.
 ---
@@ -29,7 +29,7 @@ embedding providers, start with
 | Web app and TUI | Preview processing, record consent, inspect jobs, and read retained sanitized renditions |
 
 The default configuration includes no processing profiles. The daemon can
-execute its built-in plaintext, EPUB, and PDF text rendition adapters;
+execute its built-in plaintext, EPUB, web archive, and PDF text rendition adapters;
 configured Docling, Mistral OCR, and compatible-vision rendition runtimes; and
 the OpenAI-compatible, Voyage, and standard embedding bridge
 (`docbank-standard-embedding-bridge/v2`) embedding runtimes listed in
