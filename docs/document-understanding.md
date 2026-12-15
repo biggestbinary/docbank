@@ -263,7 +263,10 @@ the descriptor.
 
 The provider reads the archive in memory and never opens a network connection.
 It decodes base64 and quoted-printable parts and converts the declared
-character set to UTF-8. It keeps the visible text of each `text/html` part, with
+character set to UTF-8 once, for preflight inspection and extraction alike. Only
+the `Content-Type` charset counts, not a `<meta charset>` in the page, and an
+HTML part with an unknown charset or text that is not valid UTF-8 refuses the
+whole archive at inspection. It keeps the visible text of each `text/html` part, with
 the archive's root page first, and emits one `section` unit for each part named
 `part-<n>`. Scripts, styles, frames, forms, SVG, and other active elements add
 no text. Images add only their `alt` text.
