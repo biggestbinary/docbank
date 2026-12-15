@@ -196,7 +196,7 @@ func serveDaemon(ctx context.Context, ready func(serveReady)) (retErr error) {
 	if err := cfg.Validate(); err != nil {
 		return fmt.Errorf("%w: %w", daemonconn.ErrDaemonConfigInvalid, err)
 	}
-	if err := checkSubstrateMCPTools(cfg.Substrate); err != nil {
+	if err := docmcp.ValidateToolAllowlist(cfg.Substrate.MCPTools); err != nil {
 		return fmt.Errorf("%w: %w", daemonconn.ErrDaemonConfigInvalid, err)
 	}
 

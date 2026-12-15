@@ -214,3 +214,39 @@ func TestProviderRejectsAnArchiveWithAnUnreadableHTMLPage(t *testing.T) {
 	_, err := render(t, qualifiedProfile, []byte(data), "page.mht")
 	require.NoError(t, err)
 }
+
+func TestProviderWarnsOnlyForExternalReferencesInCSSCode(t *testing.T) {
+	archive := func(style string) []byte {
+		return []byte("MIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=B1\r\n\r\n--B1\r\nContent-Type: text/html\r\n\r\n" +
+			"<html><head><style>" + style + "</style></head><body><p>plain page</p></body></html>\r\n--B1--\r\n")
+	}
+	tests := []struct {
+		name  string
+		style string
+		want  []string
+	}{
+		{"url in a comment", "/* url(https://example.test/a.png) */p{margin:0}", nil},
+		{"import in a comment", `/* @import "https://example.test/a.css"; */p{margin:0}`, nil},
+		{"escaped function name", `p{background:u\72l(https://example.test/a.png)}`, []string{"external_references_blocked"}},
+		{"real url", "p{background:url(https://example.test/a.png)}", []string{"external_references_blocked"}},
+		{"real import", `@import "https://example.test/a.css";`, []string{"external_references_blocked"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			result, err := render(t, qualifiedProfile, archive(test.style), "page.mhtml")
+			require.NoError(t, err)
+			assert.Equal(t, test.want, result.Receipt.Warnings)
+		})
+	}
+}
+
+func TestAnalyzeChecksEveryPageAgainstOneLocatorSet(t *testing.T) {
+	data := "Content-Type: multipart/related; boundary=B1\r\n\r\n" +
+		"--B1\r\nContent-Type: text/html\r\n\r\n<img src=\"https://example.test/archived.png\">\r\n" +
+		"--B1\r\nContent-Type: text/html\r\n\r\n<img src=\"https://example.test/archived.png\"><img src=\"https://example.test/live.png\">\r\n" +
+		"--B1\r\nContent-Type: image/png\r\nContent-Location: https://example.test/archived.png\r\n\r\nPNG\r\n--B1--\r\n"
+	analysis, err := Analyze([]byte(data))
+	require.NoError(t, err)
+	assert.Len(t, analysis.Pages, 2)
+	assert.True(t, analysis.ExternalReferences, "the second page names a live resource")
+}

@@ -40,13 +40,17 @@ func LoadSubstrate(root string) (SubstrateConfig, error) {
 	if err := parseSections(root, map[string]any{"substrate": &c.Substrate}); err != nil {
 		return SubstrateConfig{}, err
 	}
-	if err := validateSubstrate(c.Substrate); err != nil {
+	if err := validateSubstrate(c); err != nil {
 		return SubstrateConfig{}, err
 	}
 	return c.Substrate, nil
 }
 
-func validateSubstrate(s SubstrateConfig) error {
+// validateSubstrate checks [substrate] and its interaction with watched
+// folders. LoadSubstrate reads no [[watch]] tables, so only a full Validate
+// can hit the watch check.
+func validateSubstrate(c Config) error {
+	s := c.Substrate
 	if !s.Enabled && len(s.MCPTools) > 0 {
 		return errors.New("[substrate] mcp_tools requires enabled = true")
 	}
@@ -63,12 +67,7 @@ func validateSubstrate(s SubstrateConfig) error {
 		}
 		seen[name] = struct{}{}
 	}
-	return nil
-}
-
-// validateSubstrateWatches refuses configured watches in substrate mode.
-func validateSubstrateWatches(c Config) error {
-	if c.Substrate.Enabled && len(c.Watches) > 0 {
+	if s.Enabled && len(c.Watches) > 0 {
 		return errors.New("[substrate] enabled disables watched folders; remove every [[watch]] table")
 	}
 	return nil

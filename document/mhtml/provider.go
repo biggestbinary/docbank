@@ -163,7 +163,7 @@ func warnings(filename string, analysis Analysis) []string {
 	if strings.EqualFold(filepath.Ext(filename), ".doc") {
 		codes = append(codes, "converted_format")
 	}
-	if analysis.References.External > 0 {
+	if analysis.ExternalReferences {
 		codes = append(codes, "external_references_blocked")
 	}
 	return codes

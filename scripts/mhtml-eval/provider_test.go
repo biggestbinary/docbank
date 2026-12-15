@@ -4,6 +4,7 @@ package mhtmleval
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -33,14 +34,12 @@ func render(ctx context.Context, t *testing.T, input sample, record media.Capabi
 	authorization := mediatest.Authorization(provider.Descriptor(), upload.Metadata())
 	authorization.DiscloseFilename = true
 	out := &rendering{}
-	if analysis, err := mhtml.Analyze(input.Data); err == nil {
-		out.externalSeen = analysis.References.External
-		out.inlineResolved = analysis.References.Inline
-	}
 	rendered, err := document.RenderRendition(ctx, provider, upload, authorization)
 	if err != nil {
 		return out
 	}
+	out.rendered = true
+	out.warned = slices.Contains(rendered.Receipt.Warnings, "external_references_blocked")
 	var text strings.Builder
 	for _, unit := range rendered.Evidence.Units {
 		text.WriteString(unit.Text)

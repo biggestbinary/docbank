@@ -4,20 +4,11 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
-
-	"go.kenn.io/docbank/internal/config"
 )
-
-func TestCheckSubstrateMCPToolsRejectsUnknownNames(t *testing.T) {
-	t.Parallel()
-	require.NoError(t, checkSubstrateMCPTools(config.SubstrateConfig{}))
-	require.NoError(t, checkSubstrateMCPTools(config.SubstrateConfig{Enabled: true, MCPTools: []string{"search_documents", "start_processing"}}))
-	err := checkSubstrateMCPTools(config.SubstrateConfig{Enabled: true, MCPTools: []string{"search_documents", "serch_documents"}})
-	require.ErrorContains(t, err, `"serch_documents" is not a Docbank MCP tool`)
-}
 
 func TestDaemonStatusReportsSubstrateMode(t *testing.T) {
 	setupFakeDaemon(t, func(w http.ResponseWriter, r *http.Request) {
@@ -61,4 +52,30 @@ func TestDaemonStatusReportsSubstrateModeOff(t *testing.T) {
 	out, err = runCLI(t, "daemon", "status")
 	require.NoError(t, err)
 	require.NotContains(t, out, "substrate")
+}
+
+// TestDaemonStatusJSONReadsBothEndpointsOnOneConnection checks that the two
+// status reads share one proven socket.
+func TestDaemonStatusJSONReadsBothEndpointsOnOneConnection(t *testing.T) {
+	var mu sync.Mutex
+	remotes := map[string]bool{}
+	var reads int
+	setupFakeDaemon(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		remotes[r.RemoteAddr] = true
+		reads++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/substrate" {
+			_, _ = fmt.Fprint(w, `{"enabled":false}`)
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"state":"off","active":false,"provider":"","download_bytes":0,"restart_required":false}`)
+	})
+	_, err := runCLI(t, "daemon", "status", "--json")
+	require.NoError(t, err)
+	mu.Lock()
+	defer mu.Unlock()
+	require.Equal(t, 2, reads, "both status endpoints are read")
+	require.Len(t, remotes, 1, "both reads use one connection")
 }
