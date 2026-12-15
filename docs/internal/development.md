@@ -153,7 +153,11 @@ mail. `document/mhtml` reuses `document.RenditionMarkdownFromHTML`, which
 accepts HTML where the XHTML entry point requires well-formed XML. The
 `scripts/mhtml-eval` Go test measures detection, admission, extraction, and
 blocking on a synthetic corpus; its `mhtml_eval_before` build tag lets the same
-package run on a commit that predates the extractor.
+package run on a commit that predates the extractor. `TestRefactorEval` there
+compares the catalog `local_only` flag, format coverage, and the EPUB and MHTML
+unit and byte budgets before and after a change; run it on both commits and
+compare with `compare_refactor.py`. The catalog marks `mhtml` `local_only`, so
+the hosted Mistral probe skips it without a format-specific exception.
 
 [epub-local]: ../document-understanding.md#extract-epub-locally
 
