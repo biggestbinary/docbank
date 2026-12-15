@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.kenn.io/docbank/document"
 )
@@ -329,4 +330,18 @@ func RenditionDisclosureFingerprint(contract string, descriptor document.Renditi
 	return SHA256Hex([]byte(strings.Join([]string{
 		contract, descriptor.ID, descriptor.Fingerprint, endpoint, deployment,
 	}, "\x00")))
+}
+
+// VirtualUnits counts complete Markdown as 48-line units of 80 code points,
+// without inserting any wrapping into the text.
+func VirtualUnits(markdown string) int64 {
+	if markdown == "" {
+		return 0
+	}
+	markdown = strings.TrimSuffix(markdown, "\n")
+	var lines int64
+	for line := range strings.SplitSeq(markdown, "\n") {
+		lines += max(1, (int64(utf8.RuneCountInString(line))+79)/80)
+	}
+	return (lines + 47) / 48
 }

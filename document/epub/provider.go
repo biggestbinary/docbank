@@ -152,7 +152,7 @@ func (p *Provider) Render(ctx context.Context, upload document.AuthorizedUpload,
 		if err != nil {
 			return document.RenditionResult{}, unsupported()
 		}
-		used := virtualUnits(markdown)
+		used := providerutil.VirtualUnits(markdown)
 		if used > p.profile.MaxUnits-units || int64(len(markdown)) > remainingBytes {
 			return document.RenditionResult{}, rejected("EPUB output exceeds its limit")
 		}
