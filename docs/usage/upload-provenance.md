@@ -65,10 +65,10 @@ curl -sS -H "X-Api-Key: $DOCBANK_API_KEY" \
   "http://127.0.0.1:7777/api/v1/provenance/versions?source_kind=collector.receipt/v1&source_description=rcpt-0001"
 ```
 
-The lookup also finds facts that you appended with
-`POST /nodes/{id}/provenance` when they are tied to a version. Bytes that two
-origins sent produce one version with two facts, so each receipt returns that
-version.
+Only an origin sent with an upload or a content replacement is tied to a version.
+`POST /nodes/{id}/provenance` adds a fact to the node and never to a version, so
+the lookup does not return it. Bytes that two origins sent produce one version
+with two facts, so each receipt returns that version.
 
 ## Map a `collector.receipt/v1` receipt
 

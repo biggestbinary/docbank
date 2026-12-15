@@ -2328,11 +2328,7 @@ export interface DocumentSearchResult {
   semantic_score?: number | null;
   validity?: DocumentResultValidity;
   vault_uid: string;
-  /**
-     * Warnings are the active rendition's provenance and confidence tokens:
-     * converted_format, machine_ocr, partial_ocr_failure, degraded_provenance.
-     * @maxItems 256
-     */
+  /** @maxItems 256 */
   warnings?: string[];
 }
 
@@ -11081,10 +11077,6 @@ run_id: string;
 };
 
 export type UploadPushFileHeaders = {
-/**
- * Optional JSON origin fact recorded with the new version in the same transaction: {"source_kind","source_description","original_path","supersedes"?}. The fact is bound to that version and returned by GET /nodes/{id}/provenance and GET /provenance/versions. If any check fails, nothing is written.
- */
-'X-Docbank-Provenance'?: string;
 /**
  * Expected lowercase hexadecimal SHA-256 of the file payload
  * @pattern ^[0-9a-f]{64}$

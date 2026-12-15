@@ -2668,6 +2668,7 @@ var backendSuites = []backendSuite{
 		{"MixedCaseEmbeddedSource", checkMixedCaseEmbeddedSourceSQLite, checkMixedCaseEmbeddedSourcePostgres},
 		{"OriginBoundToVersion", func(t *testing.T) { t.Helper(); checkOriginBoundToVersion(t, newTestStore(t)) }, func(t *testing.T) { t.Helper(); checkOriginBoundToVersion(t, newPostgresQueryStore(t)) }},
 		{"OriginIdenticalBytesTwoOrigins", func(t *testing.T) { t.Helper(); checkOriginIdenticalBytesTwoOrigins(t, newTestStore(t)) }, func(t *testing.T) { t.Helper(); checkOriginIdenticalBytesTwoOrigins(t, newPostgresQueryStore(t)) }},
+		{"OriginSupersession", func(t *testing.T) { t.Helper(); checkOriginSupersession(t, newTestStore(t)) }, func(t *testing.T) { t.Helper(); checkOriginSupersession(t, newPostgresQueryStore(t)) }},
 		{"OriginAudited", nil, func(t *testing.T) {
 			t.Helper()
 			t.Parallel()

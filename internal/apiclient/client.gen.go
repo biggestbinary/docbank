@@ -29738,9 +29738,6 @@ type SetPhotoSettingsHeaders struct {
 }
 
 type UploadPushFileHeaders struct {
-	// XDocbankProvenance Optional JSON origin fact recorded with the new version in the same transaction: {"source_kind","source_description","original_path","supersedes"?}. The fact is bound to that version and returned by GET /nodes/{id}/provenance and GET /provenance/versions. If any check fails, nothing is written.
-	XDocbankProvenance *string `json:"X-Docbank-Provenance,omitempty"`
-
 	// XDocbankBlobHash Expected lowercase hexadecimal SHA-256 of the file payload
 	XDocbankBlobHash string `json:"X-Docbank-Blob-Hash"`
 

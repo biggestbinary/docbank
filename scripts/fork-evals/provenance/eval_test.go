@@ -168,9 +168,10 @@ func (c *client) replace(nodeID, revision int64, text string, fact map[string]st
 func (c *client) nodeAt(name string) (nodeBody, bool) {
 	status, raw, err := c.d.HTTP(c.t.Context(), http.MethodGet, "/api/v1/path?path="+url.QueryEscape("/eval/"+name), nil, nil)
 	require.NoError(c.t, err)
-	if status != http.StatusOK {
+	if status == http.StatusNotFound {
 		return nodeBody{}, false
 	}
+	require.Equal(c.t, http.StatusOK, status, raw)
 	var node nodeBody
 	c.decode(raw, &node)
 	return node, true
@@ -304,20 +305,37 @@ func injectFailures(t *testing.T, c *client) (attempts, orphans int) {
 	i := 0
 	for _, fact := range invalid {
 		i++
-		// A new document.
+		// A new document: the request must be refused, and nothing may remain.
 		name := fmt.Sprintf("inject-create-%d.txt", i)
-		c.create(name, "synthetic injected body "+name, fact)
+		up, _, _ := c.create(name, "synthetic injected body "+name, fact)
 		attempts++
+		if !c.oneCall {
+			// The base binary accepts the upload and refuses only the fact.
+			require.Equal(t, http.StatusCreated, up, name)
+		} else {
+			require.GreaterOrEqual(t, up, 400, name)
+			require.Less(t, up, 500, name)
+		}
 		if node, ok := c.nodeAt(name); ok && !hasFact(c, node.ID, "rcpt-bad") {
 			orphans++
 		}
 		// A replacement of a document that already has a good fact.
 		base := fmt.Sprintf("inject-replace-%d.txt", i)
 		good := receipt{id: fmt.Sprintf("rcpt-base-%d", i), origin: "origin://base/" + base}
-		_, _, node := c.create(base, "synthetic base body "+base, factJSON(good))
-		c.replace(node.ID, node.Revision, "synthetic replaced body "+base, fact)
+		baseUp, baseFact, node := c.create(base, "synthetic base body "+base, factJSON(good))
+		require.Equal(t, http.StatusCreated, baseUp, base)
+		require.Equal(t, http.StatusCreated, baseFact, base)
+		put, _, _, _ := c.replace(node.ID, node.Revision, "synthetic replaced body "+base, fact)
 		attempts++
-		if after, ok := c.nodeAt(base); ok && after.CurrentVersionID != node.CurrentVersionID && !hasFact(c, after.ID, "rcpt-bad") {
+		if !c.oneCall {
+			require.Equal(t, http.StatusOK, put, base)
+		} else {
+			require.GreaterOrEqual(t, put, 400, base)
+			require.Less(t, put, 500, base)
+		}
+		after, ok := c.nodeAt(base)
+		require.True(t, ok, base)
+		if after.CurrentVersionID != node.CurrentVersionID && !hasFact(c, after.ID, "rcpt-bad") {
 			orphans++
 		}
 	}
@@ -342,7 +360,9 @@ func uploadLatency(c *client, label string, withFact bool) (p50, p95 float64) {
 		r := receipt{id: fmt.Sprintf("rcpt-%s-%03d", label, i), origin: "origin://latency/" + name}
 		start := time.Now()
 		if withFact {
-			c.create(name, text, factJSON(r))
+			up, fact, _ := c.create(name, text, factJSON(r))
+			require.Equal(c.t, http.StatusCreated, up)
+			require.Equal(c.t, http.StatusCreated, fact)
 		} else {
 			status, raw, err := c.d.Upload(c.t.Context(), name, text, nil)
 			require.NoError(c.t, err)

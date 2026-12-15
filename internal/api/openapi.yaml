@@ -33168,11 +33168,6 @@ paths:
           schema:
             minLength: 1
             type: string
-        - description: "Optional JSON origin fact recorded with the new version in the same transaction: {\"source_kind\",\"source_description\",\"original_path\",\"supersedes\"?}. The fact is bound to that version and returned by GET /nodes/{id}/provenance and GET /provenance/versions. If any check fails, nothing is written."
-          in: header
-          name: X-Docbank-Provenance
-          schema:
-            type: string
         - description: Expected lowercase hexadecimal SHA-256 of the file payload
           in: header
           name: X-Docbank-Blob-Hash

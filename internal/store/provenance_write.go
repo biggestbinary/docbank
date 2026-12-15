@@ -242,8 +242,10 @@ func ValidateCallerProvenance(origin CallerProvenance) error {
 }
 
 // attachOriginTx records origin against node's current content version in the
-// caller's transaction. A write that repeats an identical active fact for the
-// same version changes nothing, so a retried upload stays idempotent.
+// caller's transaction. A write that repeats an identical active fact (same
+// origin and same superseded fact) for the same version changes nothing, so a
+// retried upload stays idempotent. A new or different supersession is applied
+// and validated like any other fact.
 func (s *Store) attachOriginTx(
 	ctx context.Context, tx *sql.Tx, node Node, origin CallerProvenance,
 ) (Node, error) {
@@ -259,10 +261,11 @@ func (s *Store) attachOriginTx(
 		JOIN provenance_version_bindings b ON b.provenance_identity=p.identity
 		WHERE p.node_id=$1 AND b.content_version_id=$2 AND i.source_kind=$3 AND i.source_desc=$4
 		  AND p.original_path=$5 AND COALESCE(p.original_mtime,'')=$6
+		  AND COALESCE(p.supersedes,'')=$7
 		  AND NOT EXISTS(SELECT 1 FROM provenance next WHERE next.supersedes=p.identity))`,
 		node.ID, node.CurrentVersionID,
 		storedString(pg, run.record.SourceKind), storedString(pg, run.record.SourceDesc),
-		storedString(pg, origin.OriginalPath), stringValue(origin.OriginalMTime),
+		storedString(pg, origin.OriginalPath), stringValue(origin.OriginalMTime), stringValue(origin.Supersedes),
 	).Scan(&repeated); err != nil {
 		return Node{}, fmt.Errorf("checking repeated provenance: %w", err)
 	}

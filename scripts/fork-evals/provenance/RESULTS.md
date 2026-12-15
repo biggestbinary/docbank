@@ -30,7 +30,7 @@ Before = before, After = after.
 
 | Measure | Before | After | Delta |
 | --- | --- | --- | --- |
-| with_fact_p50 | 62.416 | 59.038 | -3.378 |
-| with_fact_p95 | 109.419 | 139.779 | +30.36 |
-| without_fact_p50 | 79.098 | 70.396 | -8.702 |
-| without_fact_p95 | 208.24 | 124.916 | -83.32 |
+| with_fact_p50 | 36.341 | 36.616 | +0.275 |
+| with_fact_p95 | 84.231 | 105.385 | +21.15 |
+| without_fact_p50 | 38.681 | 28.945 | -9.736 |
+| without_fact_p95 | 78.676 | 43.446 | -35.23 |

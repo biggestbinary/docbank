@@ -114,6 +114,55 @@ func checkOriginIdenticalBytesTwoOrigins(t *testing.T, s *Store) {
 	}
 }
 
+// checkOriginSupersession proves a repeated fact still applies a requested
+// correction and still rejects an unknown predecessor.
+func checkOriginSupersession(t *testing.T, s *Store) {
+	t.Helper()
+	ctx := t.Context()
+	put := func(origin CallerProvenance) (Node, error) {
+		run, err := s.BeginIngest(ctx, "upload", "s.txt")
+		require.NoError(t, err)
+		node, _, err := s.IngestFileWithOrigin(ctx, run, s.RootID(), nil, "s.txt", fakeHash("d1"), 3,
+			"text/plain", "s.txt", "", origin)
+		return node, err
+	}
+	node, err := put(originFor("rcpt-a", "origin://a"))
+	require.NoError(t, err)
+	_, err = put(originFor("rcpt-b", "origin://b"))
+	require.NoError(t, err)
+	page, err := s.NodeProvenance(ctx, node.ID, 10, 0)
+	require.NoError(t, err)
+	var first string
+	for _, fact := range page.Items {
+		if fact.SourceDescription == "rcpt-a" {
+			first = fact.Identity
+		}
+	}
+	require.NotEmpty(t, first)
+
+	unknown := fakeHash("ee")
+	repeat := originFor("rcpt-b", "origin://b")
+	repeat.Supersedes = &unknown
+	_, err = put(repeat)
+	require.ErrorIs(t, err, ErrProvenanceMismatch, "an unknown predecessor is rejected even on a repeated fact")
+
+	repeat.Supersedes = &first
+	_, err = put(repeat)
+	require.NoError(t, err)
+	_, err = put(repeat)
+	require.NoError(t, err, "repeating the committed correction is idempotent")
+	page, err = s.NodeProvenance(ctx, node.ID, 10, 0)
+	require.NoError(t, err)
+	active := map[string]bool{}
+	for _, fact := range page.Items {
+		if fact.SourceKind == "synthetic.receipt/v1" {
+			active[fact.SourceDescription+fact.OriginalPath] = fact.Active
+		}
+	}
+	require.False(t, active["rcpt-aorigin://a"], "the correction retires the first fact")
+	require.True(t, active["rcpt-borigin://b"])
+}
+
 // checkOriginRejectionWritesNothing proves a refused fact leaves neither the
 // node, the version, the fact nor the ingest behind.
 func checkOriginRejectionWritesNothing(t *testing.T, s *Store) {
