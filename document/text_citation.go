@@ -31,11 +31,25 @@ type TextCitation struct {
 }
 
 // ResolvedTextCitation contains exact UTF-8 text from a verified rendition.
+//
+// The remaining fields place the quotation. AnchorID, HeadingSlug, HeadingPath
+// and ContentSHA256 describe the innermost section that holds it, as in
+// TextOutlineEntry; LineStart and LineEnd are the 1-based inclusive lines of the
+// quotation itself. They are absent for a rendition too large to navigate
+// (MaxTextNavigationBytes and the other navigation limits). A quotation outside
+// every heading has no HeadingPath and the AnchorID "line-<n>", n being its
+// first line.
 type ResolvedTextCitation struct {
-	Citation   TextCitation `json:"citation"`
-	Text       string       `json:"text" minLength:"1" maxLength:"16000"`
-	TextSHA256 string       `json:"text_sha256" pattern:"^[0-9a-f]{64}$"`
-	TextBytes  int          `json:"text_bytes" minimum:"1" maximum:"64000"`
+	Citation      TextCitation `json:"citation"`
+	Text          string       `json:"text" minLength:"1" maxLength:"16000"`
+	TextSHA256    string       `json:"text_sha256" pattern:"^[0-9a-f]{64}$"`
+	TextBytes     int          `json:"text_bytes" minimum:"1" maximum:"64000"`
+	AnchorID      string       `json:"anchor_id,omitempty" maxLength:"1100"`
+	HeadingSlug   string       `json:"heading_slug,omitempty" maxLength:"1100"`
+	HeadingPath   []string     `json:"heading_path,omitempty" maxItems:"6"`
+	ContentSHA256 string       `json:"content_sha256,omitempty" pattern:"^[0-9a-f]{64}$"`
+	LineStart     int          `json:"line_start,omitzero" minimum:"1" maximum:"2147483647"`
+	LineEnd       int          `json:"line_end,omitzero" minimum:"1" maximum:"2147483647"`
 }
 
 // ValidateTextCitation checks typed identities and range bounds without rewriting them.

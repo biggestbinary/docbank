@@ -11,6 +11,7 @@ import (
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/internal/apiclient"
+	"go.kenn.io/docbank/internal/canonical"
 )
 
 // GetTextOutline checks bounds and pagination of an exact retained-text outline.
@@ -97,14 +98,19 @@ func validateTextOutlinePage(
 			(section.TitleTruncated && titleChars != document.MaxTextOutlineTitleChars) {
 			return invalid
 		}
+		if !validSectionIdentity(section.AnchorID, section.HeadingSlug, section.HeadingPath,
+			section.ContentSHA256, section.LineStart, section.LineEnd) {
+			return invalid
+		}
 		if page.Offset+i == 0 {
 			if section.Start != 0 || section.End != page.DocumentChars || section.Level != 0 ||
-				section.TitleMarkdown != "" || section.TitleTruncated {
+				section.TitleMarkdown != "" || section.TitleTruncated ||
+				section.AnchorID != "" || len(section.HeadingPath) != 0 {
 				return invalid
 			}
 			continue
 		}
-		if section.Level < 1 || section.Level > 6 {
+		if section.Level < 1 || section.Level > 6 || section.AnchorID == "" {
 			return invalid
 		}
 		if i > 0 && page.Offset+i > 1 && section.Start <= page.Sections[i-1].Start {
@@ -117,17 +123,46 @@ func validateTextOutlinePage(
 func validateTextSectionPage(
 	request document.TextSectionRequest, page document.TextSectionPage,
 ) error {
-	start := request.Section.Start + request.Offset
-	end := start + min(request.MaxChars, request.Section.End-start)
+	section := request.Section
+	if request.AnchorID != "" {
+		section = page.Section
+	}
+	if request.Offset > section.End-section.Start {
+		return errors.New("text section response does not match its request or quotation")
+	}
+	start := section.Start + request.Offset
+	end := start + min(request.MaxChars, section.End-start)
 	digest := sha256.Sum256([]byte(page.Text))
-	if page.Citation != request.Citation || page.Section != request.Section ||
-		page.Offset != request.Offset ||
+	if page.Citation != request.Citation || page.Offset != request.Offset ||
+		(request.AnchorID == "" && page.Section != request.Section) ||
+		(request.AnchorID != "" && (page.Section.End <= page.Section.Start ||
+			page.AnchorID != request.AnchorID && page.HeadingSlug != request.AnchorID)) ||
+		!validSectionIdentity(page.AnchorID, page.HeadingSlug, page.HeadingPath,
+			page.ContentSHA256, page.LineStart, page.LineEnd) ||
 		page.ActualStart != start || page.ActualEnd != end ||
-		page.NextOffset != end-request.Section.Start ||
-		page.Complete != (end == request.Section.End) || !utf8.ValidString(page.Text) ||
+		page.NextOffset != end-section.Start ||
+		page.Complete != (end == section.End) || !utf8.ValidString(page.Text) ||
 		utf8.RuneCountInString(page.Text) != end-start || page.TextBytes != len(page.Text) ||
 		page.TextSHA256 != hex.EncodeToString(digest[:]) {
 		return errors.New("text section response does not match its request or quotation")
 	}
 	return nil
+}
+
+// validSectionIdentity checks the anchor fields a section carries on the wire.
+func validSectionIdentity(
+	anchorID, slug string, path []string, contentSHA256 string, lineStart, lineEnd int,
+) bool {
+	if !utf8.ValidString(anchorID) || utf8.RuneCountInString(anchorID) > document.MaxTextAnchorChars ||
+		!utf8.ValidString(slug) || utf8.RuneCountInString(slug) > document.MaxTextAnchorChars ||
+		len(path) > document.MaxTextHeadingDepth || !canonical.IsSHA256Hex(contentSHA256) ||
+		lineStart < 1 || lineEnd < lineStart {
+		return false
+	}
+	for _, title := range path {
+		if !utf8.ValidString(title) || utf8.RuneCountInString(title) > document.MaxTextOutlineTitleChars {
+			return false
+		}
+	}
+	return true
 }

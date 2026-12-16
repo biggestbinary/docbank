@@ -22,8 +22,8 @@ func TestTextNavigationClient(t *testing.T) {
 	request := document.TextOutlineRequest{Citation: citation}
 	valid := document.TextOutlinePage{Citation: citation, DocumentChars: 9,
 		EnclosingSection: document.TextSectionRange{Start: 0, End: 9}, Total: 2,
-		Sections: []document.TextOutlineEntry{{Start: 0, End: 9},
-			{Start: 0, End: 9, Level: 1, TitleMarkdown: "T"}}}
+		Sections: []document.TextOutlineEntry{syntheticSection(document.TextOutlineEntry{Start: 0, End: 9}),
+			syntheticSection(document.TextOutlineEntry{Start: 0, End: 9, Level: 1, TitleMarkdown: "T"})}}
 	for name, mutate := range map[string]func(*document.TextOutlinePage){
 		"valid duplicate bounds": nil,
 		"identity":               func(p *document.TextOutlinePage) { p.Citation.NodeID++ },
@@ -31,6 +31,13 @@ func TestTextNavigationClient(t *testing.T) {
 		"enclosure":              func(p *document.TextOutlinePage) { p.EnclosingSection.Start = 2 },
 		"root":                   func(p *document.TextOutlinePage) { p.Sections[0].Level = 1 },
 		"root title":             func(p *document.TextOutlinePage) { p.Sections[0].TitleMarkdown = "x" },
+		"root anchor":            func(p *document.TextOutlinePage) { p.Sections[0].AnchorID = "x" },
+		"missing anchor":         func(p *document.TextOutlinePage) { p.Sections[1].AnchorID = "" },
+		"content digest":         func(p *document.TextOutlinePage) { p.Sections[1].ContentSHA256 = "x" },
+		"line span":              func(p *document.TextOutlinePage) { p.Sections[1].LineEnd = 0 },
+		"path depth": func(p *document.TextOutlinePage) {
+			p.Sections[1].HeadingPath = make([]string, document.MaxTextHeadingDepth+1)
+		},
 		"order": func(p *document.TextOutlinePage) {
 			p.Sections = append(p.Sections, p.Sections[1])
 			p.Total++
@@ -77,7 +84,8 @@ func TestTextNavigationClientSection(t *testing.T) {
 		Section: document.TextSectionRange{Start: 0, End: 5}, Offset: 1, MaxChars: 3}
 	valid := document.TextSectionPage{Citation: quote.Citation, Section: request.Section, Offset: 1,
 		ActualStart: 1, ActualEnd: 4, NextOffset: 4, Text: quote.Text, TextBytes: quote.TextBytes,
-		TextSHA256: quote.TextSHA256}
+		TextSHA256: quote.TextSHA256, AnchorID: "t", HeadingPath: []string{"T"},
+		ContentSHA256: strings.Repeat("e", 64), LineStart: 1, LineEnd: 2}
 	for name, mutate := range map[string]func(*document.TextSectionPage){
 		"valid":    nil,
 		"identity": func(p *document.TextSectionPage) { p.Citation.NodeID++ },
@@ -92,8 +100,10 @@ func TestTextNavigationClientSection(t *testing.T) {
 			p.TextBytes = 9
 			p.TextSHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(p.Text)))
 		},
-		"bytes":  func(p *document.TextSectionPage) { p.TextBytes++ },
-		"digest": func(p *document.TextSectionPage) { p.TextSHA256 = strings.Repeat("0", 64) },
+		"bytes":          func(p *document.TextSectionPage) { p.TextBytes++ },
+		"digest":         func(p *document.TextSectionPage) { p.TextSHA256 = strings.Repeat("0", 64) },
+		"content digest": func(p *document.TextSectionPage) { p.ContentSHA256 = "" },
+		"lines":          func(p *document.TextSectionPage) { p.LineEnd = 0 },
 	} {
 		t.Run(name, func(t *testing.T) {
 			response := valid
@@ -163,4 +173,15 @@ func TestTextNavigationClientTransport(t *testing.T) {
 			}
 		})
 	}
+}
+
+// syntheticSection fills the identity fields a valid outline entry carries.
+func syntheticSection(entry document.TextOutlineEntry) document.TextOutlineEntry {
+	entry.ContentSHA256 = strings.Repeat("e", 64)
+	entry.LineStart, entry.LineEnd = 1, 1
+	entry.HeadingPath = []string{}
+	if entry.Level > 0 {
+		entry.AnchorID, entry.HeadingPath = "t", []string{"T"}
+	}
+	return entry
 }

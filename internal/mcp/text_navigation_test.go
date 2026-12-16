@@ -140,13 +140,16 @@ func TestMCPTextNavigationBounds(t *testing.T) {
 				response = map[string]any{"citation": args["citation"], "section": section, "offset": 0,
 					"actual_start": 0, "actual_end": 16000, "next_offset": 16000, "complete": true,
 					"text": text, "text_bytes": len(text),
-					"text_sha256": fmt.Sprintf("%x", sha256.Sum256([]byte(text)))}
+					"text_sha256": fmt.Sprintf("%x", sha256.Sum256([]byte(text))),
+					"anchor_id":   "a", "heading_path": []string{"A"}, "content_sha256": strings.Repeat("e", 64),
+					"line_start": 1, "line_end": 2}
 			} else {
 				args["offset"] = 1
 				entries := make([]document.TextOutlineEntry, 50)
 				for i := range entries {
 					entries[i] = document.TextOutlineEntry{Start: i * 200, End: (i + 1) * 200,
-						Level: 1, TitleMarkdown: strings.Repeat("\x01", 160)}
+						Level: 1, TitleMarkdown: strings.Repeat("\x01", 160), AnchorID: "a",
+						HeadingPath: []string{"A"}, ContentSHA256: strings.Repeat("e", 64), LineStart: 1, LineEnd: 1}
 				}
 				response = map[string]any{"citation": args["citation"], "document_chars": 10000,
 					"enclosing_section": map[string]any{"start": 0, "end": 200}, "offset": 1,

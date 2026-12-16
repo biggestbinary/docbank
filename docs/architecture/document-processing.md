@@ -471,7 +471,8 @@ contributing section information. Docbank does not render or normalize the text
 again. A synthetic root covers all text, and each heading includes its
 subsections. Section bounds count Unicode code points and preserve source
 whitespace, escapes, and line endings, while labels stay bounded navigation
-metadata rather than quotations. See the
+metadata rather than quotations. Each section also gets a stable
+[anchor](section-anchors.md). See the
 [HTTP reference](http-api.md#retained-text-sections) for boundary, label, and
 pagination rules.
 

@@ -706,7 +706,10 @@ rejects unknown fields and explicit nulls.
 | `start`, `end` | Inclusive start and exclusive end in Unicode code points; `0 <= start < end <= 2147483647`, spanning at most 16,000 code points |
 
 The response returns `citation` unchanged along with `text`, `text_sha256`, and
-`text_bytes`, where the last two describe the returned UTF-8 bytes. For
+`text_bytes`, where the last two describe the returned UTF-8 bytes. It also
+places the quote with the [section anchor](section-anchors.md) fields of its
+innermost section and its own `line_start` and `line_end`; these are omitted
+when the rendition is too large to navigate. For
 example, `aé界🙂z` at `[1,4)` yields `é界🙂`, which is nine bytes. Escapes, line
 endings, and combining marks stay unchanged, and offsets refer to stored
 Markdown rather than rendered text or search segments. To assemble the
@@ -745,7 +748,8 @@ about the original document's bytes.
 exact Markdown identified by a [saved citation](#retained-text-citations). Both
 routes require an API key and reject browser sessions. Each request body is
 limited to 16 KiB, uses the normal 60-second deadline, and returns
-`Cache-Control: no-store`. Every request field listed next is required, there
+`Cache-Control: no-store`. Every request field listed next is required, except
+that a section request names its section by `section` or by `anchor_id`; there
 are no implicit defaults, and the daemon rejects unknown members and explicit
 nulls, including inside nested objects.
 
@@ -766,7 +770,9 @@ to 4,097. The result contains:
 | `next_offset` | Present only when more entries remain; equals `offset + len(sections)` |
 
 Each entry contains `start`, `end`, `level` from 0 to 6, `title_markdown`, and
-`title_truncated`. The synthetic root comes first with bounds
+`title_truncated`, plus the `anchor_id`, `heading_slug`, `heading_path`,
+`content_sha256`, `line_start`, and `line_end` described in
+[Section anchors](section-anchors.md). The synthetic root comes first with bounds
 `[0,document_chars)`, level 0, and an empty untruncated label. Only ATX and
 Setext headings directly under the Markdown document root create additional
 entries; headings inside lists or blockquotes stay content, and fenced or
@@ -794,16 +800,18 @@ offset, while an offset beyond `total` fails. Both `total` and the enclosing
 section always come from the entire admitted artifact; heading overflow never
 returns a partial outline as if it were complete.
 
-**Section.** Send `{citation, section: {start,end}, offset, max_chars}`.
-Section bounds are absolute code-point positions and must match the root or a
-complete heading section. `offset` is relative to the section, from zero
+**Section.** Send `{citation, section: {start,end}, offset, max_chars}`, or
+`{citation, anchor_id, offset, max_chars}` to name the section by an
+[anchor](section-anchors.md#read-a-section-by-anchor); the response then carries
+its bounds. Section bounds are absolute code-point positions and must match the
+root or a complete heading section. `offset` is relative to the section, from zero
 through its length, and `max_chars` accepts 1 to 16,000. All positions must be
 at most 2,147,483,647, and section end must exceed start. A whole section can
 exceed the citation length limit.
 
 The response echoes `citation`, `section`, and `offset`, and returns
 `actual_start`, `actual_end`, `next_offset`, `complete`, `text`,
-`text_sha256`, and `text_bytes`:
+`text_sha256`, and `text_bytes`, plus the section's anchor fields:
 
 ```text
 actual_start = section.start + offset
