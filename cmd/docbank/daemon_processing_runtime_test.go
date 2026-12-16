@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/document/docling"
 	"go.kenn.io/docbank/document/epub"
+	"go.kenn.io/docbank/document/mhtml"
 	"go.kenn.io/docbank/document/plaintext"
 	"go.kenn.io/docbank/document/vision"
 	"go.kenn.io/docbank/internal/api"
@@ -435,85 +436,32 @@ func plaintextProcessingConfig(descriptorFingerprint string) config.Config {
 	return cfg
 }
 
-func epubRuntimeConfig(t *testing.T, maxBytes int64, maxUnits int) config.Config {
-	t.Helper()
-	provider, err := epub.New(epub.Profile{MaxDocumentBytes: maxBytes, MaxUnits: int64(maxUnits)})
-	require.NoError(t, err)
-	cfg := plaintextProcessingConfig(provider.Descriptor().Fingerprint)
-	profile := cfg.RenditionProfiles["plaintext"]
-	profile.AdapterContract = epubRenditionAdapter
-	profile.DescriptorID = provider.Descriptor().ID
-	profile.MaxDocumentBytes, profile.MaxUnits = maxBytes, maxUnits
-	delete(cfg.RenditionProfiles, "plaintext")
-	cfg.RenditionProfiles["epub"] = profile
-	processingProfile := cfg.ProcessingProfiles["private-text"]
-	processingProfile.Rendition = "epub"
-	delete(cfg.ProcessingProfiles, "private-text")
-	cfg.ProcessingProfiles["epub"] = processingProfile
-	return cfg
+// localDocumentKind describes one in-process document provider the daemon runs
+// from a portable rendition profile. EPUB and web archives share every test
+// below, so a new kind adds one entry here.
+type localDocumentKind struct {
+	name      string // rendition and processing profile name
+	adapter   string
+	processor string // runtime disclosure of the in-process provider
+	filename  string
+	newDesc   func(maxBytes int64, maxUnits int64) (document.RenditionDescriptor, error)
+	// source builds a synthetic document whose only visible text is text, plus
+	// content that must never reach the rendition.
+	source func(t *testing.T, text string) (data []byte, hidden []string)
 }
 
-func TestEPUBRuntimeDescriptorAndLimits(t *testing.T) {
-	for _, test := range []struct {
-		name   string
-		change func(*config.RenditionProfileConfig)
-		want   string
-	}{
-		{"500 MiB boundary", func(*config.RenditionProfileConfig) {}, ""},
-		{"above 500 MiB", func(p *config.RenditionProfileConfig) { p.MaxDocumentBytes++ }, "max document bytes"},
-		{"stale fingerprint", func(p *config.RenditionProfileConfig) { p.DescriptorFingerprint = strings.Repeat("0", 64) }, "descriptor differs"},
-		{"wrong provider", func(p *config.RenditionProfileConfig) { p.DescriptorID = "plaintext.in-process-v1" }, "descriptor differs"},
-		{"wrong trust", func(p *config.RenditionProfileConfig) { p.TrustBoundary = "operator_network" }, "descriptor differs"},
-		{"changed byte limit", func(p *config.RenditionProfileConfig) { p.MaxDocumentBytes-- }, "descriptor differs"},
-		{"changed unit limit", func(p *config.RenditionProfileConfig) { p.MaxUnits++ }, "descriptor differs"},
-		{"unknown adapter", func(p *config.RenditionProfileConfig) { p.AdapterContract = "missing/v1" }, "skip"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			cfg := epubRuntimeConfig(t, 500<<20, 1)
-			profile := cfg.RenditionProfiles["epub"]
-			test.change(&profile)
-			cfg.RenditionProfiles["epub"] = profile
-			require.NoError(t, cfg.Validate())
-			profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
-			switch test.want {
-			case "skip":
-				require.NoError(t, err)
-				require.NotContains(t, profiles, "epub")
-			case "":
-				require.NoError(t, err)
-				require.Contains(t, profiles, "epub")
-				expected, err := epub.New(epub.Profile{MaxDocumentBytes: 500 << 20, MaxUnits: 1})
-				require.NoError(t, err)
-				require.Equal(t, expected.Descriptor(), profiles["epub"].RenditionProvider.Descriptor())
-			default:
-				require.ErrorContains(t, err, test.want)
+var localDocumentKinds = []localDocumentKind{
+	{
+		name: "epub", adapter: epubRenditionAdapter, processor: "epub.in-process-v1", filename: "book.epub",
+		newDesc: func(maxBytes, maxUnits int64) (document.RenditionDescriptor, error) {
+			provider, err := epub.New(epub.Profile{MaxDocumentBytes: maxBytes, MaxUnits: maxUnits})
+			if err != nil {
+				return document.RenditionDescriptor{}, err
 			}
-		})
-	}
-}
-
-func TestDaemonEPUBAndPlaintextProcessing(t *testing.T) {
-	for _, test := range []struct {
-		name, mode       string
-		discloseFilename bool
-	}{
-		{"exact units/disclosed", "exact units", true},
-		{"exact units/withheld", "exact units", false},
-		{"over units/disclosed", "over units", true},
-		{"over units/withheld", "over units", false},
-		{"plaintext", "plaintext", false},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			mode := test.mode
-			cfg := epubRuntimeConfig(t, 500<<20, 1)
-			profile := cfg.RenditionProfiles["epub"]
-			profile.DiscloseFilename = test.discloseFilename
-			cfg.RenditionProfiles["epub"] = profile
-			profileName, filename := "epub", "book.epub"
-			text := "needle " + strings.Repeat("x", 80*48-len("needle "))
-			if mode == "over units" {
-				text += "x"
-			}
+			return provider.Descriptor(), nil
+		},
+		source: func(t *testing.T, text string) ([]byte, []string) {
+			t.Helper()
 			var source bytes.Buffer
 			writer := zip.NewWriter(&source)
 			for _, entry := range []struct{ name, body string }{
@@ -528,17 +476,142 @@ func TestDaemonEPUBAndPlaintextProcessing(t *testing.T) {
 				require.NoError(t, err)
 			}
 			require.NoError(t, writer.Close())
+			return source.Bytes(), nil
+		},
+	},
+	{
+		name: "mhtml", adapter: mhtmlRenditionAdapter, processor: "mhtml.in-process-v1", filename: "page.mhtml",
+		newDesc: func(maxBytes, maxUnits int64) (document.RenditionDescriptor, error) {
+			provider, err := mhtml.New(mhtml.Profile{MaxDocumentBytes: maxBytes, MaxUnits: maxUnits})
+			if err != nil {
+				return document.RenditionDescriptor{}, err
+			}
+			return provider.Descriptor(), nil
+		},
+		source: func(_ *testing.T, text string) ([]byte, []string) {
+			return []byte("Date: Mon, 01 Jan 2024 00:00:00 +0000\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related; type=\"text/html\"; boundary=\"----=_Part_1\"\r\n\r\n" +
+					"------=_Part_1\r\nContent-Type: text/html; charset=utf-8\r\nContent-Location: https://example.test/page\r\n\r\n" +
+					"<html><head><script>var hidden = 1;</script></head><body><p>" + text + "</p><img src=\"https://example.test/pixel.gif\"><img src=\"cid:a@example.test\"></body></html>\r\n" +
+					"------=_Part_1\r\nContent-Type: image/gif\r\nContent-Transfer-Encoding: base64\r\nContent-ID: <a@example.test>\r\n\r\nR0lGODlhAQABAAAAACw=\r\n------=_Part_1--\r\n"),
+				[]string{"hidden", "pixel.gif"}
+		},
+	},
+}
+
+// runtimeConfig binds the kind's provider to a portable profile named after it.
+func (kind localDocumentKind) runtimeConfig(t *testing.T, maxBytes int64, maxUnits int) config.Config {
+	t.Helper()
+	descriptor, err := kind.newDesc(maxBytes, int64(maxUnits))
+	require.NoError(t, err)
+	cfg := plaintextProcessingConfig(descriptor.Fingerprint)
+	profile := cfg.RenditionProfiles["plaintext"]
+	profile.AdapterContract = kind.adapter
+	profile.DescriptorID = descriptor.ID
+	profile.MaxDocumentBytes, profile.MaxUnits = maxBytes, maxUnits
+	delete(cfg.RenditionProfiles, "plaintext")
+	cfg.RenditionProfiles[kind.name] = profile
+	processingProfile := cfg.ProcessingProfiles["private-text"]
+	processingProfile.Rendition = kind.name
+	delete(cfg.ProcessingProfiles, "private-text")
+	cfg.ProcessingProfiles[kind.name] = processingProfile
+	return cfg
+}
+
+func TestLocalDocumentRuntimeDescriptorAndLimits(t *testing.T) {
+	for index, kind := range localDocumentKinds {
+		other := localDocumentKinds[(index+1)%len(localDocumentKinds)]
+		otherDescriptor, err := other.newDesc(500<<20, 1)
+		require.NoError(t, err)
+		for _, test := range []struct {
+			name   string
+			change func(*config.RenditionProfileConfig)
+			want   string
+		}{
+			{"500 MiB boundary", func(*config.RenditionProfileConfig) {}, ""},
+			{"above 500 MiB", func(p *config.RenditionProfileConfig) { p.MaxDocumentBytes++ }, "max document bytes"},
+			{"stale fingerprint", func(p *config.RenditionProfileConfig) { p.DescriptorFingerprint = strings.Repeat("0", 64) }, "descriptor differs"},
+			{"wrong provider", func(p *config.RenditionProfileConfig) { p.DescriptorID = otherDescriptor.ID }, "descriptor differs"},
+			{"wrong trust", func(p *config.RenditionProfileConfig) { p.TrustBoundary = "operator_network" }, "descriptor differs"},
+			{"changed byte limit", func(p *config.RenditionProfileConfig) { p.MaxDocumentBytes-- }, "descriptor differs"},
+			{"changed unit limit", func(p *config.RenditionProfileConfig) { p.MaxUnits++ }, "descriptor differs"},
+			{"unknown adapter", func(p *config.RenditionProfileConfig) { p.AdapterContract = "missing/v1" }, "skip"},
+		} {
+			t.Run(kind.name+"/"+test.name, func(t *testing.T) {
+				cfg := kind.runtimeConfig(t, 500<<20, 1)
+				profile := cfg.RenditionProfiles[kind.name]
+				test.change(&profile)
+				cfg.RenditionProfiles[kind.name] = profile
+				require.NoError(t, cfg.Validate())
+				profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+				switch test.want {
+				case "skip":
+					require.NoError(t, err)
+					require.NotContains(t, profiles, kind.name)
+				case "":
+					require.NoError(t, err)
+					require.Contains(t, profiles, kind.name)
+					expected, err := kind.newDesc(500<<20, 1)
+					require.NoError(t, err)
+					require.Equal(t, expected, profiles[kind.name].RenditionProvider.Descriptor())
+				default:
+					require.ErrorContains(t, err, test.want)
+				}
+			})
+		}
+	}
+}
+
+func TestDaemonLocalDocumentAndPlaintextProcessing(t *testing.T) {
+	type testCase struct {
+		name, mode, filename string
+		kind                 localDocumentKind
+		discloseFilename     bool
+	}
+	var cases []testCase
+	for _, kind := range localDocumentKinds {
+		for _, c := range []struct {
+			mode     string
+			disclose bool
+		}{
+			{"exact units", true}, {"exact units", false}, {"over units", true}, {"over units", false},
+		} {
+			cases = append(cases, testCase{
+				name: kind.name + "/" + c.mode + "/" + map[bool]string{true: "disclosed", false: "withheld"}[c.disclose],
+				mode: c.mode, filename: kind.filename, kind: kind, discloseFilename: c.disclose,
+			})
+		}
+	}
+	// A web archive is also named .mht, and Confluence exports one as .doc.
+	for _, filename := range []string{"page.mht", "export.doc"} {
+		cases = append(cases, testCase{name: "mhtml/" + filename, mode: "exact units", filename: filename,
+			kind: localDocumentKinds[1], discloseFilename: true})
+	}
+	cases = append(cases, testCase{name: "plaintext", mode: "plaintext", filename: "ordinary.txt"})
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			mode, profileName := test.mode, test.kind.name
+			text := "needle " + strings.Repeat("x", 80*48-len("needle "))
+			if mode == "over units" {
+				text += "x"
+			}
+			var source []byte
+			var hidden []string
+			var cfg config.Config
 			if mode == "plaintext" {
 				fingerprint, err := plaintextProviderForDaemonTest()
 				require.NoError(t, err)
-				cfg = plaintextProcessingConfig(fingerprint)
-				profileName, filename = "private-text", "ordinary.txt"
+				cfg, profileName = plaintextProcessingConfig(fingerprint), "private-text"
 				text = "needle plaintext stays local"
-				source.Reset()
-				source.WriteString(text)
+				source = []byte(text)
+			} else {
+				cfg = test.kind.runtimeConfig(t, 500<<20, 1)
+				profile := cfg.RenditionProfiles[profileName]
+				profile.DiscloseFilename = test.discloseFilename
+				cfg.RenditionProfiles[profileName] = profile
+				source, hidden = test.kind.source(t, text)
 			}
 			require.NoError(t, cfg.Validate())
-			cfg.Server.APIKey = "synthetic-epub-runtime-key"
+			cfg.Server.APIKey = "synthetic-local-document-runtime-key"
 			root := t.TempDir()
 			require.NoError(t, writeDaemonASRConfig(root, cfg))
 			t.Setenv("DOCBANK_HOME", root)
@@ -546,11 +619,11 @@ func TestDaemonEPUBAndPlaintextProcessing(t *testing.T) {
 			runtime := waitForDaemon(t, root)
 			daemon := daemonconn.New("http://"+runtime.Address, cfg.Server.APIKey)
 			t.Cleanup(func() { require.NoError(t, daemon.Close()) })
-			path := filepath.Join(t.TempDir(), filename)
-			require.NoError(t, os.WriteFile(path, source.Bytes(), 0o600))
-			_, err := runCLI(t, "add", path, "--dest", "/books")
+			path := filepath.Join(t.TempDir(), test.filename)
+			require.NoError(t, os.WriteFile(path, source, 0o600))
+			_, err := runCLI(t, "add", path, "--dest", "/docs")
 			require.NoError(t, err)
-			node, err := daemon.API().ResolvePath(t.Context(), &apiclient.ResolvePathRequestOptions{Query: &apiclient.ResolvePathQuery{Path: "/books/" + filename}})
+			node, err := daemon.API().ResolvePath(t.Context(), &apiclient.ResolvePathRequestOptions{Query: &apiclient.ResolvePathQuery{Path: "/docs/" + test.filename}})
 			require.NoError(t, err)
 			selector := api.ProcessingSelector{NodeID: node.ID, ContentVersionID: node.CurrentVersionID, Profile: profileName}
 			plan, err := daemon.API().PlanDocumentProcessing(t.Context(), &apiclient.PlanDocumentProcessingRequestOptions{Body: &api.ProcessingPlanRequest{Selector: selector}})
@@ -559,10 +632,10 @@ func TestDaemonEPUBAndPlaintextProcessing(t *testing.T) {
 			require.Equal(t, "local_process", plan.Flow[0].TrustBoundary)
 			require.Equal(t, "in-process", plan.Flow[0].RuntimeDisclosure.Endpoint)
 			if mode != "plaintext" {
-				require.Equal(t, "epub.in-process-v1", plan.Flow[0].RuntimeDisclosure.UltimateProcessor)
+				require.Equal(t, test.kind.processor, plan.Flow[0].RuntimeDisclosure.UltimateProcessor)
 				require.Equal(t, test.discloseFilename, plan.Flow[0].DiscloseFilename)
 				if test.discloseFilename {
-					require.Equal(t, filename, plan.Flow[0].Filename)
+					require.Equal(t, test.filename, plan.Flow[0].Filename)
 				} else {
 					require.Empty(t, plan.Flow[0].Filename)
 				}
@@ -586,7 +659,7 @@ func TestDaemonEPUBAndPlaintextProcessing(t *testing.T) {
 			_, err = original.CopyVerified(&originalBytes)
 			require.NoError(t, err)
 			require.NoError(t, original.Close())
-			require.Equal(t, source.Bytes(), originalBytes.Bytes())
+			require.Equal(t, source, originalBytes.Bytes())
 			stream, err := daemon.RenditionForSelector(t.Context(), selector, 1<<20)
 			if mode == "over units" {
 				require.Error(t, err)
@@ -597,6 +670,9 @@ func TestDaemonEPUBAndPlaintextProcessing(t *testing.T) {
 				require.NoError(t, err)
 				require.NoError(t, stream.Close())
 				require.Contains(t, body.String(), text)
+				for _, absent := range hidden {
+					require.NotContains(t, body.String(), absent)
+				}
 			}
 			search, err := daemon.SearchDocuments(t.Context(), api.DocumentSearchRequest{
 				Query: "needle", Mode: "lexical", Profile: profileName, Limit: 10,

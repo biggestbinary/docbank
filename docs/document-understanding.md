@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-10-10
+last_edited: 2026-12-14
 title: Document understanding in Go
 description: Choose Go packages for document extraction, canonical evidence, renditions, and embeddings without opening a Docbank vault.
 ---
@@ -51,6 +51,7 @@ renditions; for the optional pinned local page runtime, see
 |------------------|---------------|--------------------|
 | `document/pdftext` | In process | PDF text-layer pages and exact `no_text_layer` omissions, with optional local per-page OCR |
 | `document/epub` | In process | EPUB XHTML spine text and virtual usage |
+| `document/mhtml` | In process | RFC 2557 web archives and `.doc` files that hold one; HTML text only, one section unit for each HTML part |
 | [`document/plaintext`](https://github.com/kenn-io/docbank/tree/main/document/plaintext) | In process | UTF-8 text, including declared source, structured-text, CSV, and mail formats; one generic unit with degraded provenance |
 | [`document/suppliedtranscript`](https://github.com/kenn-io/docbank/tree/main/document/suppliedtranscript) | In process | Caller-held transcript text for bounded WAV, MP3, and M4A, plus supplied SubRip captions for WAV, MP3, M4A, and MP4 originals; captions produce timed segment units with supplied provenance |
 | [`document/pymupdf`](https://github.com/kenn-io/docbank/tree/main/document/pymupdf) | Local process | PDF text through a pinned, digest-verified executable |
@@ -243,6 +244,54 @@ detector's ZIP limits, and rejects unsupported packages with
 `policy_rejected`, while a cumulative total exactly equal to `MaxUnits` is accepted.
 Truncated output and partially processed books produce no successful provider
 result.
+
+## Extract web archives locally
+
+Use `document/mhtml` to extract text in process as `mhtml.in-process-v1` from an
+RFC 2557 web archive: a `.mhtml` or `.mht` file, a `multipart/related` or
+`application/x-mimearchive` message, or a Confluence "Export to Word" `.doc`
+file that is really such an archive. Docbank decides by content, not by the
+extension. A file that starts with the compound-file signature stays a Word
+document, and an archive saved under a `.doc` name is detected as `mhtml`.
+Construct the provider with
+`mhtml.New(mhtml.Profile{MaxDocumentBytes: 16 << 20, MaxUnits: 1000})`. Both
+limits are required, with the same ranges as EPUB. The descriptor reports
+`local_process` and binds both limits to its policy identity.
+
+Select it in the daemon with the `docbank-mhtml-rendition/v1` adapter, and set
+`max_document_bytes` and `max_units` to match the limits you used to construct
+the descriptor.
+
+The provider reads the archive in memory and never opens a network connection.
+It decodes base64 and quoted-printable parts and converts the declared
+character set to UTF-8 once, for preflight inspection and extraction alike. A
+byte order mark wins, then the `Content-Type` charset; a `<meta charset>` in the
+page is ignored. An HTML part with an unknown or replacement charset, an odd-length
+UTF-16 body, or text that is not valid UTF-8 refuses the whole archive at
+inspection. It keeps the visible text of each `text/html` part, with
+the archive's root page first, and emits one `section` unit for each part named
+`part-<n>`. Scripts, styles, frames, forms, SVG, and other active elements add
+no text. Images add only their `alt` text.
+
+The provider looks for a reference that would make a browser fetch a resource:
+`src`, `srcset`, `data`, `poster`, `background`, link and base `href`,
+stylesheet `url()` and `@import`. A reference to a part of the same archive
+(`cid:`, a matching `Content-Location`, or a `data:` URI) is not external, and
+neither is a relative or opaque value. Any other absolute reference is external
+and is never fetched. A CSS lexer reads `<style>` text and `style` attributes,
+so `url()` inside a comment is ignored and an escape such as `u\72l(` is seen.
+CSS that the lexer rejects, such as an unterminated string, yields no
+references and is not counted as external. When a page has an external
+reference, the receipt carries the warning `external_references_blocked`.
+When a `.doc` name held an archive, it carries `converted_format`. A withheld
+filename never earns that warning.
+
+Media inspection bounds the archive before a provider runs. It limits the number
+of MIME parts, the nesting depth, each decoded part, the decoded total, and the
+text size. The same MIME-tree bounds now apply to `message/rfc822` sources:
+`MaxEntries` limits the parts and `MaxExpandedBytes` limits their decoded bytes.
+An archive that exceeds a bound, has no HTML part, or has a malformed container
+is refused. Output or virtual-unit overflow returns `policy_rejected`.
 
 ## Build canonical evidence and a rendition
 
