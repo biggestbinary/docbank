@@ -80,17 +80,19 @@ func TestProcessingServiceRefusesUnsupportedFormatBeforeEnqueue(t *testing.T) {
 func TestProcessingServiceSourceFenceIsBoundedCanonicalAuthority(t *testing.T) {
 	t.Parallel()
 	ids := []string{"00000000-0000-4000-8000-000000000002", "00000000-0000-4000-8000-000000000001"}
-	normalized, err := normalizeFenceIDs(ids)
+	normalized, err := normalizeFenceIDs(ids, MaxSourceFenceIDs)
 	require.NoError(t, err)
 	require.Equal(t, []string{"00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"}, normalized)
 	require.Equal(t, []string{"00000000-0000-4000-8000-000000000002", "00000000-0000-4000-8000-000000000001"}, ids)
 
-	_, err = normalizeFenceIDs(nil)
+	_, err = normalizeFenceIDs(nil, MaxSourceFenceIDs)
 	require.ErrorContains(t, err, "between 1")
-	_, err = normalizeFenceIDs([]string{ids[0], ids[0]})
+	_, err = normalizeFenceIDs([]string{ids[0], ids[0]}, MaxSourceFenceIDs)
 	require.ErrorContains(t, err, "duplicate")
-	_, err = normalizeFenceIDs(make([]string, MaxSourceFenceIDs+1))
+	_, err = normalizeFenceIDs(make([]string, MaxSourceFenceIDs+1), MaxSourceFenceIDs)
 	require.ErrorContains(t, err, strconv.Itoa(MaxSourceFenceIDs))
+	_, err = normalizeFenceIDs(make([]string, MaxSearchFenceIDs+1), MaxSearchFenceIDs)
+	require.ErrorContains(t, err, strconv.Itoa(MaxSearchFenceIDs))
 }
 
 func TestDerivativePurgeRequiresCanonicalContentVersionIDs(t *testing.T) {
@@ -183,14 +185,14 @@ func (inertRenditionProvider) Render(context.Context, document.AuthorizedUpload,
 	return document.RenditionResult{}, nil
 }
 
-func BenchmarkProcessingServiceSourceFence4096(b *testing.B) {
-	ids := make([]string, MaxSourceFenceIDs)
+func BenchmarkProcessingServiceSourceFence(b *testing.B) {
+	ids := make([]string, MaxSearchFenceIDs)
 	for index := range ids {
 		ids[index] = fmt.Sprintf("00000000-0000-4000-8000-%012d", index)
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := normalizeFenceIDs(ids); err != nil {
+		if _, err := normalizeFenceIDs(ids, MaxSearchFenceIDs); err != nil {
 			b.Fatal(err)
 		}
 	}

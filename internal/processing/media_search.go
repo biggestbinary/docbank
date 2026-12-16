@@ -146,7 +146,7 @@ func validateMediaSearch(
 	request SearchRequest, ids []string,
 ) ([]MediaTranscriptRequest, error) {
 	sources := request.MediaSources
-	if len(sources) == 0 || len(sources) > store.MaxSearchSourceFenceIDs {
+	if len(sources) == 0 || len(sources) > store.MaxResolvedSourceFenceIDs {
 		return nil, ErrMediaSearchInvalid
 	}
 	fence := make(map[string]bool, len(ids))

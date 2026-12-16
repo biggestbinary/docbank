@@ -515,7 +515,7 @@ func validateDocumentSimilarReport(request api.DocumentSimilarRequest, report ap
 
 func validateDocumentSearchReport(request api.DocumentSearchRequest, report api.DocumentSearchReport) error {
 	if request.Scope == nil && (!validUUIDv4(request.Fence.VaultUID) || len(request.Fence.ContentVersionIDs) < 1 ||
-		len(request.Fence.ContentVersionIDs) > 4096) {
+		len(request.Fence.ContentVersionIDs) > processing.MaxSearchFenceIDs) {
 		return errors.New("request fence identity is invalid")
 	}
 	versions := make(map[string]struct{}, len(request.Fence.ContentVersionIDs))

@@ -61,6 +61,8 @@ type documentSearchCLIOptions struct {
 	MinSimilarity     *float64
 	JSON              bool
 	Agent             bool
+	// Similar bounds the fence by the similarity limit, not the search limit.
+	Similar bool
 }
 
 var searchCmd = &cobra.Command{
@@ -105,7 +107,7 @@ var searchCmd = &cobra.Command{
 					return usageError(fmt.Errorf("--similar-to cannot be combined with --%s", flag))
 				}
 			}
-			options := documentSearchCLIOptions{Mode: "semantic", Profile: searchProfile, BindingID: searchBinding, ContentVersionIDs: searchSourceVersions, Limit: searchLimit, JSON: searchJSON, Agent: searchAgent}
+			options := documentSearchCLIOptions{Mode: "semantic", Profile: searchProfile, BindingID: searchBinding, ContentVersionIDs: searchSourceVersions, Limit: searchLimit, JSON: searchJSON, Agent: searchAgent, Similar: true}
 			if !cmd.Flags().Changed("limit") {
 				options.Limit = 20
 			}
@@ -559,8 +561,12 @@ func validateDocumentSearchOptions(query string, options documentSearchCLIOption
 	if len(options.ContentVersionIDs) == 0 {
 		return usageError(errors.New("at least one --source-version is required; use current_version_id from \"docbank document stat <path-or-id> --json\""))
 	}
-	if len(options.ContentVersionIDs) > 4096 {
-		return usageError(errors.New("at most 4096 --source-version values are allowed"))
+	limit := processing.MaxSearchFenceIDs
+	if options.Similar {
+		limit = processing.MaxSourceFenceIDs
+	}
+	if len(options.ContentVersionIDs) > limit {
+		return usageError(fmt.Errorf("at most %d --source-version values are allowed", limit))
 	}
 	seen := make(map[string]struct{}, len(options.ContentVersionIDs))
 	for _, versionID := range options.ContentVersionIDs {

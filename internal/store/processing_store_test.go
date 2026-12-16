@@ -242,3 +242,32 @@ func TestProcessingSourceFencePreservesCanceledQuery(t *testing.T) {
 	_, err = s.resolveFilteredProcessingSourceFenceSnapshot(ctx, tx, SearchOptions{TagID: tag.ID})
 	require.ErrorIs(t, err, context.Canceled)
 }
+
+func TestSearchFenceAcceptsMoreThanResolvedFenceLimit(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	const total = MaxResolvedSourceFenceIDs + 904
+	ids := insertProcessingFenceFiles(t, s, total)
+
+	hits, truncated, err := s.SearchPageWithOptions(t.Context(), "f-", total, SearchOptions{ContentVersionIDs: ids})
+	require.NoError(t, err, "search names every version of a fence above the resolved-fence bound")
+	require.False(t, truncated)
+	assert.Len(t, hits, total)
+	leaked := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		leaked[id] = true
+	}
+	for _, hit := range hits {
+		assert.True(t, leaked[hit.Node.CurrentVersionID], "a hit outside the fence")
+	}
+
+	_, err = s.ResolveProcessingSourceFence(t.Context(), ProcessingSourceFenceRequest{ContentVersionIDs: ids})
+	var tooLarge *ProcessingSourceFenceScopeError
+	require.ErrorAs(t, err, &tooLarge, "a resolved fence stays bounded because the daemon returns it")
+	assert.Equal(t, MaxResolvedSourceFenceIDs, tooLarge.Limit)
+	assert.Equal(t, total, tooLarge.ObservedScopeCount)
+
+	s.SetMaxSearchSourceFenceIDsForTest(total - 1)
+	_, _, err = s.SearchPageWithOptions(t.Context(), "f-", 10, SearchOptions{ContentVersionIDs: ids})
+	require.ErrorContains(t, err, "search source fence exceeds")
+}

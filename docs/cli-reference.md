@@ -1494,7 +1494,7 @@ docbank search <query> --mode <lexical|semantic|hybrid|auto> --profile <name> --
 Search retained processing results for the source versions you list. That set
 is the source fence: results come only from those versions. You must pass
 `--mode`, an executable `--profile`, at least one `--source-version`, and
-non-blank query text. You can supply up to 4,096 distinct canonical UUIDv4
+non-blank query text. You can supply up to 65,536 distinct canonical UUIDv4
 version IDs, and the CLI adds the selected daemon's vault UUID.
 
 | Flag or mode | Contract |

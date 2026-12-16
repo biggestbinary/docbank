@@ -2368,7 +2368,7 @@ export const DocumentSearchRequestMode = {
 export interface DocumentSourceFence {
   /**
      * @minItems 1
-     * @maxItems 4096
+     * @maxItems 65536
      */
   content_version_ids: string[];
   vault_uid: string;

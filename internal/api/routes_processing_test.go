@@ -968,6 +968,45 @@ func TestProcessingRoutesRunReadCoverAndSearchOneExactVersion(t *testing.T) {
 	assert.Equal(t, []string{"degraded_provenance"}, searched.Results[0].Warnings, "the result carries the build's warnings")
 }
 
+func TestDocumentSearchFenceAcceptsMoreThanResolvedFenceLimit(t *testing.T) {
+	t.Parallel()
+	ts, catalog := newTestServer(t, configureProcessingTestService(t))
+	node := createFileWithContent(t, ts, catalog, "/search.txt", "needle content\n")
+	selector := map[string]any{"node_id": node.ID, "content_version_id": node.CurrentVersionID, "profile": "private"}
+	planResponse, planBody := do(t, ts, http.MethodPost, "/api/v1/processing/plans", nil, map[string]any{"selector": selector})
+	require.Equal(t, http.StatusOK, planResponse.StatusCode, planBody)
+	var plan api.ProcessingPlan
+	require.NoError(t, json.Unmarshal([]byte(planBody), &plan))
+	jobResponse, jobBody := do(t, ts, http.MethodPost, "/api/v1/processing/jobs", nil,
+		map[string]any{"selector": selector, "plan_fingerprint": plan.Fingerprint, "consent": true})
+	require.Equal(t, http.StatusOK, jobResponse.StatusCode, jobBody)
+	require.NotEmpty(t, processingJobFromStream(t, jobBody).AttachmentID)
+	fence := func(size int) map[string]any {
+		ids := []string{node.CurrentVersionID}
+		for index := 1; index < size; index++ {
+			ids = append(ids, fmt.Sprintf("00000000-0000-4000-8000-%012d", index))
+		}
+		return map[string]any{"vault_uid": catalog.VaultID(), "content_version_ids": ids}
+	}
+	for _, size := range []int{processing.MaxSourceFenceIDs + 1, processing.MaxSearchFenceIDs} {
+		response, body := do(t, ts, http.MethodPost, "/api/v1/search", nil, map[string]any{
+			"query": "needle", "mode": "lexical", "profile": "private", "fence": fence(size)})
+		require.Equal(t, http.StatusOK, response.StatusCode, body)
+		var report api.DocumentSearchReport
+		require.NoError(t, json.Unmarshal([]byte(body), &report))
+		require.Len(t, report.Results, 1, "fence of %d", size)
+		assert.Equal(t, node.CurrentVersionID, report.Results[0].ContentVersionID)
+	}
+	response, body := do(t, ts, http.MethodPost, "/api/v1/search", nil, map[string]any{
+		"query": "needle", "mode": "lexical", "profile": "private", "fence": fence(processing.MaxSearchFenceIDs + 1)})
+	assert.Equal(t, http.StatusUnprocessableEntity, response.StatusCode, body)
+
+	similar := map[string]any{"selector": selector, "fence": fence(processing.MaxSourceFenceIDs + 1)}
+	response, body = do(t, ts, http.MethodPost, "/api/v1/search/similar", nil, similar)
+	assert.Equal(t, http.StatusUnprocessableEntity, response.StatusCode, body)
+	assert.Contains(t, body, `"code":"validation"`, "similarity keeps the resolved-fence bound")
+}
+
 func TestDocumentSearchRejectsUnknownBinding(t *testing.T) {
 	t.Parallel()
 	ts, catalog := newTestServer(t, configureProcessingTestServiceWithEmbedding(t))

@@ -1,6 +1,7 @@
 package daemonconn
 
 import (
+	"fmt"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/docbank/internal/api"
 	"testing"
@@ -25,4 +26,21 @@ func TestSelectedMediaLexicalFallbackReceipt(t *testing.T) {
 	bad = report
 	bad.Reranking = &api.DocumentSearchRerankingReceipt{Outcome: "skipped"}
 	require.Error(t, validateDocumentSearchReport(reranked, bad))
+}
+
+func TestSearchReportValidatesLargeFenceBound(t *testing.T) {
+	versions := func(n int) []string {
+		ids := make([]string, n)
+		for i := range ids {
+			ids[i] = fmt.Sprintf("00000000-0000-4000-8000-%012d", i)
+		}
+		return ids
+	}
+	report := api.DocumentSearchReport{RequestedMode: "lexical", ActualMode: "lexical",
+		Coverage: api.DocumentSearchCoverage{State: "unknown"}}
+	request := api.DocumentSearchRequest{Query: "fixture", Mode: "lexical", Profile: "private",
+		Fence: api.DocumentSourceFence{VaultUID: "11111111-1111-4111-8111-111111111111", ContentVersionIDs: versions(5000)}}
+	require.NoError(t, validateDocumentSearchReport(request, report), "a fence above 4096 is valid for search")
+	request.Fence.ContentVersionIDs = versions(65537)
+	require.ErrorContains(t, validateDocumentSearchReport(request, report), "request fence identity is invalid")
 }

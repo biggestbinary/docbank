@@ -128,9 +128,9 @@ continuations. The vault's lifecycle lock keeps the vault open until admitted
 operations return.
 
 Search requires a configured processing `profile` and exactly one of
-`content_version_ids` or `filters`. Explicit version lists are capped at 4,096
-current versions, while filter searches cover every matching live file without
-that cap. Empty scopes still run a normal search, including query and profile
+`content_version_ids` or `filters`. Explicit version lists are capped at 65,536
+versions, while filter searches cover every matching live file without that
+cap. Empty scopes still run a normal search, including query and profile
 validation. Vault info reports logical inventory for the admitted vault, and
 exact-document retrieval sits outside this execution subset. Cursors belong to
 the reader's vault and process lifetime; restart listing after reopening the

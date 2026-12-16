@@ -32,8 +32,15 @@ import (
 	"go.kenn.io/kit/search/sqlquery"
 )
 
-// MaxSearchSourceFenceIDs is the shared hard bound for exact search authority.
-const MaxSearchSourceFenceIDs = 4096
+// MaxSearchSourceFenceIDs bounds the content versions one search request may
+// name. The list reaches SQL as a single JSON parameter, so the bound limits
+// request size, not SQL variables.
+const MaxSearchSourceFenceIDs = 65536
+
+// MaxResolvedSourceFenceIDs bounds a fence the daemon returns to its caller (a
+// resolved metadata filter or an explicit list) and a coverage request, whose
+// version IDs travel in a URL. It also bounds the media selectors of one search.
+const MaxResolvedSourceFenceIDs = 4096
 
 // SearchHit is a search result with its display path.
 type SearchHit struct {
@@ -1450,7 +1457,7 @@ func (s *Store) scanSemanticRowsLimit(ctx context.Context, tx metadataQuerier, p
 		if postgres {
 			join, index = "JOIN", ""
 		}
-		// Explicit version fences are bounded to 4096 IDs. Other filters keep
+		// Explicit version fences are bounded by MaxSearchSourceFenceIDs. Other filters keep
 		// the embedding scan so unembedded files do not drive their cost.
 		prefix = `WITH scoped_versions AS MATERIALIZED (
    SELECT cv.version_id FROM content_versions cv

@@ -5007,7 +5007,7 @@ components:
         content_version_ids:
           items:
             type: string
-          maxItems: 4096
+          maxItems: 65536
           minItems: 1
           type: array
           uniqueItems: true

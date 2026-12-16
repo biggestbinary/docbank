@@ -938,8 +938,9 @@ the daemon could not read its evidence.
 ```
 
 The `fence` object is the source fence: the vault UUID and the content versions
-the request is authorized to read. Supply the actual vault UUID and 1 to 4,096
-distinct canonical UUIDv4 versions for both coverage and search. The daemon
+the request is authorized to read. Supply the actual vault UUID and distinct
+canonical UUIDv4 versions: 1 to 65,536 for search and 1 to 4,096 for coverage
+and similarity. See [Search a large fence](../usage/large-search-fences.md). The daemon
 rejects a foreign vault or an invalid source fence, and caps `/api/v1/search`
 request bodies at 16 MiB.
 
@@ -949,8 +950,7 @@ Optional filters are `source_present`, `tag_id`, `mime_type`, `under_node_id`,
 `under_path`, `modified_since`, and `modified_before`, using the same semantics
 as source-fence resolution. Semantic and hybrid coverage report
 `scoped_documents` and `complete_documents` over that population. You cannot
-combine `scope` with `media_sources`, and explicit fences keep the 4,096-version
-limit. A scope with no live files returns an empty report with complete 0/0
+combine `scope` with `media_sources`. A scope with no live files returns an empty report with complete 0/0
 coverage for semantic and hybrid modes, or unknown coverage for lexical and
 auto modes.
 

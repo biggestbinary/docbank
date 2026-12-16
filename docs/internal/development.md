@@ -386,6 +386,7 @@ quality uses `document/embedding/eval.Evaluate`, as `scripts/rerank-eval` does.
 | `readpage` | The shared PDF page reader's outcomes for page errors, limits and page-count mismatch | Not a Go package of its own: `run.sh` copies the test into `document/renderpdf`; `make eval` runs it |
 | `substrate` | MCP tools, 17 intake probes and search results in default and substrate mode; `TestStatusConnections` counts the connections `daemon status` opens | Needs `EVAL_BIN` for a base |
 | `search-floor` | Absent-topic accuracy, recall@10, MRR, floor sweep, lane scores, actual mode | 24 synthetic documents in `fixture.json`; stand-in hash-vector embedder; the chosen floor shows the mechanism, not a value for a real model |
+| `large-fence` | One search fenced to about 27,000 versions against the 4,096-version sharded workaround: recall and rank agreement, leaked hits (including replacement versions), latency | Needs `EVAL_BIN` for a base; the vault is built through the upload API, so a run takes tens of minutes; `EVAL_FENCE_DOCS` scales it |
 | `runtime-perms` | Runtime record mode and readability for another local user | The before run fails its assertions by design |
 
 Unit tests for the harness run with the tag too:

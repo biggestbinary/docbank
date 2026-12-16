@@ -102,7 +102,7 @@ docbank search "renewal terms" \
 
 To run an explicit processing search, provide a mode, an executable profile,
 and at least one source version. Replace `<configured-profile>` with a name
-reported by `docbank processing profiles`. Each search accepts at most 4,096
+reported by `docbank processing profiles`. Each search accepts at most 65,536
 unique versions and returns at most 100 results. You can omit `--binding` when
 the selected profile has one embedding binding, and you must pass it when the
 profile has several. Lexical and auto modes reject `--binding`, and processing

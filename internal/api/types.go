@@ -227,9 +227,11 @@ type ProcessingJobEvent struct {
 	Terminal bool              `json:"terminal,omitzero"`
 }
 
+// DocumentSourceFence names the exact content versions a search may read. Search
+// accepts up to 65,536; coverage and similarity accept up to 4,096.
 type DocumentSourceFence struct {
 	VaultUID          string   `json:"vault_uid" format:"uuid"`
-	ContentVersionIDs []string `json:"content_version_ids" minItems:"1" maxItems:"4096" uniqueItems:"true"`
+	ContentVersionIDs []string `json:"content_version_ids" minItems:"1" maxItems:"65536" uniqueItems:"true"`
 }
 
 type CoverageClass struct {
