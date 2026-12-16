@@ -86,6 +86,47 @@ func TestClientRetriesTransientServiceFailure(t *testing.T) {
 	assert.Equal(t, int32(2), requests.Load())
 }
 
+func TestClientSingleAttemptDoesNotRetry(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	normalize, err := document.NewNormalizePolicy(1_000_000)
+	require.NoError(t, err)
+	policy, err := glmocr.NewPolicy(glmocr.PolicyConfig{
+		Endpoint: server.URL + "/glmocr/parse", MaxDocumentBytes: 1 << 20,
+		MaxResponseBytes: 1 << 20, MaxUnits: 1, NormalizePolicy: normalize,
+	})
+	require.NoError(t, err)
+	client, err := glmocr.NewClient(policy, glmocr.ClientConfig{MaxRetries: glmocr.SingleAttempt, HTTPClient: server.Client()})
+	require.NoError(t, err)
+
+	_, err = client.Process(context.Background(), syntheticPNGSource(t))
+	require.Error(t, err)
+	assert.Equal(t, ocr.ErrorTransient, ocr.ErrorKindOf(err))
+	assert.Equal(t, 1, ocr.MetricsFromError(err).Requests)
+	assert.Equal(t, 0, ocr.MetricsFromError(err).Retries)
+	assert.Equal(t, int32(1), requests.Load())
+}
+
+func TestClientRejectsOutOfBoundsRetrySettings(t *testing.T) {
+	normalize, err := document.NewNormalizePolicy(1_000_000)
+	require.NoError(t, err)
+	policy, err := glmocr.NewPolicy(glmocr.PolicyConfig{MaxDocumentBytes: 1 << 20, MaxResponseBytes: 1 << 20, MaxUnits: 1, NormalizePolicy: normalize})
+	require.NoError(t, err)
+	for name, config := range map[string]glmocr.ClientConfig{
+		"retries below single attempt": {MaxRetries: glmocr.SingleAttempt - 1},
+		"retries above maximum":        {MaxRetries: glmocr.MaxRetries + 1},
+		"negative timeout":             {Timeout: -1},
+		"excessive delay":              {MaxRetryDelay: glmocr.MaxRetryDelay + 1},
+	} {
+		_, err := glmocr.NewClient(policy, config)
+		require.Error(t, err, name)
+	}
+}
+
 func TestClientRetriesHTTPClientTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		transport := &timeoutTransport{}

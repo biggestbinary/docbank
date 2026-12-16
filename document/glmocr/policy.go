@@ -1,8 +1,6 @@
 package glmocr
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -11,6 +9,7 @@ import (
 	"net/url"
 
 	"go.kenn.io/docbank/document"
+	"go.kenn.io/docbank/document/internal/providerutil"
 	"go.kenn.io/docbank/document/ocr"
 )
 
@@ -257,8 +256,7 @@ func NewPolicy(config PolicyConfig) (Policy, error) {
 	if err := deploymentValue.Canonicalize(); err != nil {
 		return Policy{}, fmt.Errorf("canonicalize GLM-OCR deployment identity: %w", err)
 	}
-	deploymentDigest := sha256.Sum256(deploymentValue)
-	deploymentFingerprint := hex.EncodeToString(deploymentDigest[:])
+	deploymentFingerprint := providerutil.SHA256Hex(deploymentValue)
 	if deploymentFingerprint != DefaultDeploymentFingerprint {
 		return Policy{}, errors.New("GLM-OCR package deployment identity is inconsistent")
 	}
@@ -271,14 +269,13 @@ func NewPolicy(config PolicyConfig) (Policy, error) {
 	if err != nil {
 		return Policy{}, fmt.Errorf("encode GLM-OCR policy: %w", err)
 	}
-	digest := sha256.Sum256(encoded)
 	identity, err := ocr.NewIdentity(Provider, config.Model, config.ModelRevision)
 	if err != nil {
 		return Policy{}, fmt.Errorf("configure GLM-OCR model identity: %w", err)
 	}
 	return Policy{
 		values: values, normalizePolicy: config.NormalizePolicy,
-		fingerprint: hex.EncodeToString(digest[:]), deployment: deploymentFingerprint, identity: identity,
+		fingerprint: providerutil.SHA256Hex(encoded), deployment: deploymentFingerprint, identity: identity,
 	}, nil
 }
 
