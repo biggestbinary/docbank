@@ -43,7 +43,7 @@ func DefaultSources() Sources {
 		mediaFormats[string(format)] = true
 	}
 	documentFormats := make(map[string]bool)
-	for _, format := range formatdetect.CandidateFormats() {
+	for _, format := range formatdetect.DetectableFormats() {
 		documentFormats[format.ID] = true
 	}
 	detect := []DetectCapability{}

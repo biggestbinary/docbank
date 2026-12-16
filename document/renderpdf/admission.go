@@ -15,6 +15,7 @@ const (
 	FlatTextKind          = "fodt"
 	FlatPresKind          = "fodp"
 	FlatCalcKind          = "fods"
+	FlatDrawKind          = "fodg"
 	maxXMLTokenBytes      = 1 << 20
 	maxXMLAttributes      = 128
 	officeNamespace       = "urn:oasis:names:tc:opendocument:xmlns:office:1.0"
@@ -29,6 +30,7 @@ var flatKindMIMETypes = map[string]string{
 	FlatTextKind: "application/vnd.oasis.opendocument.text",
 	FlatPresKind: "application/vnd.oasis.opendocument.presentation",
 	FlatCalcKind: "application/vnd.oasis.opendocument.spreadsheet",
+	FlatDrawKind: "application/vnd.oasis.opendocument.graphics",
 }
 
 // Admission records the bounded normalized document accepted by the scanner.

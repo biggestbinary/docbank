@@ -532,7 +532,7 @@ func validateFamilyUnitKind(family string, unitKind EvidenceUnitKind) error {
 
 func validEvidenceFamily(family string) bool {
 	switch family {
-	case "audio", "image", "video", "pdf", "word", "presentation", "spreadsheet", "ebook", "structured", "source", "text", "mail":
+	case "audio", "image", "video", "pdf", "word", "drawing", "presentation", "spreadsheet", "ebook", "structured", "source", "text", "mail":
 		return true
 	default:
 		return false
