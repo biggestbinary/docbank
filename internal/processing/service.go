@@ -34,6 +34,7 @@ import (
 	"go.kenn.io/docbank/document/media"
 	"go.kenn.io/docbank/document/openaicompat"
 	"go.kenn.io/docbank/document/pdftext"
+	"go.kenn.io/docbank/document/renderpdf"
 	"go.kenn.io/docbank/document/upload"
 	"go.kenn.io/docbank/internal/blob"
 	"go.kenn.io/docbank/internal/jobs"
@@ -3107,6 +3108,7 @@ func inspectionPolicy(filename string, version store.ContentVersion, profile con
 		VideoAudioTrack:     contract == docling.ASRVideoAdapterContract || quickTimeAudioTrack,
 		QuickTimeAudioTrack: quickTimeAudioTrack,
 		PDFTextOnly:         profile.portable.Rendition.AdapterContract == pdftext.AdapterContract,
+		LocalOffice:         profile.portable.Rendition.AdapterContract == renderpdf.AdapterContract,
 		ExpectedBytes:       version.Size, ExpectedSHA256: version.BlobHash,
 		DescriptorFingerprint: profile.provider.Descriptor().Fingerprint,
 		ProfileFingerprint:    profile.record.Fingerprint,
@@ -3416,6 +3418,13 @@ func extensionForMediaType(value string) string {
 		"application/epub+zip": ".epub", "application/vnd.oasis.opendocument.spreadsheet": ".ods",
 		"application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
 		"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":         ".xlsx",
+		"application/msword": ".doc", "application/vnd.ms-excel": ".xls", "application/vnd.ms-powerpoint": ".ppt",
+		"application/vnd.visio": ".vsd", "application/vnd.ms-visio.drawing.main+xml": ".vsdx",
+		"application/vnd.ms-word.document.macroenabled.12": ".docm",
+		"application/vnd.oasis.opendocument.text":          ".odt",
+		"application/vnd.oasis.opendocument.presentation":  ".odp",
+		"application/rtf": ".rtf",
+		"application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
 	}[base]; extension != "" {
 		return extension
 	}

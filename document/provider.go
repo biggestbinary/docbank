@@ -258,20 +258,63 @@ type RenditionUsage struct {
 
 // RenditionReceipt is a sanitized, bounded execution record without provider bodies or secrets.
 type RenditionReceipt struct {
-	EmailPDF                    *EmailPDFOutputV1 `json:"email_pdf,omitempty"`
-	ProviderID                  string            `json:"provider_id"`
-	DescriptorFingerprint       string            `json:"descriptor_fingerprint"`
-	PolicyFingerprint           string            `json:"policy_fingerprint"`
-	RenditionRequestFingerprint string            `json:"rendition_request_fingerprint"`
-	AuthorizationFingerprint    string            `json:"authorization_fingerprint"`
-	SourceSHA256                string            `json:"source_sha256"`
-	UploadSHA256                string            `json:"upload_sha256,omitempty"`
-	OperationID                 string            `json:"operation_id"`
-	StartedAt                   string            `json:"started_at"`
-	CompletedAt                 string            `json:"completed_at"`
-	Warnings                    []string          `json:"warnings,omitempty"`
-	Usage                       RenditionUsage    `json:"usage"`
-	RetryDelayMillis            int64             `json:"retry_delay_millis,omitempty"`
+	EmailPDF                    *EmailPDFOutputV1      `json:"email_pdf,omitempty"`
+	Conversion                  *RenditionConversionV1 `json:"conversion,omitempty"`
+	ProviderID                  string                 `json:"provider_id"`
+	DescriptorFingerprint       string                 `json:"descriptor_fingerprint"`
+	PolicyFingerprint           string                 `json:"policy_fingerprint"`
+	RenditionRequestFingerprint string                 `json:"rendition_request_fingerprint"`
+	AuthorizationFingerprint    string                 `json:"authorization_fingerprint"`
+	SourceSHA256                string                 `json:"source_sha256"`
+	UploadSHA256                string                 `json:"upload_sha256,omitempty"`
+	OperationID                 string                 `json:"operation_id"`
+	StartedAt                   string                 `json:"started_at"`
+	CompletedAt                 string                 `json:"completed_at"`
+	Warnings                    []string               `json:"warnings,omitempty"`
+	Usage                       RenditionUsage         `json:"usage"`
+	RetryDelayMillis            int64                  `json:"retry_delay_millis,omitempty"`
+}
+
+// RenditionConversionV1 records how a provider turned the source into the
+// intermediate document it read. It names the exact converter, runtime and
+// intermediate digests, so a retained result traces to its real conversion.
+type RenditionConversionV1 struct {
+	SourceFormat      string `json:"source_format"`
+	ConverterVersion  string `json:"converter_version"`
+	PolicyFingerprint string `json:"policy_fingerprint"`
+	RuntimeIdentity   string `json:"runtime_identity"`
+	RunnerIdentity    string `json:"runner_identity"`
+	NormalizedSHA256  string `json:"normalized_sha256"`
+	PDFSHA256         string `json:"pdf_sha256"`
+	PDFBytes          int64  `json:"pdf_bytes"`
+	Pages             int64  `json:"pages"`
+}
+
+func validateRenditionConversion(value *RenditionConversionV1) error {
+	if value == nil {
+		return nil
+	}
+	for subject, token := range map[string]string{"source format": value.SourceFormat, "converter version": value.ConverterVersion} {
+		if err := validateStableToken(token, "conversion "+subject, 64); err != nil {
+			return err
+		}
+	}
+	for subject, digest := range map[string]string{"policy": value.PolicyFingerprint,
+		"normalized": value.NormalizedSHA256, "PDF": value.PDFSHA256} {
+		if err := validateFingerprint(digest, "conversion "+subject+" digest"); err != nil {
+			return err
+		}
+	}
+	for subject, identity := range map[string]string{"runtime": value.RuntimeIdentity, "runner": value.RunnerIdentity} {
+		hex, ok := strings.CutPrefix(identity, "sha256:")
+		if !ok || validateFingerprint(hex, "conversion "+subject+" identity") != nil {
+			return fmt.Errorf("conversion %s identity must be a sha256 identity", subject)
+		}
+	}
+	if value.PDFBytes < 1 || value.PDFBytes > maxRenditionUsageValue || value.Pages < 1 || value.Pages > maxRenditionUsageValue {
+		return errors.New("conversion size is outside the supported bound")
+	}
+	return nil
 }
 
 // RenditionResult contains bounded provider output and its sanitized receipt.
@@ -836,6 +879,10 @@ func cloneRenditionResult(value RenditionResult) RenditionResult {
 		value.Artifacts[index].Payload = slices.Clone(value.Artifacts[index].Payload)
 	}
 	value.Receipt.Warnings = slices.Clone(value.Receipt.Warnings)
+	if value.Receipt.Conversion != nil {
+		conversion := *value.Receipt.Conversion
+		value.Receipt.Conversion = &conversion
+	}
 	return value
 }
 
@@ -1340,6 +1387,9 @@ func validateRenditionReceipt(
 		seenWarnings[warning] = struct{}{}
 	}
 	if err := validateRenditionUsage(receipt.Usage); err != nil {
+		return err
+	}
+	if err := validateRenditionConversion(receipt.Conversion); err != nil {
 		return err
 	}
 	if receipt.UploadSHA256 != "" {

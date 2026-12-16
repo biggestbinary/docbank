@@ -22,8 +22,8 @@ A processing setup connects four named layers:
 - `[rendition_profiles.<name>]` binds a rendition adapter, its descriptor,
   document, response, and unit limits, requested artifact roles, disclosure
   settings, and a trust boundary. The daemon's local adapters are
-  `docbank-plaintext-rendition/v1`, `docbank-epub-rendition/v1`, and
-  `docbank-pdftext-rendition/v1`. Each must agree with the configured descriptor
+  `docbank-plaintext-rendition/v1`, `docbank-epub-rendition/v1`,
+  `docbank-pdftext-rendition/v1`, and `docbank-office-rendition/v1`. Each must agree with the configured descriptor
   and `local_process` trust boundary.
 - `[embedding_profiles.<name>]` binds an embedding descriptor, input kind,
   optional rendition-chunk tokenizer and limits, and an optional pinned hosted
@@ -53,6 +53,30 @@ limits using `epub.New`, then copy its fingerprint into
 Filename disclosure follows `disclose_filename`. For supported packages and
 virtual-unit counting, see
 [local EPUB extraction](../document-understanding.md#extract-epub-locally).
+
+## Local Office rendition
+
+To read legacy Office, OpenDocument, RTF, and Visio files locally, use
+`docbank-office-rendition/v1` with descriptor ID `renderpdf.libreoffice-sandbox-v1`
+and trust boundary `local_process`. It also needs an `[office_pdf]` section:
+
+```toml
+[office_pdf]
+libreoffice = "/usr/lib/libreoffice/program/soffice.bin"
+libreoffice_sha256 = "<64 lowercase hexadecimal characters>"
+```
+
+Both keys are required. The path must be absolute and clean, and the digest pins
+the executable. The daemon discovers LibreOffice's libraries and fonts itself and
+downloads nothing. It needs Linux with user namespaces, as described in
+[set up the renderer](../document-understanding.md#set-up-the-renderer).
+Set `max_document_bytes` and `max_units` (the converted page limit), build the
+descriptor with `renderpdf.ProviderDescriptor` from
+`go.kenn.io/docbank/document/renderpdf` using the same limits, and copy its
+fingerprint into `descriptor_fingerprint`. The supported formats are DOC, DOCX,
+DOCM, ODT, RTF, XLS, XLSX, ODS, PPT, ODP, VSD, and VSDX. A failed startup probe
+logs a warning and Office jobs retry until the sandbox qualifies. See
+[Office rendition](../document-understanding.md#extract-text-from-office-files-in-the-daemon).
 
 ## Local PDF text rendition
 
