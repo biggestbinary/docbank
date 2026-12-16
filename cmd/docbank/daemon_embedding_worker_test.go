@@ -81,7 +81,7 @@ func TestDaemonRecoversSemanticSpaceEmbeddingJob(t *testing.T) {
 		defer func() { require.NoError(t, blobs.Close()) }()
 		bundle, err := configureEmbeddingRuntimeBundle(cfg)
 		require.NoError(t, err)
-		profiles, err := executableProcessingProfiles(cfg, bundle)
+		profiles, err := executableProcessingProfiles(cfg, bundle, nil)
 		require.NoError(t, err)
 		service, err := processing.NewService(t.Context(), processing.ServiceConfig{Catalog: catalog, Blobs: blobs, Gate: api.NewOperationGate(), Profiles: profiles, Principal: "daemon:operator", Scope: "document-processing", SpoolDirectory: layout.BlobTmpDir(), Lifecycle: t.Context()})
 		require.NoError(t, err)
