@@ -35,6 +35,8 @@ func (*processor) LocalOnly() bool { return true }
 
 func (*processor) PolicyFingerprint() string { return "eval-policy" }
 
+// InternalRetries keeps the stand-in compiling against a base whose
+// ocr.LocalProcessor still has it; the interface on this branch ignores it.
 func (*processor) InternalRetries() int { return 0 }
 
 func newProvider(t *testing.T, s scenario, p *processor) document.RenditionProvider {

@@ -133,7 +133,7 @@ func runScenario(ctx context.Context, t *testing.T, s scenario) outcome {
 	rendition, err := document.RenderRendition(ctx, provider, upload, authorization)
 	metrics := evalkit.Group{
 		"pages": float64(len(s.Pages)), "aborted": 0, "pages_with_text": 0, "placeholder_pages": 0,
-		"omitted_pages": 0, "ocr_requests": float64(proc.requests), "text_recall": 0,
+		"omitted_pages": 0, "ocr_requests": float64(proc.requests), "ocr_retries": float64(proc.retries), "pages_recovered": 0, "text_recall": 0,
 		"sim_ms_per_page": evalkit.Round(float64(time.Since(started).Microseconds()) / 1000 / float64(len(s.Pages))),
 	}
 	if err != nil {
@@ -145,6 +145,11 @@ func runScenario(ctx context.Context, t *testing.T, s scenario) outcome {
 		text[int(unit.Locator.Start)] = unit.Text
 		if strings.HasPrefix(unit.Text, "[OCR failed for page") {
 			metrics["placeholder_pages"]++
+		}
+	}
+	for i, layer := range s.Pages {
+		if layer == "" && text[i+1] != "" && !strings.HasPrefix(text[i+1], "[OCR failed for page") {
+			metrics["pages_recovered"]++
 		}
 	}
 	metrics["omitted_pages"] = float64(len(rendition.Evidence.Omissions))

@@ -111,7 +111,7 @@ func (p *Provider) Render(ctx context.Context, upload document.AuthorizedUpload,
 	}
 	remaining := authorization.MaxTotalResultBytes
 	entries := make([]pageEntry, pages)
-	missing := false
+	var missing []int
 	reader := pdfpage.Reader{Provider: provider, Read: p.readPage, Subject: "PDF", OutputLimitMessage: "PDF text exceeds output limit", Pages: pages, MaxPages: p.profile.MaxPages}
 	for index := range int(pages) {
 		page, err := reader.ReadPage(ctx, operation, data, index, &remaining)
@@ -124,12 +124,13 @@ func (p *Provider) Render(ctx context.Context, upload document.AuthorizedUpload,
 		} else {
 			entry.text = page.Text
 		}
-		missing = missing || entry.state == stateMissing
+		if entry.state == stateMissing {
+			missing = append(missing, index+1)
+		}
 	}
 	var stats recognition
-	if missing && p.profile.OCR != nil {
-		stats, err = p.recognize(ctx, operation, data, entries, &remaining)
-		if err != nil {
+	if len(missing) > 0 && p.profile.OCR != nil {
+		if err = p.recognize(ctx, operation, data, missing, entries, &remaining, &stats); err != nil {
 			return document.RenditionResult{}, err
 		}
 	}
