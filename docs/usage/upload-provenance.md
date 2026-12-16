@@ -12,8 +12,8 @@ Send that origin with the upload. Docbank stores the version and the origin in
 one step, and ties the origin to that exact version.
 
 Use this when you want to find a version again from your own receipt ID, for
-example after you rebuild your own index. It works in
-[substrate mode](../configuration.md), because the request carries no fetched URL.
+example after you rebuild your own index. It works with
+[API-only intake](../configuration.md#api-only-intake), because the request carries no fetched URL.
 
 ## Send an origin with an upload
 

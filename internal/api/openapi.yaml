@@ -20079,6 +20079,32 @@ components:
             - boolean
             - "null"
       type: object
+    RestrictionsStatus:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - https://example.com/schemas/RestrictionsStatus.json
+          format: uri
+          readOnly: true
+          type: string
+        intake_api_only:
+          type: boolean
+        mcp_tools:
+          items:
+            type: string
+          type: array
+        mcp_tools_limited:
+          type: boolean
+      required:
+        - intake_api_only
+        - mcp_tools_limited
+      type: object
+      x-go-type: api.RestrictionsStatus
+      x-go-type-import:
+        path: go.kenn.io/docbank/internal/api
+        name: api
     RetentionDisclosurePolicyV1:
       additionalProperties: false
       properties:
@@ -22257,29 +22283,6 @@ components:
         - unreadable_objects
       type: object
       x-go-type: api.StorageStoreStatus
-      x-go-type-import:
-        path: go.kenn.io/docbank/internal/api
-        name: api
-    SubstrateStatus:
-      additionalProperties: false
-      properties:
-        $schema:
-          description: A URL to the JSON Schema for this object.
-          examples:
-            - https://example.com/schemas/SubstrateStatus.json
-          format: uri
-          readOnly: true
-          type: string
-        enabled:
-          type: boolean
-        mcp_tools:
-          items:
-            type: string
-          type: array
-      required:
-        - enabled
-      type: object
-      x-go-type: api.SubstrateStatus
       x-go-type-import:
         path: go.kenn.io/docbank/internal/api
         name: api
@@ -34391,6 +34394,23 @@ paths:
               schema:
                 type: string
       summary: Stream one exact active sanitized-Markdown rendition
+  /api/v1/restrictions:
+    get:
+      operationId: getRestrictions
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RestrictionsStatus"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Error
+      summary: Report whether intake is API-only and which MCP tools are offered
   /api/v1/saved-queries:
     get:
       operationId: listSavedQueries
@@ -35641,23 +35661,6 @@ paths:
                 $ref: "#/components/schemas/Error"
           description: Error
       summary: Detach one empty secondary store from runtime use
-  /api/v1/substrate:
-    get:
-      operationId: getSubstrateStatus
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/SubstrateStatus"
-          description: OK
-        default:
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/Error"
-          description: Error
-      summary: Report whether substrate mode disables built-in intake and which MCP tools it offers
   /api/v1/tags:
     get:
       operationId: listTags

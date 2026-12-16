@@ -53,7 +53,7 @@ type ServerOptions struct {
 	// ToolAllowlist, when non-nil, limits the catalog to the named tools and
 	// removes the rendition text resource unless read_rendition_text is named.
 	// It only narrows what the Allow* options enable. An empty non-nil list
-	// offers no tools, so substrate mode fails closed.
+	// offers no tools, so a configured list fails closed.
 	ToolAllowlist []string
 	Logger        *slog.Logger
 }

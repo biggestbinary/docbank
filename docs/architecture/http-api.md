@@ -3049,25 +3049,26 @@ cap at the declared size plus bounded multipart overhead. The route is exempt
 from the ordinary timeout, so a large upload follows client cancellation rather
 than a one-minute deadline.
 
-## Addendum: substrate mode
+## Addendum: intake and MCP limits
 
-`GET /api/v1/substrate` returns `{enabled, mcp_tools}`. When the daemon runs
-with `[substrate] enabled = true` (see
-[substrate mode](../configuration.md#substrate-mode)), `mcp_tools` lists the
-only MCP tools it offers. When disabled, `mcp_tools` is absent and
-every tool stays available.
+`GET /api/v1/restrictions` returns `{intake_api_only, mcp_tools_limited,
+mcp_tools}`. `intake_api_only` mirrors `[intake] api_only` (see
+[restrict intake and MCP tools](../configuration.md#restrict-intake-and-mcp-tools)).
+`mcp_tools_limited` is true when `[mcp] tools` is set, and `mcp_tools` then
+lists the only MCP tools offered, so an empty limited list means none. When
+`[mcp] tools` is unset, `mcp_tools` is absent and every tool stays available.
 
-In substrate mode the daemon refuses built-in intake after authentication
-with `403` and the stable problem code `intake_disabled`. The refused routes are
-every method under `/api/v1/ingest`, `/api/v1/push`, `/api/v1/mailbox`,
-`/api/v1/packages/containers`, `/api/v1/packages/preflights`,
+With `[intake] api_only = true` the daemon refuses built-in intake after
+authentication with `403` and the stable problem code `intake_disabled`. The
+refused routes are every method under `/api/v1/ingest`, `/api/v1/push`,
+`/api/v1/mailbox`, `/api/v1/packages/containers`, `/api/v1/packages/preflights`,
 `/api/v1/packages/imports`, `/api/v1/photos/imports`,
 `/api/v1/photos/browser-imports`, `/api/v1/photos/checkouts`, and the browser
 upload socket; `POST /api/v1/uploads` with an `X-Docbank-URL-Fetch` header;
 and `POST`, `PUT`, and `DELETE` on `/api/v1/settings/watches`. Clients branch
 on the `code`, not on `detail`. `daemonconn.ErrIntakeDisabled` matches the code
-for Go callers. Adding this route bumped the daemon protocol revision, so
-an older running daemon is replaced before a data call.
+for Go callers. Renaming this route bumped the daemon protocol revision, so an older running
+daemon is replaced before a data call.
 
 ## Addendum: folder push
 

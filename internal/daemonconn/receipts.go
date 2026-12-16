@@ -278,9 +278,9 @@ func validProblemCode(code string) bool {
 }
 
 var (
-	// ErrIntakeDisabled marks a request that substrate mode refuses because
+	// ErrIntakeDisabled marks a request that [intake] api_only refuses because
 	// Docbank's own intake is switched off.
-	ErrIntakeDisabled = errors.New("built-in intake is disabled by substrate mode")
+	ErrIntakeDisabled = errors.New("built-in intake is disabled by [intake] api_only")
 	// ErrIntegrity marks content that failed terminal size, hash, or digest proof.
 	ErrIntegrity = errors.New("content integrity verification failed")
 	// ErrMaintenanceBusy marks a mutation rejected while exclusive maintenance
