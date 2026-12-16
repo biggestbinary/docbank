@@ -11,11 +11,6 @@
 //	EVAL_BASE=whole-ocr EVAL_LABEL=before-whole-ocr EVAL_OUT=before-whole.json go test -tags "fts5 docbank_eval pdf_ocr_eval_before" -run TestEval ./scripts/fork-evals/pdf-ocr
 //	go run -tags docbank_eval ./scripts/fork-evals/internal/evalkit/cmd/evalcompare before.json after.json
 //
-// The refactor comparison for the single-attempt OCR option runs this eval on
-// the PR base and on the branch. The base needs an InternalRetries method on
-// the stand-in processor (the old ocr.LocalProcessor interface); add
-// `func (*processor) InternalRetries() int { return 0 }` in a scratch file there.
-//
 // The pdf_ocr_eval_before tag swaps provider_test.go, which needs
 // pdftext.OCRProfile, for a shim that uses only base-commit APIs. RESULTS.md
 // holds the committed before/after summary.
@@ -138,7 +133,7 @@ func runScenario(ctx context.Context, t *testing.T, s scenario) outcome {
 	rendition, err := document.RenderRendition(ctx, provider, upload, authorization)
 	metrics := evalkit.Group{
 		"pages": float64(len(s.Pages)), "aborted": 0, "pages_with_text": 0, "placeholder_pages": 0,
-		"omitted_pages": 0, "ocr_requests": float64(proc.requests), "ocr_retries": 0, "pages_recovered": 0, "text_recall": 0,
+		"omitted_pages": 0, "ocr_requests": float64(proc.requests), "ocr_retries": float64(proc.retries), "pages_recovered": 0, "text_recall": 0,
 		"sim_ms_per_page": evalkit.Round(float64(time.Since(started).Microseconds()) / 1000 / float64(len(s.Pages))),
 	}
 	if err != nil {
@@ -152,7 +147,6 @@ func runScenario(ctx context.Context, t *testing.T, s scenario) outcome {
 			metrics["placeholder_pages"]++
 		}
 	}
-	metrics["ocr_retries"] = float64(rendition.Receipt.Usage.Retries)
 	for i, layer := range s.Pages {
 		if layer == "" && text[i+1] != "" && !strings.HasPrefix(text[i+1], "[OCR failed for page") {
 			metrics["pages_recovered"]++
