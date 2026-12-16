@@ -1,26 +1,27 @@
 //go:build docbank_eval
 
-// Package substrateeval measures substrate mode black-box. It drives a built
-// docbank binary over its CLI, HTTP API and stdio MCP server against a scratch
-// vault seeded with four synthetic documents, once in default mode and once in
-// substrate mode.
+// Package restrictionseval measures the two independent limits black-box:
+// [intake] api_only, which refuses Docbank's own intake, and [mcp] tools,
+// which narrows the MCP catalog. It drives a built docbank binary over its CLI,
+// HTTP API and stdio MCP server against a scratch vault seeded with four
+// synthetic documents, in four modes: default, intake, tools and both.
 //
 // Per mode it records the MCP tools listed, how each of 17 intake probes
 // responds (accepted, refused:intake_disabled, or reached:<status>), and the
-// results of fixed search queries over HTTP and MCP. A binary that predates
-// substrate mode rejects the [substrate] table, so its substrate run reports
-// supported=0.
+// results of fixed search queries over HTTP and MCP.
 //
-// The eval needs no before shim: EVAL_BIN names the base commit's binary.
+// The eval needs no before shim: EVAL_BIN names the base commit's binary. The
+// base joined both limits in one table, so EVAL_BASE_BOTH_CONFIG holds the
+// base's config.toml text for the "both" mode. The base can express only the
+// default and both modes; intake and tools report supported=0 there.
 //
-//	EVAL_LABEL=after  EVAL_OUT=after.json  go test -tags "fts5 docbank_eval" -run TestEval ./scripts/fork-evals/substrate
-//	EVAL_LABEL=before EVAL_OUT=before.json EVAL_BIN=/path/to/base/docbank go test -tags "fts5 docbank_eval" -run TestEval ./scripts/fork-evals/substrate
+//	EVAL_LABEL=after  EVAL_OUT=after.json  go test -tags "fts5 docbank_eval" -run TestEval ./scripts/fork-evals/restrictions
+//	EVAL_LABEL=before EVAL_OUT=before.json EVAL_BIN=/path/to/base/docbank EVAL_BASE_BOTH_CONFIG='<base config.toml text>' go test -tags "fts5 docbank_eval" -run TestEval ./scripts/fork-evals/restrictions
 //	go run -tags docbank_eval ./scripts/fork-evals/internal/evalkit/cmd/evalcompare before.json after.json
 //
 // RESULTS.md holds the committed before/after summary. Default mode must match
-// exactly, and substrate mode must list only its allowlist with search results
-// unchanged.
-package substrateeval
+// exactly, each limit must hold on its own, and search results must not change.
+package restrictionseval
 
 import (
 	"context"
@@ -51,23 +52,51 @@ var corpus = [][2]string{
 
 var queries = []string{"quillon", "zephyr", "marble", "apples", "nonexistentword"}
 
+// modes names each combination of the two limits.
+var modes = []struct {
+	name            string
+	apiOnly, limits bool
+}{
+	{"default", false, false},
+	{"intake", true, false},
+	{"tools", false, true},
+	{"both", true, true},
+}
+
+// baseBoth is the base binary's config for both limits, set only when the
+// measured binary predates the split.
+func baseBoth() string { return os.Getenv("EVAL_BASE_BOTH_CONFIG") }
+
 func TestEval(t *testing.T) {
 	bin := evalkit.Binary(t)
 	result := evalkit.NewResult()
 	measured := map[string]*measurement{}
-	for _, mode := range []string{"default", "substrate"} {
-		measured[mode] = measure(t, bin, mode, result)
+	for _, mode := range modes {
+		measured[mode.name] = measure(t, bin, mode.name, mode.apiOnly, mode.limits, result)
 	}
 	result.Report(t)
 
 	// Default mode is the contract: every intake route answers, and the vault is searchable.
-	require.True(t, measured["default"].supported)
-	require.Len(t, measured["default"].httpSearch, len(queries))
-	if sub := measured["substrate"]; sub.supported {
-		require.Equal(t, sorted(allowlist), sub.tools, "substrate mode must list only its allowlist")
-		require.Equal(t, measured["default"].httpSearch, sub.httpSearch, "substrate mode must not change search results")
-		require.Equal(t, measured["default"].mcpSearch, sub.mcpSearch)
-		require.Equal(t, []string{"upload_plain"}, sub.accepted, "substrate mode must accept only the plain upload")
+	def := measured["default"]
+	require.True(t, def.supported)
+	require.Len(t, def.httpSearch, len(queries))
+	for _, mode := range modes {
+		m := measured[mode.name]
+		if !m.supported {
+			continue
+		}
+		require.Equal(t, def.httpSearch, m.httpSearch, "%s mode must not change search results", mode.name)
+		require.Equal(t, def.mcpSearch, m.mcpSearch, mode.name)
+		if mode.limits {
+			require.Equal(t, sorted(allowlist), m.tools, "%s mode must list only its allowlist", mode.name)
+		} else {
+			require.Equal(t, def.tools, m.tools, "%s mode must keep every tool", mode.name)
+		}
+		if mode.apiOnly {
+			require.Equal(t, []string{"upload_plain"}, m.accepted, "%s mode must accept only the plain upload", mode.name)
+		} else {
+			require.Equal(t, def.accepted, m.accepted, "%s mode must keep every intake route", mode.name)
+		}
 	}
 }
 
@@ -79,30 +108,43 @@ type measurement struct {
 	mcpSearch  map[string]string
 }
 
-func measure(t *testing.T, bin, mode string, result *evalkit.Result) *measurement {
+// config writes the mode's config.toml, or "" when the binary cannot express it.
+func config(apiOnly, limits bool) (string, bool) {
+	tools, _ := json.Marshal(allowlist)
+	switch {
+	case baseBoth() != "" && apiOnly != limits:
+		return "", false
+	case baseBoth() != "" && apiOnly:
+		return strings.ReplaceAll(baseBoth(), "$TOOLS", string(tools)), true
+	}
+	var out string
+	if apiOnly {
+		out += "[intake]\napi_only = true\n"
+	}
+	if limits {
+		out += fmt.Sprintf("[mcp]\ntools = %s\n", tools)
+	}
+	return out, true
+}
+
+func measure(t *testing.T, bin, mode string, apiOnly, limits bool, result *evalkit.Result) *measurement {
 	t.Helper()
 	ctx := t.Context()
-	opts := evalkit.DaemonOptions{}
-	if mode == "substrate" {
-		tools, err := json.Marshal(allowlist)
-		require.NoError(t, err)
-		opts.Config = fmt.Sprintf("[substrate]\nenabled = true\nmcp_tools = %s\n", tools)
+	group := result.Group(mode)
+	m := &measurement{}
+	cfg, ok := config(apiOnly, limits)
+	if !ok {
+		require.True(t, evalkit.Legacy(), "only a supplied base binary may lack a mode")
+		group["supported"] = 0
+		result.AddSample(mode+"/start", map[string]string{"error": "not expressible"})
+		return m
 	}
-	d := evalkit.NewDaemon(t, bin, opts)
+	d := evalkit.NewDaemon(t, bin, evalkit.DaemonOptions{Config: cfg})
 	inbox := filepath.Join(t.TempDir(), "inbox")
 	require.NoError(t, os.MkdirAll(inbox, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(inbox, "probe.txt"), []byte("synthetic ingest probe"), 0o600))
 
-	group := result.Group(mode)
-	m := &measurement{}
-	if err := d.Start(ctx); err != nil {
-		// Only a supplied legacy binary may reject the [substrate] table.
-		require.True(t, evalkit.Legacy() && mode == "substrate" && strings.Contains(err.Error(), "daemon config invalid"),
-			"%s mode failed to start: %v", mode, err)
-		group["supported"] = 0
-		result.AddSample(mode+"/start", map[string]string{"error": startFailure(err)})
-		return m
-	}
+	require.NoError(t, d.Start(ctx), "%s mode failed to start", mode)
 	m.supported = true
 	group["supported"] = 1
 	for _, doc := range corpus {
@@ -258,12 +300,3 @@ func asSlice(value any) []any {
 }
 
 func sorted(values []string) []string { return slices.Sorted(slices.Values(values)) }
-
-// startFailure names why the daemon would not start without the scratch paths
-// in its message, so results stay stable across hosts.
-func startFailure(err error) string {
-	if strings.Contains(err.Error(), "daemon config invalid") {
-		return "daemon config invalid"
-	}
-	return "daemon start failed"
-}

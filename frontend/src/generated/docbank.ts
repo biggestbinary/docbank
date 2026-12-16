@@ -8680,6 +8680,14 @@ export interface RestartForSettingsRequest {
   open_window?: boolean | null;
 }
 
+export interface RestrictionsStatus {
+  /** A URL to the JSON Schema for this object. */
+  readonly $schema?: string;
+  intake_api_only: boolean;
+  mcp_tools?: string[];
+  mcp_tools_limited: boolean;
+}
+
 export interface RevertNodeContentRequest {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
@@ -9330,13 +9338,6 @@ export interface StorageRepackRequest {
   min_age?: string;
   /** @minimum 0 */
   min_dead_bytes?: number;
-}
-
-export interface SubstrateStatus {
-  /** A URL to the JSON Schema for this object. */
-  readonly $schema?: string;
-  enabled: boolean;
-  mcp_tools?: string[];
 }
 
 export interface Summary {
@@ -21904,6 +21905,30 @@ return sessionResponse<Blob>(getGetDocumentRenditionUrl(attachmentId,params),
 
 
 
+export const getGetRestrictionsUrl = () => {
+
+
+
+
+  return `/api/v1/restrictions`
+}
+
+/**
+ * @summary Report whether intake is API-only and which MCP tools are offered
+ */
+export const getRestrictions = async ( options?: Parameters<typeof sessionJSON>[1]): Promise<RestrictionsStatus> => {
+
+  return sessionJSON<RestrictionsStatus>(getGetRestrictionsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
 export const getListSavedQueriesUrl = (params?: ListSavedQueriesParams,) => {
   const normalizedParams = new URLSearchParams();
 
@@ -23447,30 +23472,6 @@ export const detachBlobStore = async (storeId: string, options?: Parameters<type
   {
     ...options,
     method: 'POST'
-
-
-  }
-);}
-
-
-
-export const getGetSubstrateStatusUrl = () => {
-
-
-
-
-  return `/api/v1/substrate`
-}
-
-/**
- * @summary Report whether substrate mode disables built-in intake and which MCP tools it offers
- */
-export const getSubstrateStatus = async ( options?: Parameters<typeof sessionJSON>[1]): Promise<SubstrateStatus> => {
-
-  return sessionJSON<SubstrateStatus>(getGetSubstrateStatusUrl(),
-  {
-    ...options,
-    method: 'GET'
 
 
   }

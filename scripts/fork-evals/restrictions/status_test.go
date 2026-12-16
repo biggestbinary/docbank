@@ -1,6 +1,6 @@
 //go:build docbank_eval
 
-package substrateeval
+package restrictionseval
 
 import (
 	"encoding/json/v2"
@@ -15,8 +15,10 @@ import (
 	"go.kenn.io/docbank/scripts/fork-evals/internal/evalkit"
 )
 
-// statusReads are the status endpoints `docbank daemon status` reads.
-var statusReads = []string{"/api/v1/processing/local/status", "/api/v1/substrate"}
+// statusReads are the status endpoints `docbank daemon status` reads. A base
+// binary that names the second endpoint differently sets
+// EVAL_BASE_RESTRICTIONS_PATH to its path.
+var statusReads = []string{"/api/v1/processing/local/status", "/api/v1/restrictions", os.Getenv("EVAL_BASE_RESTRICTIONS_PATH")}
 
 // TestStatusConnections counts the daemon connections `docbank daemon status
 // --json` opens. It starts a daemon on a scratch vault, runs the status
@@ -25,8 +27,8 @@ var statusReads = []string{"/api/v1/processing/local/status", "/api/v1/substrate
 // an ownership proof. The result also keeps the status output, minus its
 // per-run fields, so before and after runs can be compared.
 //
-//	EVAL_LABEL=after  EVAL_OUT=status-after.json  go test -tags "fts5 docbank_eval" -run TestStatusConnections ./scripts/fork-evals/substrate
-//	EVAL_LABEL=before EVAL_OUT=status-before.json EVAL_BIN=/path/to/base/docbank go test -tags "fts5 docbank_eval" -run TestStatusConnections ./scripts/fork-evals/substrate
+//	EVAL_LABEL=after  EVAL_OUT=status-after.json  go test -tags "fts5 docbank_eval" -run TestStatusConnections ./scripts/fork-evals/restrictions
+//	EVAL_LABEL=before EVAL_OUT=status-before.json EVAL_BIN=/path/to/base/docbank EVAL_BASE_RESTRICTIONS_PATH=/api/v1/<base path> go test -tags "fts5 docbank_eval" -run TestStatusConnections ./scripts/fork-evals/restrictions
 func TestStatusConnections(t *testing.T) {
 	ctx := t.Context()
 	d := evalkit.NewDaemon(t, evalkit.Binary(t), evalkit.DaemonOptions{})
@@ -74,5 +76,5 @@ func TestStatusConnections(t *testing.T) {
 	group["proven_connections_for_reads"] = float64(len(remotes))
 	result.AddSample("daemon status --json", map[string]string{"output": string(shown)})
 	result.Report(t)
-	require.Equal(t, len(statusReads), reads, "daemon status reads each status endpoint once")
+	require.Equal(t, 2, reads, "daemon status reads each status endpoint once")
 }
