@@ -111,7 +111,7 @@ func syntheticEPUB(t *testing.T) []byte {
 	return buffer.Bytes()
 }
 
-// TestLocalTextIndexesEveryLocalFormat covers the Kata's acceptance case: each
+// TestLocalTextIndexesEveryLocalFormat covers the acceptance case: each
 // format reaches lexical search and rendition-chunk embeddings through the one
 // local-text profile, with no hosted provider and no extra consent grant.
 func TestLocalTextIndexesEveryLocalFormat(t *testing.T) {
