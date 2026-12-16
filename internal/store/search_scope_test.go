@@ -306,11 +306,11 @@ func TestFencedLexicalSearchReturnsOnlyFencedMatches(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, more)
 		require.Len(t, explained, len(want), "published=%v", published)
-		got = got[:0]
+		explainedIDs := make([]int64, 0, len(explained))
 		for _, hit := range explained {
-			got = append(got, hit.Node.ID)
+			explainedIDs = append(explainedIDs, hit.Node.ID)
 		}
-		assert.ElementsMatch(t, want, got)
+		assert.ElementsMatch(t, want, explainedIDs)
 
 		narrow := SearchOptions{ContentVersionIDs: fence, UnderNodeID: scope.ID, TagID: tag.ID}
 		explainedNarrow, more, err := s.SearchExplainedLexicalCandidates(ctx, "mercury", 50, narrow, true)

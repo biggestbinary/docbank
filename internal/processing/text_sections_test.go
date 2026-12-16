@@ -311,7 +311,7 @@ func TestTextSectionsSkipEnvelope(t *testing.T) {
 	require.Equal(t, "page-two", index.sections[2].AnchorID)
 	require.Equal(t, 1, index.sections[1].LineStart)
 	require.Equal(t, 3, index.sections[1].LineEnd)
-	require.Equal(t, utf8.RuneCountInString(string(data)), index.chars)
+	require.Equal(t, utf8.RuneCount(data), index.chars)
 	require.Zero(t, index.sections[0].Start)
 }
 
