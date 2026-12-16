@@ -144,13 +144,19 @@ func normalizedRenditionUnit(evidenceUnit NormalizedEvidenceUnitV1, text string)
 
 // refreshIdentity derives the checksum and ID from the unit's other fields.
 func (unit *NormalizedUnitV1) refreshIdentity() {
-	unit.Checksum = checksumStrings(
-		RenditionContractV1, unit.EvidenceUnitID, strconv.Itoa(unit.Order), unit.Text,
-		strings.Join(unit.HeadingPath, "\x00"),
-		string(unit.Locator.Kind), string(unit.Locator.IndexOrigin),
-		strconv.FormatInt(unit.Locator.Start, 10), strconv.FormatInt(unit.Locator.End, 10), unit.Locator.Name,
-	)
+	unit.Checksum = renditionUnitChecksum(unit.EvidenceUnitID, unit.Order, unit.Text, unit.HeadingPath, unit.Locator)
 	unit.ID = "rendition_unit_" + unit.Checksum
+}
+
+// renditionUnitChecksum is the identity of a rendition unit. Section anchors,
+// hashes and spans are derived from the finished Markdown and stay outside it.
+func renditionUnitChecksum(evidenceUnitID string, order int, text string, headingPath []string, locator EvidenceLocatorV1) string {
+	return checksumStrings(
+		RenditionContractV1, evidenceUnitID, strconv.Itoa(order), text,
+		strings.Join(headingPath, "\x00"),
+		string(locator.Kind), string(locator.IndexOrigin),
+		strconv.FormatInt(locator.Start, 10), strconv.FormatInt(locator.End, 10), locator.Name,
+	)
 }
 
 func lexicalSegments(unit NormalizedUnitV1, firstOrder, maxRunes int) []LexicalSegmentV1 {

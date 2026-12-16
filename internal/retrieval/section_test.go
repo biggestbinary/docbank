@@ -116,36 +116,97 @@ func TestSearcherRejectsAnUnknownGranularity(t *testing.T) {
 	require.NoError(t, ValidateGranularity(GranularitySection))
 }
 
-func TestMediaEvidenceInputLocatesItsRenditionUnit(t *testing.T) {
+// builtUnits renders raw evidence text through the real rendition builder and
+// returns the units the catalog would store for it.
+func builtUnits(t *testing.T, units ...string) ([]store.RenditionUnitRecord, []document.NormalizedEvidenceUnitV1) {
+	t.Helper()
+	source := document.SourceEvidenceV1{ContractVersion: document.SourceEvidenceContractV1,
+		Completeness: document.EvidenceComplete, Family: "text", UnitKind: document.EvidenceUnitSection}
+	for order, text := range units {
+		source.Units = append(source.Units, document.SourceEvidenceUnitV1{Order: order, Text: text,
+			Locator: document.SourceEvidenceLocatorV1{Kind: document.EvidenceLocatorSection, IndexOrigin: document.EvidenceIndexOriginNone}})
+	}
+	evidencePolicy, err := document.NewEvidencePolicy(100_000)
+	require.NoError(t, err)
+	evidence, err := document.NormalizeEvidenceV1(source, evidencePolicy)
+	require.NoError(t, err)
+	policy, err := document.NewRenditionPolicy(document.RenditionLimits{MaxDocumentChars: 100_000, MaxUnitRunes: 1_000_000, MaxSegmentRunes: 4_000})
+	require.NoError(t, err)
+	rendition, err := document.BuildRenditionV1(evidence, policy)
+	require.NoError(t, err)
+	records := make([]store.RenditionUnitRecord, len(rendition.Units))
+	for i, unit := range rendition.Units {
+		records[i] = store.RenditionUnitRecord{ID: unit.ID, EvidenceUnitID: unit.EvidenceUnitID, Order: unit.Order,
+			Checksum: unit.Checksum, HeadingPath: unit.HeadingPath, Locator: unit.Locator}
+	}
+	return records, evidence.Units
+}
+
+func runeRange(text, substring string) (int, int) {
+	start := strings.Index(text, substring)
+	return len([]rune(text[:start])), len([]rune(text[:start+len(substring)]))
+}
+
+func TestMediaEvidenceInputLocatesChunksThroughTheStoredPieces(t *testing.T) {
 	t.Parallel()
-	unit := func(order int, evidenceID, anchor string) store.RenditionUnitRecord {
-		return store.RenditionUnitRecord{ID: anchor, EvidenceUnitID: evidenceID, Order: order,
-			HeadingPath: []string{anchor}, Locator: sectionLocator(anchor)}
+	const guide = "Preamble words.\n\n# Guide\n\nIntro text.\n\n## Setup\n\nSetup body.\n\n## Usage\n\nUsage body.\n"
+	records, evidence := builtUnits(t, guide, "# Other\n\nOther body.\n")
+	require.Len(t, records, 5)
+	locate := func(unit int, substring string) *Locator {
+		start, end := runeRange(evidence[unit].Text, substring)
+		return mediaEvidenceInput{evidenceUnitID: evidence[unit].ID, rawText: evidence[unit].Text, runeStart: start, runeEnd: end}.locate(records)
 	}
-	text := "intro line\n\n# Setup\nsetup body\n\n# Usage\nusage body"
-	cuts := document.UnitCuts(text)
-	require.Len(t, cuts, 3)
-	units := []store.RenditionUnitRecord{unit(0, "u1", "line-1"), unit(1, "u1", "setup"), unit(2, "u1", "usage"), unit(3, "u2", "other")}
-	rune := func(substring string) (int, int) {
-		start := strings.Index(text, substring)
-		return len([]rune(text[:start])), len([]rune(text[:start+len(substring)]))
-	}
-	for substring, want := range map[string]string{"intro line": "line-1", "setup body": "setup", "usage body": "usage"} {
-		start, end := rune(substring)
-		got := mediaEvidenceInput{evidenceUnitID: "u1", cuts: cuts, runeStart: start, runeEnd: end}.locate(units)
+	for substring, want := range map[string]string{"Setup body.": "guide/setup", "Usage body.": "guide/usage", "Intro text.": "guide"} {
+		got := locate(0, substring)
 		require.NotNil(t, got, substring)
 		assert.Equal(t, want, got.AnchorID, substring)
 	}
-	start, end := rune("setup body\n\n# Usage\nusage")
-	straddle := mediaEvidenceInput{evidenceUnitID: "u1", cuts: cuts, runeStart: start, runeEnd: end}.locate(units)
-	assert.Equal(t, "usage", straddle.AnchorID, "a chunk that spans sections takes the one holding most of it")
+	assert.Nil(t, locate(0, "Preamble words."), "text before the first heading names no section")
+	assert.Equal(t, "other", locate(1, "Other body.").AnchorID, "a unit kept whole holds every chunk")
+	assert.Equal(t, "guide/usage", locate(0, "Setup body.\n\n## Usage\n\nUsage body.").AnchorID,
+		"a chunk that straddles two pieces takes the one holding most of it")
+	boundary, _ := runeRange(evidence[0].Text, "## Setup")
+	assert.Nil(t, mediaEvidenceInput{evidenceUnitID: evidence[0].ID, rawText: evidence[0].Text,
+		runeStart: boundary - 5, runeEnd: boundary + 5}.locate(records), "a chunk that no piece mostly holds names none")
+	assert.Nil(t, mediaEvidenceInput{evidenceUnitID: "missing", rawText: guide}.locate(records))
+}
 
-	single := mediaEvidenceInput{evidenceUnitID: "u2", cuts: document.UnitCuts("plain"), runeStart: 0, runeEnd: 5}.locate(units)
-	assert.Equal(t, "other", single.AnchorID)
-	assert.Nil(t, mediaEvidenceInput{evidenceUnitID: "u1", cuts: cuts[:2], runeStart: 0, runeEnd: 4}.locate(units),
-		"pieces that do not match the rendition units name no section")
-	assert.Nil(t, mediaEvidenceInput{evidenceUnitID: "missing"}.locate(units))
-	assert.Nil(t, mediaEvidenceInput{evidenceUnitID: "u1", cuts: cuts}.locate([]store.RenditionUnitRecord{{EvidenceUnitID: "u1", Locator: document.EvidenceLocatorV1{Kind: document.EvidenceLocatorSection}}}[:0]))
+// A sanitizer or limit can make the stored pieces differ from the raw text's
+// headings. Whenever the two cannot be proven the same, the chunk names nothing.
+func TestMediaEvidenceInputNamesNoSectionWhenPiecesDoNotMatchTheRawText(t *testing.T) {
+	t.Parallel()
+	for name, raw := range map[string]string{
+		"heading inside a blockquote": "# Guide\n\n> # Quoted heading\n> quoted words\n\n## Next\n\nAfter text.\n",
+		"heading removed as raw html": "# Guide\n\nIntro.\n\n<h2>Removed heading</h2>\n\nBody.\n\n## Kept\n\nKept body.\n",
+		"heading made only of html":   "# Guide\n\nIntro.\n\n## <script>x</script>\n\nBody.\n\n## Last\n\nEnd.\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			records, evidence := builtUnits(t, raw)
+			total := len([]rune(evidence[0].Text))
+			for start := 0; start < total; start += 10 {
+				got := mediaEvidenceInput{evidenceUnitID: evidence[0].ID, rawText: evidence[0].Text,
+					runeStart: start, runeEnd: min(start+10, total)}.locate(records)
+				if len(records) > 1 {
+					assert.Nil(t, got, "range %d names a section the stored pieces do not prove", start)
+				}
+			}
+		})
+	}
+	t.Run("split limit keeps one stored piece", func(t *testing.T) {
+		source := document.SourceEvidenceV1{ContractVersion: document.SourceEvidenceContractV1,
+			Completeness: document.EvidenceComplete, Family: "text", UnitKind: document.EvidenceUnitSection,
+			Units: []document.SourceEvidenceUnitV1{{Order: 0, Text: "# A\n\none\n\n# B\n\ntwo\n", Locator: document.SourceEvidenceLocatorV1{
+				Kind: document.EvidenceLocatorSection, IndexOrigin: document.EvidenceIndexOriginNone}}}}
+		policy, err := document.NewEvidencePolicy(100_000)
+		require.NoError(t, err)
+		evidence, err := document.NormalizeEvidenceV1(source, policy)
+		require.NoError(t, err)
+		// One stored unit for the whole evidence unit, as when the split limit is reached.
+		records := []store.RenditionUnitRecord{{EvidenceUnitID: evidence.Units[0].ID, Locator: sectionLocator("a"), HeadingPath: []string{"A"}}}
+		got := mediaEvidenceInput{evidenceUnitID: evidence.Units[0].ID, rawText: evidence.Units[0].Text, runeStart: 0, runeEnd: 3}.locate(records)
+		require.NotNil(t, got)
+		assert.Equal(t, "a", got.AnchorID, "the whole unit is the one stored section")
+	})
 }
 
 func TestSearcherSemanticSectionsKeepTheBestChunkAcrossPages(t *testing.T) {
@@ -164,7 +225,7 @@ func TestSearcherSemanticSectionsKeepTheBestChunkAcrossPages(t *testing.T) {
 	best, worse, usage, other := chunk(8, "c1"), chunk(8, "c22"), chunk(8, "c333"), chunk(9, "c4444")
 	backend.semantic = []store.SemanticSearchCandidate{best, worse, usage, other}
 	input := func(unit string) mediaEvidenceInput {
-		return mediaEvidenceInput{excerpt: unit, evidenceUnitID: unit, cuts: []document.UnitCut{{RuneStart: 0, RuneEnd: 10}}, runeStart: 0, runeEnd: 10}
+		return mediaEvidenceInput{excerpt: unit, evidenceUnitID: unit, runeStart: 0, runeEnd: 10}
 	}
 	searcher.mediaEvidence = &MediaEvidenceResolver{blobs: missingMediaBlobs{}, cache: map[store.SearchMediaEvidence]map[string]mediaEvidenceInput{
 		artifacts: {"c1": input("setup"), "c22": input("setup"), "c333": input("usage"), "c4444": input("setup")},

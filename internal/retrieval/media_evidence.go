@@ -51,11 +51,11 @@ const (
 type mediaEvidenceInput struct {
 	excerpt string
 	span    *MediaTimeSpan
-	// evidenceUnitID and cuts place the chunk in a rendition unit: the evidence
-	// unit it was cut from, that unit's heading-scoped pieces, and the chunk's
-	// rune range inside the unit's text.
+	// evidenceUnitID and rawText place the chunk in a rendition unit: the
+	// evidence unit it was cut from, that unit's raw text, and the chunk's rune
+	// range inside it.
 	evidenceUnitID     string
-	cuts               []document.UnitCut
+	rawText            string
 	runeStart, runeEnd int
 }
 
@@ -103,9 +103,12 @@ func (resolver *MediaEvidenceResolver) resolveInput(ctx context.Context, artifac
 }
 
 // locate names the heading section holding the chunk, from the rendition units
-// cut out of the chunk's evidence unit. It returns nil when the build predates
-// section locators or the unit's pieces cannot be matched one to one, so a hit
-// never names a section it is not sure of.
+// cut out of the chunk's evidence unit. A unit kept whole has one stored unit,
+// and the chunk is in it. A unit cut at headings names a section only when the
+// raw text, cut the same way, reproduces every stored piece exactly (see
+// document.VerifiedUnitCuts) and one piece holds most of the chunk. Anything
+// else, such as a heading the sanitizer dropped or a piece a limit cut, gives
+// nil, so a hit never names a section it is not sure of.
 func (input mediaEvidenceInput) locate(units []store.RenditionUnitRecord) *Locator {
 	var pieces []store.RenditionUnitRecord
 	for _, unit := range units {
@@ -113,16 +116,23 @@ func (input mediaEvidenceInput) locate(units []store.RenditionUnitRecord) *Locat
 			pieces = append(pieces, unit)
 		}
 	}
-	index := 0
-	if len(pieces) != 1 {
-		if len(pieces) != len(input.cuts) {
-			return nil
-		}
-		if index = document.PieceOfChunk(input.cuts, input.runeStart, input.runeEnd); index < 0 {
-			return nil
-		}
+	switch len(pieces) {
+	case 0:
+		return nil
+	case 1:
+		return LocatorFromEvidence(pieces[0].Locator, pieces[0].HeadingPath)
 	}
-	if len(pieces) == 0 {
+	stored := make([]document.RenditionPiece, len(pieces))
+	for i, piece := range pieces {
+		stored[i] = document.RenditionPiece{EvidenceUnitID: piece.EvidenceUnitID, Order: piece.Order,
+			HeadingPath: piece.HeadingPath, Locator: piece.Locator, Checksum: piece.Checksum}
+	}
+	cuts := document.VerifiedUnitCuts(input.rawText, stored)
+	if cuts == nil {
+		return nil
+	}
+	index := document.PieceOfChunk(cuts, input.runeStart, input.runeEnd)
+	if index < 0 {
 		return nil
 	}
 	return LocatorFromEvidence(pieces[index].Locator, pieces[index].HeadingPath)
@@ -175,7 +185,6 @@ func (resolver *MediaEvidenceResolver) load(ctx context.Context, artifacts store
 		return nil, err
 	}
 	inputs := make(map[string]mediaEvidenceInput, len(generation.Inputs))
-	unitCuts := make(map[int][]document.UnitCut)
 	for _, input := range generation.Inputs {
 		span, err := MediaTimeSpanFromLocator(evidence.Units[input.SourceSpan.UnitIndex].Locator)
 		if err != nil {
@@ -186,13 +195,8 @@ func (resolver *MediaEvidenceResolver) load(ctx context.Context, artifacts store
 			excerpt = document.FormatRenditionHeadingContext(input.HeadingPath, excerpt)
 		}
 		unit := evidence.Units[input.SourceSpan.UnitIndex]
-		cuts, ok := unitCuts[input.SourceSpan.UnitIndex]
-		if !ok {
-			cuts = document.UnitCuts(unit.Text)
-			unitCuts[input.SourceSpan.UnitIndex] = cuts
-		}
 		inputs[input.Key] = mediaEvidenceInput{excerpt: excerpt, span: span, evidenceUnitID: unit.ID,
-			cuts: cuts, runeStart: input.SourceSpan.CharStart, runeEnd: input.SourceSpan.CharEnd}
+			rawText: unit.Text, runeStart: input.SourceSpan.CharStart, runeEnd: input.SourceSpan.CharEnd}
 	}
 	return inputs, nil
 }

@@ -304,3 +304,81 @@ func TestEnvelopeShiftsSectionRuneOffsetsPastTheFrontmatter(t *testing.T) {
 	assert.NotEqual(t, rendition.Units[1].Locator.RuneStart, enveloped.Units[1].Locator.RuneStart)
 	assert.Equal(t, 0, rendition.Units[0].Locator.RuneStart, "the caller's rendition is not modified")
 }
+
+// pieceRecords turns the rendition units cut from one evidence unit into what
+// the catalog stores for them.
+func pieceRecords(rendition RenditionV1, evidenceUnitID string) (pieces []RenditionPiece, texts []string) {
+	for _, unit := range rendition.Units {
+		if unit.EvidenceUnitID == evidenceUnitID {
+			pieces = append(pieces, RenditionPiece{EvidenceUnitID: unit.EvidenceUnitID, Order: unit.Order,
+				HeadingPath: unit.HeadingPath, Locator: unit.Locator, Checksum: unit.Checksum})
+			texts = append(texts, unit.Text)
+		}
+	}
+	return pieces, texts
+}
+
+func TestVerifiedUnitCutsTrustOnlyPiecesTheRenditionStored(t *testing.T) {
+	t.Parallel()
+	const guide = "Preamble line.\n\n# Guide\n\nIntro text.\n\n## Setup\n\nSetup text.\n\n## Usage\n\nUse it.\n"
+	for _, test := range []struct {
+		name     string
+		raw      string
+		unitCap  int
+		maxUnit  int
+		verified bool
+	}{
+		{name: "plain headings", raw: guide, unitCap: maxEvidenceUnits, verified: true},
+		{name: "heading in a code block", raw: "# Guide\n\n```\n# not a heading\n```\n\n## Real\n\nBody.\n", unitCap: maxEvidenceUnits, verified: true},
+		{name: "headings in a blockquote", raw: "# Guide\n\n> # Quoted heading\n> quoted body\n\n## Next\n\nAfter.\n", unitCap: maxEvidenceUnits},
+		{name: "heading in raw html", raw: "# Guide\n\nIntro.\n\n<h2>Removed heading</h2>\n\nBody.\n\n## Kept\n\nKept body.\n", unitCap: maxEvidenceUnits},
+		{name: "heading with inline html", raw: "# Guide\n\nIntro.\n\n## Setup <b>bold</b>\n\nSetup text.\n", unitCap: maxEvidenceUnits, verified: true},
+		{name: "heading made only of removed html", raw: "# Guide\n\nIntro.\n\n## <script>x</script>\n\nBody.\n\n## Last\n\nEnd.\n", unitCap: maxEvidenceUnits},
+		{name: "split limit keeps the unit whole", raw: guide, unitCap: 2},
+		{name: "document budget truncates the unit", raw: guide, unitCap: maxEvidenceUnits, maxUnit: 40},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			evidence := normalizeRenditionEvidence(t, SourceEvidenceV1{ContractVersion: SourceEvidenceContractV1,
+				Completeness: EvidenceComplete, Family: "text", UnitKind: EvidenceUnitSection,
+				Units: []SourceEvidenceUnitV1{sectionUnit(0, test.raw), sectionUnit(1, "second unit")}})
+			limits := testRenditionLimits(100_000)
+			if test.maxUnit != 0 {
+				limits.MaxUnitRunes = test.maxUnit
+			}
+			policy, err := NewRenditionPolicy(limits)
+			require.NoError(t, err)
+			rendition, err := buildRenditionV1(evidence, policy, test.unitCap)
+			require.NoError(t, err)
+			pieces, _ := pieceRecords(rendition, evidence.Units[0].ID)
+			cuts := VerifiedUnitCuts(evidence.Units[0].Text, pieces)
+			assert.Equal(t, test.verified, cuts != nil, "verified")
+			if cuts == nil {
+				return
+			}
+			// A verified cut puts piece i of the raw text where stored piece i
+			// is: the raw piece opens with the heading the stored piece names.
+			require.Len(t, cuts, len(pieces))
+			raw := []rune(evidence.Units[0].Text)
+			for i, piece := range pieces {
+				headings, scanErr := ScanMarkdownHeadings([]byte(string(raw[cuts[i].RuneStart:cuts[i].RuneEnd])), NewMarkdownSectionParser(), MaxTextNavigationHeadings)
+				require.NoError(t, scanErr)
+				if len(headings) == 0 {
+					continue
+				}
+				assert.Equal(t, piece.HeadingPath[len(piece.HeadingPath)-1], headings[0].PlainTitle, "piece %d", i)
+			}
+			assert.Zero(t, cuts[0].RuneStart)
+			assert.Equal(t, len(raw), cuts[len(cuts)-1].RuneEnd)
+		})
+	}
+}
+
+func TestPieceOfChunkNamesNoPieceForAnEvenStraddle(t *testing.T) {
+	t.Parallel()
+	cuts := []UnitCut{{RuneStart: 0, RuneEnd: 10}, {RuneStart: 10, RuneEnd: 20}}
+	assert.Equal(t, 0, PieceOfChunk(cuts, 2, 8))
+	assert.Equal(t, 1, PieceOfChunk(cuts, 8, 19), "most of the chunk is in the second piece")
+	assert.Equal(t, -1, PieceOfChunk(cuts, 5, 15), "an even straddle names no piece")
+	assert.Equal(t, -1, PieceOfChunk(cuts, 30, 40))
+	assert.Equal(t, -1, PieceOfChunk(cuts, 3, 3))
+}
