@@ -210,7 +210,7 @@ func (v *Vault) SearchDocuments(ctx context.Context, request DocumentSearchReque
 		MediaSources: sources, AsOf: request.AsOf,
 		ContentFirst: request.ContentFirst, MinSimilarity: request.MinSimilarity,
 		Granularity: retrieval.Granularity(request.Granularity),
-		Mode: string(request.Mode), Limit: request.Limit, Profile: request.Profile,
+		Mode:        string(request.Mode), Limit: request.Limit, Profile: request.Profile,
 		BindingID: request.BindingID, Explain: request.Explain,
 		Fence: internalprocessing.SourceFence{VaultUID: request.Fence.VaultUID,
 			ContentVersionIDs: request.Fence.ContentVersionIDs}})

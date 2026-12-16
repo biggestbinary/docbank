@@ -90,7 +90,7 @@ func corpus() []docSpec {
 		var text strings.Builder
 		fmt.Fprintf(&text, "# %s\n\nA short summary of the filler reading, the filler notes and the filler record.\n\n", spec.title)
 		for s := range sections {
-			sec := sectionSpec{title: "Part " + pseudo(d*100 + s + 1), bodyWord: pseudo(5000 + d*10 + s)}
+			sec := sectionSpec{title: "Part " + pseudo(d*100+s+1), bodyWord: pseudo(5000 + d*10 + s)}
 			spec.sections = append(spec.sections, sec)
 			fmt.Fprintf(&text, "## %s\n\nThe filler reading covers %s and the filler notes cover %s.\n\n", sec.title, sec.bodyWord, "record "+pseudo(9000+d*10+s))
 		}

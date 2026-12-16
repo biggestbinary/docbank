@@ -1052,7 +1052,10 @@ to `semantic` and `hybrid` requests, on cosine or dot-product vector spaces.
 Hybrid keeps its lexical matches. Any other mode, a non-finite value, or an L2
 vector space returns `422 validation`. `POST /search/validate` accepts the
 same option. The CLI flag is `--min-similarity`, and the MCP argument is
-`min_similarity`. This contract uses daemon protocol revision 146.
+`min_similarity`. Optional `granularity` (`document` by default, or `section`)
+and the `locator` on each result are described in
+[Section search](section-search.md). This contract uses daemon protocol
+revision 148.
 
 To prefer retained content matches, including transcripts, over filename-only
 matches, set optional `content_first: true`. Selection applies the source fence
