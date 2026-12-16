@@ -199,7 +199,7 @@ func TestLocalTextAdmissionUsesThePerFormatCeiling(t *testing.T) {
 	fixture, setup := localTextFormatsFixture(t)
 	profile := setup.Service.profiles[config.LocalTextProfile]
 	large := bytes.Repeat([]byte("synthetic filler line\n"), (17<<20)/22+1)
-	require.Greater(t, int64(len(large)), int64(plaintext.MaxDocumentBytes))
+	require.Greater(t, int64(len(large)), plaintext.MaxDocumentBytes)
 	admit := func(name, mime string, data []byte) media.CapabilityRecord {
 		written, err := fixture.blobs.WriteDetailedContext(t.Context(), bytes.NewReader(data))
 		require.NoError(t, err)
