@@ -125,6 +125,15 @@ func EnvelopeRenditionV1(rendition RenditionV1, envelope RenditionEnvelopeV1) (R
 	if len(header) > maxRenditionFrontMatterBytes {
 		return RenditionV1{}, RenditionFrontMatterV1{}, errors.New("rendition frontmatter exceeds its byte bound")
 	}
+	// Rune spans count the whole retained Markdown, as a text citation does.
+	rendition.Units = slices.Clone(rendition.Units)
+	shift := utf8.RuneCount(header)
+	for index := range rendition.Units {
+		if locator := &rendition.Units[index].Locator; locator.AnchorID != "" {
+			locator.RuneStart += shift
+			locator.RuneEnd += shift
+		}
+	}
 	body := slices.Clone(rendition.Markdown)
 	rendition.Markdown = make([]byte, 0, len(header)+len(body))
 	rendition.Markdown = append(rendition.Markdown, header...)

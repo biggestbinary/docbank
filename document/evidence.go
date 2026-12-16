@@ -293,12 +293,30 @@ type EvidenceGeometryV1 struct {
 }
 
 // EvidenceLocatorV1 is a canonical source locator.
+//
+// The section fields name the heading section a rendition unit sits in, under
+// SectionAnchorGrammarV1: AnchorID and HeadingSlug identify it, ContentSHA256
+// and the 1-based inclusive line span (after the Docbank frontmatter envelope)
+// and the half-open rune span (counting the envelope, as a text citation does)
+// verify it. BuildRenditionV1 fills them on a rendition unit's locator; the
+// envelope step shifts the rune span past the frontmatter. They stay empty on
+// canonical evidence, which does not know the rendition Markdown, and on
+// renditions built before they existed. They are outside a unit's identity
+// checksum.
 type EvidenceLocatorV1 struct {
 	End         int64               `json:"end"`
 	IndexOrigin EvidenceIndexOrigin `json:"index_origin"`
 	Kind        EvidenceLocatorKind `json:"kind"`
 	Name        string              `json:"name,omitempty"`
 	Start       int64               `json:"start"`
+
+	AnchorID      string `json:"anchor_id,omitempty"`
+	ContentSHA256 string `json:"content_sha256,omitempty"`
+	HeadingSlug   string `json:"heading_slug,omitempty"`
+	LineEnd       int    `json:"line_end,omitzero"`
+	LineStart     int    `json:"line_start,omitzero"`
+	RuneEnd       int    `json:"rune_end,omitzero"`
+	RuneStart     int    `json:"rune_start,omitzero"`
 }
 
 // EvidenceArtifactV1 is a canonical bounded artifact pointer.

@@ -455,7 +455,8 @@ func normalizeUnitOmissionLocators(omissions []SourceEvidenceOmissionV1) []Evide
 }
 
 func evidenceLocatorFromSource(locator SourceEvidenceLocatorV1) EvidenceLocatorV1 {
-	return EvidenceLocatorV1(locator)
+	return EvidenceLocatorV1{End: locator.End, IndexOrigin: locator.IndexOrigin, Kind: locator.Kind,
+		Name: locator.Name, Start: locator.Start}
 }
 
 func validateSourceHeadingLimits(units []SourceEvidenceUnitV1) error {

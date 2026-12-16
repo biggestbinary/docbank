@@ -199,3 +199,92 @@ func TestBuildRenditionRejectedSplitKeepsOpenHeadings(t *testing.T) {
 	require.Equal(t, []string{"Guide"}, rendition.Units[1].HeadingPath)
 	require.Equal(t, []string{"Guide"}, rendition.Units[2].HeadingPath)
 }
+
+func TestBuildRenditionUnitLocatorsNameTheirSection(t *testing.T) {
+	t.Parallel()
+	rendition := sectionRendition(t,
+		sectionUnit(0, "Preamble line\n\n# Guide\n\nIntro\n\n## Setup\n\nSetup text\n\n## Usage\n\nUse it\n\n# Appendix\n\nExtra"),
+		sectionUnit(1, "carried on with no heading"))
+	body := string(rendition.Markdown)
+	var anchors, slugs []string
+	for _, unit := range rendition.Units {
+		anchors = append(anchors, unit.Locator.AnchorID)
+		slugs = append(slugs, unit.Locator.HeadingSlug)
+	}
+	assert.Equal(t, []string{"line-1", "guide", "guide/setup", "guide/usage", "appendix", "appendix"}, anchors)
+	assert.Equal(t, []string{"", "", "setup", "usage", "", ""}, slugs)
+
+	// Every section locator reproduces the outline entry the retained text
+	// exposes: its own Markdown, hash and line span.
+	headings, err := ScanMarkdownHeadings(rendition.Markdown, NewMarkdownSectionParser(), MaxTextNavigationHeadings)
+	require.NoError(t, err)
+	setup := rendition.Units[2].Locator
+	runes := []rune(body)
+	assert.Equal(t, SectionContentSHA256([]byte(string(runes[setup.RuneStart:setup.RuneEnd]))), setup.ContentSHA256)
+	assert.Equal(t, "## Setup\nSetup text", strings.TrimSpace(string(runes[setup.RuneStart:setup.RuneEnd])))
+	lines := strings.Split(body, "\n")
+	assert.Equal(t, "## Setup", lines[setup.LineStart-1])
+	assert.Equal(t, "Setup text", lines[setup.LineEnd-1])
+	require.Len(t, headings, 4)
+
+	guide := rendition.Units[1].Locator
+	assert.Contains(t, string(runes[guide.RuneStart:guide.RuneEnd]), "Use it", "a parent section spans its subsections")
+	assert.Equal(t, rendition.Units[4].Locator, rendition.Units[5].Locator, "a continuation unit shares its open section")
+	assert.Equal(t, int64(0), rendition.Units[1].Locator.Start, "the evidence locator fields are untouched")
+	assert.Equal(t, EvidenceLocatorSection, rendition.Units[1].Locator.Kind)
+}
+
+func TestBuildRenditionHeadinglessUnitsUsePageAndLineAnchors(t *testing.T) {
+	t.Parallel()
+	page := func(order int, text string) SourceEvidenceUnitV1 {
+		return SourceEvidenceUnitV1{Order: order, Text: text, Locator: SourceEvidenceLocatorV1{
+			Kind: EvidenceLocatorPage, IndexOrigin: EvidenceIndexOriginOne, Start: int64(order + 1), End: int64(order + 1)}}
+	}
+	evidence := normalizeRenditionEvidence(t, SourceEvidenceV1{ContractVersion: SourceEvidenceContractV1,
+		Completeness: EvidenceComplete, Family: "pdf", UnitKind: EvidenceUnitPage,
+		Units: []SourceEvidenceUnitV1{page(0, "first page text"), page(1, "second page text")}})
+	policy, err := NewRenditionPolicy(testRenditionLimits(100_000))
+	require.NoError(t, err)
+	rendition, err := BuildRenditionV1(evidence, policy)
+	require.NoError(t, err)
+	require.Len(t, rendition.Units, 2)
+	assert.Equal(t, "page-1", rendition.Units[0].Locator.AnchorID)
+	assert.Equal(t, "page-2", rendition.Units[1].Locator.AnchorID)
+	assert.Equal(t, 1, rendition.Units[0].Locator.LineStart)
+	assert.Equal(t, int64(1), rendition.Units[0].Locator.Start, "the page locator is kept")
+
+	plain := sectionRendition(t, sectionUnit(0, "one\n\ntwo"))
+	assert.Equal(t, "line-1", plain.Units[0].Locator.AnchorID)
+}
+
+func TestSectionLocatorsDoNotChangeUnitIdentity(t *testing.T) {
+	t.Parallel()
+	rendition := sectionRendition(t, sectionUnit(0, "# A\n\none"))
+	unit := rendition.Units[0]
+	stripped := unit
+	stripped.Locator = EvidenceLocatorV1{Kind: unit.Locator.Kind, IndexOrigin: unit.Locator.IndexOrigin,
+		Start: unit.Locator.Start, End: unit.Locator.End, Name: unit.Locator.Name}
+	stripped.refreshIdentity()
+	assert.Equal(t, unit.ID, stripped.ID, "anchors derive from the Markdown, so they stay out of the unit identity")
+}
+
+func TestEnvelopeShiftsSectionRuneOffsetsPastTheFrontmatter(t *testing.T) {
+	t.Parallel()
+	rendition := sectionRendition(t, sectionUnit(0, "# A\n\none\n\n# B\n\ntwo"))
+	hash := strings.Repeat("a", 64)
+	enveloped, _, err := EnvelopeRenditionV1(rendition, RenditionEnvelopeV1{BuildID: hash, SourceSHA256: hash,
+		SourceFormat: "md", SourceMediaType: "text/markdown", RenditionRequestFingerprint: hash,
+		EvidenceLexicalFingerprint: hash, NormalizedEvidenceContract: NormalizedEvidenceContractV1, UnitKind: EvidenceUnitSection})
+	require.NoError(t, err)
+	retained := []rune(string(enveloped.Markdown))
+	for _, unit := range enveloped.Units {
+		locator := unit.Locator
+		got := string(retained[locator.RuneStart:locator.RuneEnd])
+		assert.Equal(t, SectionContentSHA256([]byte(got)), locator.ContentSHA256, locator.AnchorID)
+		assert.True(t, strings.HasPrefix(got, "# "), got)
+	}
+	assert.Equal(t, rendition.Units[1].Locator.LineStart, enveloped.Units[1].Locator.LineStart, "lines count after the envelope")
+	assert.Equal(t, rendition.Units[1].ID, enveloped.Units[1].ID)
+	assert.NotEqual(t, rendition.Units[1].Locator.RuneStart, enveloped.Units[1].Locator.RuneStart)
+	assert.Equal(t, 0, rendition.Units[0].Locator.RuneStart, "the caller's rendition is not modified")
+}

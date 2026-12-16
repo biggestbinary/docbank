@@ -1327,6 +1327,41 @@ func validCapturedArtifactRole(role string) bool {
 }
 
 func validateCatalogLocatorV1(locator document.EvidenceLocatorV1) error {
+	if err := validateCatalogSectionLocator(locator); err != nil {
+		return err
+	}
+	return validateCatalogSourceLocator(locator)
+}
+
+// validateCatalogSectionLocator checks the section fields a rendition unit's
+// locator may carry: all absent, or an anchor with its hash, line span and
+// rune span.
+func validateCatalogSectionLocator(locator document.EvidenceLocatorV1) error {
+	if locator.AnchorID == "" && locator.HeadingSlug == "" && locator.ContentSHA256 == "" &&
+		locator.LineStart == 0 && locator.LineEnd == 0 && locator.RuneStart == 0 && locator.RuneEnd == 0 {
+		return nil
+	}
+	for _, value := range []string{locator.AnchorID, locator.HeadingSlug} {
+		if !utf8.ValidString(value) || utf8.RuneCountInString(value) > document.MaxTextAnchorChars ||
+			!norm.NFC.IsNormalString(value) {
+			return errors.New("section locator anchor must be bounded NFC UTF-8")
+		}
+	}
+	if locator.AnchorID == "" {
+		return errors.New("section locator requires an anchor")
+	}
+	if err := validateCatalogSHA256(locator.ContentSHA256, "section locator content hash"); err != nil {
+		return err
+	}
+	const maxCoordinate = 1 << 31
+	if locator.LineStart < 1 || locator.LineEnd < locator.LineStart || locator.LineEnd >= maxCoordinate ||
+		locator.RuneStart < 0 || locator.RuneEnd < locator.RuneStart || locator.RuneEnd >= maxCoordinate {
+		return errors.New("section locator has an invalid line or rune span")
+	}
+	return nil
+}
+
+func validateCatalogSourceLocator(locator document.EvidenceLocatorV1) error {
 	if locator.Name != "" {
 		if err := validateCatalogUTF8(locator.Name, maxCatalogIdentifierBytes, "locator name", false); err != nil {
 			return err
