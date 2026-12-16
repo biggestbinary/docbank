@@ -10,42 +10,37 @@ import (
 )
 
 // annotateRenditionWarnings copies each result's rendition warnings so a caller
-// can weigh converted or machine-recognized text. A result cites its exact build
-// when its evidence names one, which keeps a selected-media result tied to the
-// build it selected. Otherwise the profile's active rendition applies. A result
-// with neither (a name match, say) carries none.
-func (service *Service) annotateRenditionWarnings(ctx context.Context, report *retrieval.Report, profileFingerprint string) error {
+// can weigh converted or machine-recognized text. Warnings come only from the
+// builds a result's evidence cites, and a result with no cited build, or whose
+// cited build is gone, carries none. A name or native-text match therefore
+// never takes warnings from an unrelated rendition. Run it after the results
+// are cut to the limit, so it reads only the builds a caller can see.
+func (service *Service) annotateRenditionWarnings(ctx context.Context, report *retrieval.Report) error {
+	cache := make(map[string][]string)
 	for index := range report.Results {
 		result := &report.Results[index]
-		warnings, err := service.resultRenditionWarnings(ctx, *result, profileFingerprint)
-		if err != nil {
-			return err
+		result.Warnings = nil
+		for _, evidence := range result.Evidence {
+			if evidence.BuildID == "" {
+				continue
+			}
+			warnings, seen := cache[evidence.BuildID]
+			if !seen {
+				build, err := service.catalog.RenditionBuild(ctx, evidence.BuildID)
+				if err != nil && !errors.Is(err, store.ErrNotFound) {
+					return err
+				}
+				if err == nil {
+					warnings = build.Warnings
+				}
+				cache[evidence.BuildID] = warnings
+			}
+			for _, warning := range warnings {
+				if !slices.Contains(result.Warnings, warning) {
+					result.Warnings = append(result.Warnings, warning)
+				}
+			}
 		}
-		result.Warnings = warnings
 	}
 	return nil
-}
-
-func (service *Service) resultRenditionWarnings(ctx context.Context, result retrieval.Result, profileFingerprint string) ([]string, error) {
-	for _, evidence := range result.Evidence {
-		if evidence.BuildID == "" {
-			continue
-		}
-		build, err := service.catalog.RenditionBuild(ctx, evidence.BuildID)
-		if errors.Is(err, store.ErrNotFound) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		return slices.Clone(build.Warnings), nil
-	}
-	view, err := service.catalog.ActiveRendition(ctx, result.Document.ContentVersionID, profileFingerprint)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return slices.Clone(view.Build.Warnings), nil
 }
