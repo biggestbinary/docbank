@@ -238,14 +238,25 @@ func renditionFrontMatterLocatorKind(value EvidenceLocatorKind) bool {
 }
 
 func renditionNavigation(rendition RenditionV1) (RenditionMarkdownNavigationV1, error) {
-	navigation := RenditionMarkdownNavigationV1{OffsetBase: RenditionNavigationOffsetBody,
-		Complete: len(rendition.Units) <= maxRenditionNavigationEntries}
-	maximum := min(len(rendition.Units), maxRenditionNavigationEntries)
-	if maximum > 0 {
-		navigation.Entries = make([]RenditionNavigationEntryV1, 0, maximum)
-	}
-	cursor := 0
-	for _, unit := range rendition.Units[:maximum] {
+	return renditionNavigationLimit(rendition, maxRenditionNavigationEntries)
+}
+
+// renditionNavigationLimit lists one entry per evidence unit, up to limit. A
+// unit cut at its headings is several rendition units with one evidence unit
+// ID: only its first piece is an entry, and the limit counts evidence units,
+// never pieces.
+func renditionNavigationLimit(rendition RenditionV1, limit int) (RenditionMarkdownNavigationV1, error) {
+	navigation := RenditionMarkdownNavigationV1{OffsetBase: RenditionNavigationOffsetBody, Complete: true}
+	cursor, evidenceUnits := 0, 0
+	for index, unit := range rendition.Units {
+		continuation := index > 0 && rendition.Units[index-1].EvidenceUnitID == unit.EvidenceUnitID
+		if !continuation {
+			evidenceUnits++
+			if evidenceUnits > limit {
+				navigation.Complete = false
+				break
+			}
+		}
 		if unit.Text == "" {
 			continue
 		}
@@ -260,6 +271,10 @@ func renditionNavigation(rendition RenditionV1) (RenditionMarkdownNavigationV1, 
 			return RenditionMarkdownNavigationV1{}, errors.New("rendition unit is absent from its Markdown body")
 		}
 		offset := cursor + relative + opening
+		cursor += relative + len(needle)
+		if continuation {
+			continue
+		}
 		title := unit.Locator.Name
 		if len(unit.HeadingPath) != 0 {
 			title = unit.HeadingPath[len(unit.HeadingPath)-1]
@@ -267,7 +282,6 @@ func renditionNavigation(rendition RenditionV1) (RenditionMarkdownNavigationV1, 
 		navigation.Entries = append(navigation.Entries, RenditionNavigationEntryV1{
 			Key: unit.EvidenceUnitID, Kind: unit.Locator.Kind, Title: title,
 			Line: 1 + bytes.Count(rendition.Markdown[:offset], []byte{'\n'}), Byte: offset})
-		cursor += relative + len(needle)
 	}
 	return navigation, nil
 }

@@ -2,6 +2,7 @@ package processing
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -25,34 +26,72 @@ func (service *Service) ResolveTextCitation(
 		return document.ResolvedTextCitation{}, err
 	}
 	var result document.ResolvedTextCitation
+	var data []byte
 	err := service.gate.CaptureContext(ctx, func() error {
 		artifact, err := service.catalog.RetainedTextCitation(ctx, citation)
 		if err != nil {
 			return err
 		}
-		result, err = readTextCitation(ctx, service.blobs, citation, artifact.Size)
+		result, data, err = readTextCitationData(ctx, service.blobs, citation, artifact.Size,
+			artifact.Size <= document.MaxTextNavigationBytes)
 		return err
 	})
-	return result, err
+	if err != nil || data == nil {
+		return result, err
+	}
+	// Placement is best effort: a rendition beyond the navigation limits is
+	// still quotable, just without its section and lines.
+	// Placement has its own slots so a resolve never waits on navigation reads.
+	if err := service.placementSlots.Acquire(ctx, 1); err != nil {
+		return document.ResolvedTextCitation{}, fmt.Errorf("waiting for citation placement: %w", err)
+	}
+	defer service.placementSlots.Release(1)
+	index, err := buildTextSectionIndex(ctx, data, service.textParser())
+	if errors.Is(err, document.ErrTextNavigationLimit) {
+		return result, nil
+	}
+	if err != nil {
+		return document.ResolvedTextCitation{}, err
+	}
+	index.place(data, &result)
+	return result, nil
 }
 
 func readTextCitation(
 	ctx context.Context, blobs verifiedBlobReader, citation document.TextCitation, size int64,
 ) (document.ResolvedTextCitation, error) {
+	result, _, err := readTextCitationData(ctx, blobs, citation, size, false)
+	return result, err
+}
+
+// readTextCitationData also returns the whole verified rendition when keep is
+// set and the rendition is valid UTF-8 of the stated size.
+func readTextCitationData(
+	ctx context.Context, blobs verifiedBlobReader, citation document.TextCitation, size int64, keep bool,
+) (document.ResolvedTextCitation, []byte, error) {
 	if size > MaxRenditionBytes {
-		return document.ResolvedTextCitation{}, document.ErrCitationLimit
+		return document.ResolvedTextCitation{}, nil, document.ErrCitationLimit
 	}
 	stream, err := openCitationStream(ctx, blobs, citation, size)
 	if err != nil {
-		return document.ResolvedTextCitation{}, err
+		return document.ResolvedTextCitation{}, nil, err
 	}
-	text, readErr := readCitationRange(ctx, io.LimitReader(stream, MaxRenditionBytes+1), citation, size)
+	var source io.Reader = io.LimitReader(stream, MaxRenditionBytes+1)
+	var kept bytes.Buffer
+	if keep {
+		source = io.TeeReader(source, &kept)
+	}
+	text, readErr := readCitationRange(ctx, source, citation, size)
 	if err := finishCitationStream(ctx, stream, readErr); err != nil {
-		return document.ResolvedTextCitation{}, err
+		return document.ResolvedTextCitation{}, nil, err
 	}
 	digest := sha256.Sum256([]byte(text))
-	return document.ResolvedTextCitation{Citation: citation, Text: text,
-		TextSHA256: hex.EncodeToString(digest[:]), TextBytes: len(text)}, nil
+	result := document.ResolvedTextCitation{Citation: citation, Text: text,
+		TextSHA256: hex.EncodeToString(digest[:]), TextBytes: len(text)}
+	if keep && int64(kept.Len()) == size {
+		return result, kept.Bytes(), nil
+	}
+	return result, nil, nil
 }
 
 func openCitationStream(

@@ -481,7 +481,7 @@ func TestEnsureReplacesIncompatibleDaemon(t *testing.T) {
 	request := document.TextOutlineRequest{Citation: clientCitation(t).Citation}
 	wantOutline := document.TextOutlinePage{Citation: request.Citation, DocumentChars: 5,
 		EnclosingSection: document.TextSectionRange{Start: 0, End: 5}, Total: 1,
-		Sections: []document.TextOutlineEntry{{Start: 0, End: 5}}}
+		Sections: []document.TextOutlineEntry{syntheticSection(document.TextOutlineEntry{Start: 0, End: 5})}}
 	var started atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

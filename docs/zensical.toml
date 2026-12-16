@@ -67,6 +67,7 @@ nav = [
     {"Source metadata" = "architecture/source-metadata.md"},
     {"Format coverage" = "architecture/format-coverage.md"},
     {"Document timeline" = "architecture/document-timeline.md"},
+    {"Section anchors" = "architecture/section-anchors.md"},
     {"Visual previews" = "architecture/visual-previews.md"},
     {"Verified page images" = "architecture/page-images.md"},
     {"Storage" = "architecture/storage.md"},

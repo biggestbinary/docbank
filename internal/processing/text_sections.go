@@ -5,43 +5,23 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"slices"
-	"strings"
+	"strconv"
 	"unicode/utf8"
 
-	"github.com/yuin/goldmark/v2/ast"
-	"github.com/yuin/goldmark/v2/extension"
 	"github.com/yuin/goldmark/v2/parser"
-	"github.com/yuin/goldmark/v2/util"
 	"go.kenn.io/docbank/document"
 )
 
 type textSectionIndex struct {
 	sections []document.TextOutlineEntry
 	chars    int
+	// starts and ends are each section's byte bounds in the retained Markdown.
+	starts, ends []int
+	// frontMatter is the byte length of the Docbank envelope before the body.
+	frontMatter int
 }
 
-func newTextSectionParser() parser.Parser {
-	// Inline parsing adds potentially quadratic work; titles use the original block lines.
-	// The block parsers and priorities are those of parser.CommonMark.
-	return parser.New(
-		parser.WithDefaultParsers(false),
-		parser.WithBlockParsers(
-			util.Prioritized(parser.NewSetextHeadingParser(), 100),
-			util.Prioritized(parser.NewThematicBreakParser(), 200),
-			util.Prioritized(parser.NewListParser(), 300),
-			util.Prioritized(parser.NewListItemParser(), 400),
-			util.Prioritized(parser.NewCodeBlockParser(), 500),
-			util.Prioritized(parser.NewATXHeadingParser(), 600),
-			util.Prioritized(parser.NewFencedCodeBlockParser(), 700),
-			util.Prioritized(parser.NewBlockquoteParser(), 800),
-			util.Prioritized(parser.NewHTMLBlockParser(), 900),
-			util.Prioritized(parser.NewParagraphParser(), 1000),
-		),
-		parser.WithParagraphTransformers(util.Prioritized(parser.LinkReferenceParagraphTransformer, 100)),
-		parser.WithExtensions(extension.NewTableParser()),
-	)
-}
+func newTextSectionParser() parser.Parser { return document.NewMarkdownSectionParser() }
 
 func buildTextSectionIndex(
 	ctx context.Context, data []byte, markdown parser.Parser,
@@ -52,57 +32,96 @@ func buildTextSectionIndex(
 	if bytes.Count(data, []byte{'\n'}) > document.MaxTextNavigationLineBreaks {
 		return textSectionIndex{}, document.ErrTextNavigationLimit
 	}
-	root := markdown.Parse(data)
+	// The envelope is metadata, not text: parsing it would read its closing
+	// delimiter as a heading underline. Rune offsets still count it.
+	frontMatter := document.RenditionFrontMatterLength(data)
+	headings, err := document.ScanMarkdownHeadings(data[frontMatter:], markdown, document.MaxTextNavigationHeadings)
+	if err != nil {
+		return textSectionIndex{}, err
+	}
 	if err := ctx.Err(); err != nil {
 		return textSectionIndex{}, err
 	}
-	index := textSectionIndex{sections: []document.TextOutlineEntry{{}}}
+	index := textSectionIndex{sections: make([]document.TextOutlineEntry, 1, len(headings)+1),
+		starts: make([]int, 1, len(headings)+1), ends: make([]int, 1, len(headings)+1),
+		frontMatter: frontMatter}
 	// Only advance through the source; never recount each heading's entire prefix.
 	byteOffset, chars := 0, 0
-	for node := root.FirstChild(); node != nil; node = node.NextSibling() {
-		if err := ctx.Err(); err != nil {
-			return textSectionIndex{}, err
-		}
-		heading, ok := node.(*ast.Heading)
-		if !ok {
-			continue
-		}
-		if len(index.sections) > document.MaxTextNavigationHeadings {
-			return textSectionIndex{}, document.ErrTextNavigationLimit
-		}
-		pos := heading.Pos()
-		for pos > 0 && data[pos-1] != '\n' {
-			pos--
-		}
+	for _, heading := range headings {
+		pos := frontMatter + heading.Offset
 		added, err := countSectionChars(ctx, data[byteOffset:pos])
 		if err != nil {
 			return textSectionIndex{}, err
 		}
 		chars += added
 		byteOffset = pos
-		title, truncated := sectionTitle(heading, data)
 		index.sections = append(index.sections, document.TextOutlineEntry{
-			Start: chars, Level: heading.Level, TitleMarkdown: title, TitleTruncated: truncated})
+			Start: chars, Level: heading.Level, TitleMarkdown: heading.TitleMarkdown,
+			TitleTruncated: heading.TitleTruncated})
+		index.starts = append(index.starts, pos)
+		index.ends = append(index.ends, 0)
 	}
 	remaining, err := countSectionChars(ctx, data[byteOffset:])
 	if err != nil {
 		return textSectionIndex{}, err
 	}
 	index.chars = chars + remaining
-	index.sections[0].End = index.chars
+	index.sections[0].End, index.ends[0] = index.chars, len(data)
 	// The stack contains heading indexes whose next equal-or-lesser heading is unknown.
 	var stack []int
 	for i := 1; i < len(index.sections); i++ {
 		for len(stack) > 0 && index.sections[stack[len(stack)-1]].Level >= index.sections[i].Level {
-			index.sections[stack[len(stack)-1]].End = index.sections[i].Start
+			closed := stack[len(stack)-1]
+			index.sections[closed].End, index.ends[closed] = index.sections[i].Start, index.starts[i]
 			stack = stack[:len(stack)-1]
 		}
 		stack = append(stack, i)
 	}
 	for _, i := range stack {
-		index.sections[i].End = index.chars
+		index.sections[i].End, index.ends[i] = index.chars, len(data)
 	}
+	index.describe(data, headings)
 	return index, nil
+}
+
+// describe fills each section's anchor, heading path, content hash and lines.
+func (index *textSectionIndex) describe(data []byte, headings []document.MarkdownHeading) {
+	anchored := make([]document.SectionHeading, len(headings))
+	for i, heading := range headings {
+		anchored[i] = heading.SectionHeading()
+	}
+	anchors := document.AssignSectionAnchors(anchored)
+	line, prev := 1, index.frontMatter
+	for i := range index.sections {
+		entry := &index.sections[i]
+		start := max(index.starts[i], index.frontMatter)
+		line += bytes.Count(data[prev:start], []byte{'\n'})
+		prev = start
+		text := data[start:index.ends[i]]
+		entry.ContentSHA256 = document.SectionContentSHA256(text)
+		entry.LineStart = line
+		entry.LineEnd = line + bytes.Count(document.TrimSectionText(text), []byte{'\n'})
+		entry.HeadingPath = []string{}
+		if i > 0 {
+			entry.AnchorID, entry.HeadingSlug = anchors[i-1].ID, anchors[i-1].Alias
+			entry.HeadingPath = anchors[i-1].HeadingPath
+		}
+	}
+}
+
+// find returns the section a request names, by range or by anchor.
+func (index textSectionIndex) find(request document.TextSectionRequest) (document.TextOutlineEntry, bool) {
+	for _, entry := range index.sections {
+		if request.AnchorID != "" {
+			if entry.AnchorID == request.AnchorID && entry.Level > 0 ||
+				entry.HeadingSlug == request.AnchorID {
+				return entry, true
+			}
+		} else if entry.Start == request.Section.Start && entry.End == request.Section.End {
+			return entry, true
+		}
+	}
+	return document.TextOutlineEntry{}, false
 }
 
 func countSectionChars(ctx context.Context, data []byte) (int, error) {
@@ -117,25 +136,6 @@ func countSectionChars(ctx context.Context, data []byte) (int, error) {
 		chars++
 	}
 	return chars, ctx.Err()
-}
-
-func sectionTitle(heading *ast.Heading, data []byte) (string, bool) {
-	var title strings.Builder
-	for i, line := range heading.Source() {
-		if i > 0 {
-			title.WriteByte(' ')
-		}
-		title.Write(bytes.TrimSpace(line.Bytes(data)))
-	}
-	value := strings.TrimSpace(title.String())
-	chars := 0
-	for offset := range value {
-		if chars == document.MaxTextOutlineTitleChars {
-			return strings.Clone(value[:offset]), true
-		}
-		chars++
-	}
-	return strings.Clone(value), false
 }
 
 func (index textSectionIndex) outline(
@@ -170,10 +170,8 @@ func (index textSectionIndex) page(
 	if request.Citation.End > index.chars {
 		return document.TextSectionPage{}, document.ErrInvalidCitationRange
 	}
-	section := request.Section
-	found := slices.ContainsFunc(index.sections, func(entry document.TextOutlineEntry) bool {
-		return entry.Start == section.Start && entry.End == section.End
-	})
+	entry, found := index.find(request)
+	section := document.TextSectionRange{Start: entry.Start, End: entry.End}
 	if !found || request.Offset < 0 || request.Offset > section.End-section.Start ||
 		request.MaxChars < 1 || request.MaxChars > document.MaxTextSectionChars {
 		return document.TextSectionPage{}, document.ErrInvalidTextNavigation
@@ -188,6 +186,8 @@ func (index textSectionIndex) page(
 	return document.TextSectionPage{Citation: request.Citation,
 		Section: section, Offset: request.Offset,
 		ActualStart: start, ActualEnd: end, NextOffset: end - section.Start, Complete: end == section.End,
+		AnchorID: entry.AnchorID, HeadingSlug: entry.HeadingSlug, HeadingPath: entry.HeadingPath,
+		ContentSHA256: entry.ContentSHA256, LineStart: entry.LineStart, LineEnd: entry.LineEnd,
 		Text: quote, TextBytes: len(quote), TextSHA256: hex.EncodeToString(digest[:])}, nil
 }
 
@@ -213,4 +213,42 @@ func sectionText(ctx context.Context, data []byte, start, end int) (string, erro
 		return "", nil
 	}
 	return string(data[begin:offset]), nil
+}
+
+// place records where a quotation sits: the innermost section holding it, and
+// the lines it spans in the Markdown after the Docbank envelope.
+func (index textSectionIndex) place(data []byte, result *document.ResolvedTextCitation) {
+	citation := result.Citation
+	if citation.End > index.chars {
+		return
+	}
+	enclosing := 0
+	for i := 1; i < len(index.sections); i++ {
+		if section := index.sections[i]; section.Start <= citation.Start && section.End >= citation.End {
+			enclosing = i
+		}
+	}
+	section := index.sections[enclosing]
+	result.ContentSHA256 = section.ContentSHA256
+	result.AnchorID, result.HeadingSlug = section.AnchorID, section.HeadingSlug
+	if len(section.HeadingPath) != 0 {
+		result.HeadingPath = section.HeadingPath
+	}
+	first, last := runeByteOffset(data, citation.Start), runeByteOffset(data, citation.End-1)
+	result.LineStart = 1 + bytes.Count(data[min(first, index.frontMatter):first], []byte{'\n'})
+	result.LineEnd = result.LineStart + bytes.Count(data[first:last], []byte{'\n'})
+	if enclosing == 0 {
+		// Outside every heading the line is the only handle the text offers.
+		result.AnchorID = "line-" + strconv.Itoa(result.LineStart)
+	}
+}
+
+// runeByteOffset returns the byte offset of the n-th code point of valid UTF-8.
+func runeByteOffset(data []byte, n int) int {
+	offset := 0
+	for ; n > 0 && offset < len(data); n-- {
+		_, width := utf8.DecodeRune(data[offset:])
+		offset += width
+	}
+	return offset
 }
