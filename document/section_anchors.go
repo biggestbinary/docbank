@@ -181,20 +181,47 @@ func SectionContentSHA256(text []byte) string {
 	return hex.EncodeToString(digest[:])
 }
 
+// FallbackAnchorID names text that no heading holds: "page-<n>" for a page of a
+// paged rendition (page > 0), otherwise "line-<n>" for its first line.
+func FallbackAnchorID(page, line int) string {
+	if page > 0 {
+		return "page-" + strconv.Itoa(page)
+	}
+	return "line-" + strconv.Itoa(line)
+}
+
 // TrimSectionText drops trailing whitespace and trailing "---" unit separators
 // from a section's Markdown. A line span ends at the last line that remains.
+// A separator stands alone between blank lines, as the rendition writes it; a
+// "---" straight under a text line is a Setext underline and stays.
 func TrimSectionText(text []byte) []byte {
 	for {
 		text = bytes.TrimRight(text, " \t\r\n")
-		switch {
-		case bytes.Equal(text, []byte("---")):
-			text = nil
-		case bytes.HasSuffix(text, []byte("\n---")):
-			text = text[:len(text)-len("---")]
-		default:
+		if !bytes.HasSuffix(text, []byte("---")) {
 			return text
 		}
+		rest := text[:len(text)-len("---")]
+		if len(rest) == 0 {
+			return nil
+		}
+		if !endsWithBlankLine(rest) {
+			return text
+		}
+		text = rest
 	}
+}
+
+// endsWithBlankLine reports whether text ends with a line break after a blank
+// line (or after nothing at all), so what follows starts a line of its own.
+func endsWithBlankLine(text []byte) bool {
+	if len(text) == 0 || text[len(text)-1] != '\n' {
+		return false
+	}
+	line := bytes.TrimRight(text[:len(text)-1], " \t\r")
+	if len(line) == 0 {
+		return true
+	}
+	return line[len(line)-1] == '\n'
 }
 
 // RenditionFrontMatterLength returns the byte length of the leading Docbank

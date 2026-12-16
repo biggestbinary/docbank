@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"strconv"
 	"unicode/utf8"
 
 	"github.com/yuin/goldmark/v2/parser"
@@ -216,15 +215,22 @@ func sectionText(ctx context.Context, data []byte, start, end int) (string, erro
 }
 
 // place records where a quotation sits: the innermost section holding it, and
-// the lines it spans in the Markdown after the Docbank envelope.
+// the lines it spans in the Markdown after the Docbank envelope. A quotation
+// wholly inside the envelope is metadata and is left unplaced; one that starts
+// in the envelope is placed from the first character of the body.
 func (index textSectionIndex) place(data []byte, result *document.ResolvedTextCitation) {
 	citation := result.Citation
 	if citation.End > index.chars {
 		return
 	}
+	envelopeChars := utf8.RuneCount(data[:index.frontMatter])
+	if citation.End <= envelopeChars {
+		return
+	}
+	start := max(citation.Start, envelopeChars)
 	enclosing := 0
 	for i := 1; i < len(index.sections); i++ {
-		if section := index.sections[i]; section.Start <= citation.Start && section.End >= citation.End {
+		if section := index.sections[i]; section.Start <= start && section.End >= citation.End {
 			enclosing = i
 		}
 	}
@@ -234,16 +240,29 @@ func (index textSectionIndex) place(data []byte, result *document.ResolvedTextCi
 	if len(section.HeadingPath) != 0 {
 		result.HeadingPath = section.HeadingPath
 	}
-	first, last := runeByteOffset(data, citation.Start), runeByteOffset(data, citation.End-1)
-	result.LineStart = 1 + bytes.Count(data[min(first, index.frontMatter):first], []byte{'\n'})
+	first, last := runeByteOffset(data, start), runeByteOffset(data, citation.End-1)
+	result.LineStart = 1 + bytes.Count(data[index.frontMatter:first], []byte{'\n'})
 	result.LineEnd = result.LineStart + bytes.Count(data[first:last], []byte{'\n'})
 	if enclosing == 0 {
-		// Outside every heading the line is the only handle the text offers.
-		result.AnchorID = "line-" + strconv.Itoa(result.LineStart)
+		// Before the first heading the page, or else the line, is the only
+		// handle the text offers.
+		result.AnchorID = document.FallbackAnchorID(index.pageAt(data, first), result.LineStart)
 	}
 }
 
-// runeByteOffset returns the byte offset of the n-th code point of valid UTF-8.
+// pageAt returns the 1-based number of the page holding the byte at offset, or
+// 0 when the rendition is not paged or its navigation does not name the page.
+func (index textSectionIndex) pageAt(data []byte, offset int) int {
+	if index.frontMatter == 0 {
+		return 0
+	}
+	frontmatter, _, err := document.ParseRenditionFrontMatterV1(data)
+	if err != nil {
+		return 0
+	}
+	return frontmatter.PageAt(offset - index.frontMatter)
+}
+
 func runeByteOffset(data []byte, n int) int {
 	offset := 0
 	for ; n > 0 && offset < len(data); n-- {

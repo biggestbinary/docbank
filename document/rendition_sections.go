@@ -19,10 +19,18 @@ type headingContext struct {
 // a heading's ancestors may come from an earlier unit: a child heading in a
 // later page keeps its parent, and text before the unit's first heading stays
 // under the heading still open. It returns nil, leaving the unit whole and the
-// open headings unchanged, when the unit has no headings or too many.
-func (c *headingContext) split(text string) []renditionSection {
+// open headings unchanged, when the unit has no headings or when its pieces
+// would not fit in room units; nothing is entered until the pieces fit.
+func (c *headingContext) split(text string, room int) []renditionSection {
 	scanned, err := ScanMarkdownHeadings([]byte(text), NewMarkdownSectionParser(), MaxTextNavigationHeadings)
 	if err != nil || len(scanned) == 0 {
+		return nil
+	}
+	count := len(scanned)
+	if first := scanned[0].Offset; first > 0 && strings.TrimSpace(text[:first]) != "" {
+		count++
+	}
+	if count > room {
 		return nil
 	}
 	var sections []renditionSection

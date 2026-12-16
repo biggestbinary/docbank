@@ -41,15 +41,25 @@ these fields:
    levels still hangs from the nearest shallower heading.
 
 Text before the first heading belongs to the root. A quotation resolved there
-gets the anchor `line-<n>`, `n` being its first line; one inside a section gets
-that section's anchor. A document with no headings is therefore cited by line.
+gets the anchor `page-<n>` when the rendition is paged and the envelope's
+navigation names the page that holds it (`n` is the 1-based page number), and
+`line-<n>`, `n` being its first line, otherwise; one inside a section gets that
+section's anchor. A paged document whose pages have no headings is therefore
+cited by page, and any other document with no headings by line. A page that
+follows a heading belongs to that heading's section, not to a page anchor.
+Navigation entries of page units carry a `page` number for this; a page with no
+text has no entry, so a page is never inferred from an entry's position.
 The rendition's units and lexical segments follow the same headings, so a
 search hit inside a section reports that section's heading path.
 
 Headings are the top-level ATX and Setext headings of the stored Markdown. Text
 inside lists, quotes, code blocks, and tables is content. The retained
 rendition's own `docbank:` frontmatter and the `---` lines between units are not
-headings and do not end a section's text.
+headings and do not end a section's text. A `---` directly under a line of text
+is a Setext underline, so it stays in its section even when the section has no
+other body; only a `---` on a line of its own after a blank line is a separator.
+A quotation that lies wholly inside the envelope is metadata and gets no
+placement; one that starts in it is placed from the first character of the body.
 
 ## Read a section by anchor
 

@@ -47,7 +47,14 @@ export interface RenditionArtifact {
   document: { title: string; language: string; unitKind: string; unitCount: number };
   navigation: {
     complete: boolean;
-    entries: Array<{ key: string; kind: string; title: string; line: number; byte: number }>;
+    entries: Array<{
+      key: string;
+      kind: string;
+      title: string;
+      page?: number;
+      line: number;
+      byte: number;
+    }>;
   };
 }
 
@@ -1052,10 +1059,11 @@ function parseRenditionFrontmatter(
   let currentLine = 1;
   const entries = rawEntries.map((rawEntry) => {
     const entry = record(rawEntry, "navigation entry");
-    exactKeys(entry, ["key", "kind", "line", "byte"], ["title"]);
+    exactKeys(entry, ["key", "kind", "line", "byte"], ["title", "page"]);
     const key = textField(entry, "key");
     const kind = textField(entry, "kind");
     const title = textField(entry, "title", true);
+    const page = "page" in entry ? integerField(entry, "page", 1) : 0;
     const line = integerField(entry, "line", 1);
     const byte = integerField(entry, "byte", 0);
     if (
@@ -1070,6 +1078,7 @@ function parseRenditionFrontmatter(
         "slide",
         "spine",
       ].includes(kind) ||
+      (page !== 0 && kind !== "page") ||
       seen.has(key) ||
       byte < priorByte ||
       byte >= bodyBytes.length ||
@@ -1083,7 +1092,7 @@ function parseRenditionFrontmatter(
     if (line !== currentLine) throw new Error("The rendition navigation entry is invalid.");
     seen.add(key);
     priorByte = byte;
-    return { key, kind, title, line, byte };
+    return page === 0 ? { key, kind, title, line, byte } : { key, kind, title, page, line, byte };
   });
   return {
     buildID,
