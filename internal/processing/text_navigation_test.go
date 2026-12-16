@@ -326,12 +326,13 @@ func TestPlaceTextCitationInSection(t *testing.T) {
 	require.Equal(t, index.sections[2].ContentSHA256, result.ContentSHA256)
 }
 
-func placeAt(t *testing.T, source, quote string, extraStart, extraEnd int) document.ResolvedTextCitation {
+func placeAt(t *testing.T, source, quote string) document.ResolvedTextCitation {
 	t.Helper()
 	index := sectionIndex(t, source)
-	start := utf8.RuneCountInString(source[:strings.Index(source, quote)]) + extraStart
+	before, _, _ := strings.Cut(source, quote)
+	start := utf8.RuneCountInString(before)
 	result := document.ResolvedTextCitation{Citation: document.TextCitation{
-		Start: start, End: start + utf8.RuneCountInString(quote) + extraEnd}}
+		Start: start, End: start + utf8.RuneCountInString(quote)}}
 	index.place([]byte(source), &result)
 	return result
 }
@@ -342,7 +343,7 @@ func TestPlaceTextCitationInEnvelope(t *testing.T) {
 	source := envelope + "first line\nsecond line\n\n# Top\nbody\n"
 	envelopeChars := utf8.RuneCountInString(envelope)
 	// Wholly inside the envelope: metadata, so nothing is placed.
-	metadata := placeAt(t, source, "contract", 0, 0)
+	metadata := placeAt(t, source, "contract")
 	require.Empty(t, metadata.AnchorID)
 	require.Empty(t, metadata.ContentSHA256)
 	require.Zero(t, metadata.LineStart)
@@ -357,7 +358,7 @@ func TestPlaceTextCitationInEnvelope(t *testing.T) {
 	require.Equal(t, 2, spanning.LineEnd)
 	require.Len(t, spanning.ContentSHA256, 64)
 	// The same quotation, wholly in the body, is placed identically.
-	body := placeAt(t, source, "first line\nsecond", 0, 0)
+	body := placeAt(t, source, "first line\nsecond")
 	require.Equal(t, body.AnchorID, spanning.AnchorID)
 	require.Equal(t, body.LineStart, spanning.LineStart)
 	require.Equal(t, body.LineEnd, spanning.LineEnd)
@@ -369,19 +370,19 @@ func TestPlaceTextCitationInPagedRendition(t *testing.T) {
 	require.NoError(t, err)
 	source := string(data)
 	// A page before the first heading is cited by its page number.
-	cover := placeAt(t, source, "Cover page", 0, 0)
+	cover := placeAt(t, source, "Cover page")
 	require.Equal(t, "page-1", cover.AnchorID)
 	require.Equal(t, 1, cover.LineStart)
 	// A heading section keeps its heading anchor, including a headingless page
 	// that follows the heading.
-	chapter := placeAt(t, source, "Continues the chapter", 0, 0)
+	chapter := placeAt(t, source, "Continues the chapter")
 	require.Equal(t, "chapter", chapter.AnchorID)
 	// Text with no envelope (or no page navigation) falls back to the line.
-	plain := placeAt(t, "no heading\nhere\n", "here", 0, 0)
+	plain := placeAt(t, "no heading\nhere\n", "here")
 	require.Equal(t, "line-2", plain.AnchorID)
 	headingless, err := os.ReadFile("../../document/testdata/anchors/golden-v1/paged-headingless.md")
 	require.NoError(t, err)
 	for quote, anchor := range map[string]string{"Second page": "page-2", "Third page": "page-3", "First page": "page-1"} {
-		require.Equal(t, anchor, placeAt(t, string(headingless), quote, 0, 0).AnchorID, quote)
+		require.Equal(t, anchor, placeAt(t, string(headingless), quote).AnchorID, quote)
 	}
 }
