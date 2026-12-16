@@ -111,3 +111,40 @@ func TestRenditionNavigationLimitCountsEvidenceUnits(t *testing.T) {
 	require.Len(t, all.Entries, 3)
 	assert.True(t, all.Complete)
 }
+
+// TestRenditionUnitPathsMatchRetainedOutline checks that each heading-led unit
+// carries the path the retained Markdown's own outline gives that heading, so
+// search segments and the section outline agree across units.
+func TestRenditionUnitPathsMatchRetainedOutline(t *testing.T) {
+	t.Parallel()
+	rendition := sectionRendition(t,
+		sectionUnit(0, "# Guide\n\nintro\n\n## Setup\n\nsetup"),
+		sectionUnit(1, "### Notes\n\nfirst"),
+		sectionUnit(2, "carried on"),
+		sectionUnit(3, "## Usage\n\nuse"))
+	headings, err := ScanMarkdownHeadings(rendition.Markdown, NewMarkdownSectionParser(), MaxTextNavigationHeadings)
+	require.NoError(t, err)
+	inputs := make([]SectionHeading, len(headings))
+	for i, heading := range headings {
+		inputs[i] = heading.SectionHeading()
+	}
+	outline := AssignSectionAnchors(inputs)
+	byTitle := map[string][]string{}
+	for i, heading := range headings {
+		byTitle[heading.TitleMarkdown] = outline[i].HeadingPath
+	}
+	checked := 0
+	for _, unit := range rendition.Units {
+		first, _, _ := strings.Cut(unit.Text, "\n")
+		title := strings.TrimLeft(first, "# ")
+		if want, ok := byTitle[title]; ok && strings.HasPrefix(first, "#") {
+			assert.Equal(t, want, unit.HeadingPath, title)
+			checked++
+		}
+	}
+	assert.Equal(t, 4, checked)
+	require.Len(t, rendition.Units, 5)
+	assert.Equal(t, []string{"Guide", "Setup", "Notes"}, rendition.Units[2].HeadingPath)
+	assert.Equal(t, rendition.Units[2].HeadingPath, rendition.Units[3].HeadingPath, "a headingless unit continues the open path")
+	assert.Equal(t, []string{"Guide", "Usage"}, rendition.Units[4].HeadingPath)
+}
