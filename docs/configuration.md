@@ -156,9 +156,11 @@ trust_private_network = false  # explicit trust for non-loopback HTTP
 session_lifetime = "24h"       # key-login lifetime, 1m..2160h; 0 = 24h
 timeline_timezone = ""         # default zone for document date searches; empty = UTC
 
-[substrate]
-enabled = false         # true = disable built-in intake and limit MCP to mcp_tools
-mcp_tools = []          # MCP tools offered in substrate mode; empty = none
+[intake]
+api_only = false        # true = refuse watched folders, push, server-path ingest, mail and package import, URL fetch
+
+[mcp]
+# tools = []            # unset = every MCP tool; a list = only those tools; [] = none
 
 [mcp.http]
 # enabled = true        # unset = hosted for a loopback API once the bearer resolves
@@ -2067,19 +2069,23 @@ never the URL. Choose a provider that permits this setup; the
 [public OpenStreetMap tile service requires a Referer](https://operations.osmfoundation.org/policies/tiles/)
 and is incompatible with this policy.
 
-## Substrate mode
+## Restrict intake and MCP tools
 
-Substrate mode is for an application that qualifies documents itself and uses
-Docbank as its storage, extraction, and search layer through the HTTP API. It
-is off by default.
+Two independent settings shrink what a daemon offers. Both are off by default,
+and either works without the other.
 
 ```toml
-[substrate]
-enabled = true
-mcp_tools = ["search_documents", "get_document", "read_rendition_text"]
+[intake]
+api_only = true
+
+[mcp]
+tools = ["search_documents", "get_document", "read_rendition_text"]
 ```
 
-When `enabled = true`, the daemon:
+### API-only intake
+
+Use `[intake] api_only = true` when another application decides what enters the
+vault and publishes it over the HTTP API. The daemon then:
 
 - Refuses every built-in intake route with `403` and the problem code
   `intake_disabled`: server-path ingest (`/api/v1/ingest*`), folder push
@@ -2090,30 +2096,34 @@ When `enabled = true`, the daemon:
 - Refuses to start while `config.toml` has a `[[watch]]` table. Remove the
   watches first.
 - Keeps `POST /api/v1/uploads` without URL-fetch evidence open as the
-  consuming application's publication path. Authentication is unchanged. Read
-  routes and the rest of the API are unchanged.
-- Offers only the MCP tools named in `mcp_tools`, on daemon-hosted MCP HTTP,
-  `docbank mcp` over stdio, and `docbank mcp --transport http`. An empty or
-  missing list offers no tools. The list only narrows what the `--allow-*`
-  flags enable; it never turns on a write family. `read_rendition_text` also
-  controls the rendition text resource, and `docbank_skills` controls the
-  bundled guides.
+  publication path. Authentication is unchanged. Read routes and the rest of
+  the API are unchanged.
 
-Each `mcp_tools` entry is a tool name of 1–64 lowercase letters, digits, or
-underscores. The list holds at most 128 distinct names. The daemon and
-`docbank mcp` reject a name that no Docbank MCP tool uses, so a typo cannot
-silently remove a tool. `mcp_tools` without `enabled = true` is an error.
+### MCP tool allowlist
 
-The daemon reads `[substrate]` at startup; run `docbank daemon restart` after
-changing it. Check the effective policy with `docbank daemon status`, or call
-`GET /api/v1/substrate`:
+`[mcp] tools` names the only MCP tools the daemon offers over hosted HTTP,
+`docbank mcp` over stdio, and `docbank mcp --transport http`. Unset, every tool
+stays available. An empty list offers no tools. The list only narrows what the
+`--allow-*` flags enable; it never turns on a write family.
+`read_rendition_text` also controls the rendition text resource, and
+`docbank_skills` controls the bundled guides.
+
+Each entry is a tool name of 1–64 lowercase letters, digits, or underscores.
+The list holds at most 128 distinct names. The daemon and `docbank mcp` reject a
+name that no Docbank MCP tool uses, so a typo cannot silently remove a tool.
+
+### Check the effective limits
+
+The daemon reads both tables at startup; run `docbank daemon restart` after
+changing them. Check the result with `docbank daemon status`, or call
+`GET /api/v1/restrictions`:
 
 ```json
-{"enabled": true, "mcp_tools": ["search_documents", "get_document"]}
+{"intake_api_only": true, "mcp_tools_limited": true, "mcp_tools": ["search_documents", "get_document"]}
 ```
 
-`docbank daemon status --json` reports the same fields under `substrate` with
-`state` set to `on`, `off`, or `unreadable`.
+`docbank daemon status --json` reports the same fields under `restrictions`,
+with `readable` set to `false` when the daemon could not be asked.
 
 ## Private search miss log
 

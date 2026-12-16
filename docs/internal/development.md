@@ -333,7 +333,7 @@ mind when you change either.
   talks to its own daemon address must check `version` from `/api/ping` and
   handle `503` during an upgrade.
 - **Refusals carry stable codes.** Problem responses have a machine-readable
-  `code`. Substrate mode refuses built-in intake with `intake_disabled`. Branch
+  `code`. `[intake] api_only` refuses built-in intake with `intake_disabled`. Branch
   on `code`, never on `detail`.
 - **Older binaries refuse newer vaults.** After a cutover, an older Docbank
   binary does not open the vault. The recovery copy
@@ -357,7 +357,7 @@ All evals share one before/after convention:
 
 1. Run the eval on the branch: `EVAL_LABEL=after EVAL_OUT=after.json go test
    -tags "fts5 docbank_eval" ./scripts/fork-evals/<feature>`. A package with
-   more than one measuring test (`substrate` has `TestStatusConnections`, and
+   more than one measuring test (`restrictions` has `TestStatusConnections`, and
    its unit-style helpers run too) takes `-run` to pick one.
 2. Run it on the base commit, with the same inputs. A daemon eval measures a
    binary built at the base and named by `EVAL_BIN=/path/to/docbank`. An
@@ -384,7 +384,7 @@ quality uses `document/embedding/eval.Evaluate`, as `scripts/rerank-eval` does.
 | `pdf-ocr` | Per-page embedded-text-else-OCR extraction over six scenarios | `pdf_ocr_eval_before` swaps in base shims; `EVAL_BASE=whole-ocr` selects the whole-document OCR base; stand-in latency is fake time |
 | `provenance` | Share of versions whose receipt and origin docbank returns alone, writes left without their fact after a rejected request, upload latency with and without the fact | The base binary is driven through its two-call path; latency varies per machine |
 | `readpage` | The shared PDF page reader's outcomes for page errors, limits and page-count mismatch | Not a Go package of its own: `run.sh` copies the test into `document/renderpdf`; `make eval` runs it |
-| `substrate` | MCP tools, 17 intake probes and search results in default and substrate mode; `TestStatusConnections` counts the connections `daemon status` opens | Needs `EVAL_BIN` for a base |
+| `restrictions` | MCP tools, 17 intake probes and search results with each of `[intake] api_only` and `[mcp] tools` alone, both, and neither; `TestStatusConnections` counts the connections `daemon status` opens | Needs `EVAL_BIN` for a base; `EVAL_BASE_BOTH_CONFIG` holds the base's config for both limits |
 | `search-floor` | Absent-topic accuracy, recall@10, MRR, floor sweep, lane scores, actual mode | 24 synthetic documents in `fixture.json`; stand-in hash-vector embedder; the chosen floor shows the mechanism, not a value for a real model |
 | `runtime-perms` | Runtime record mode and readability for another local user | The before run fails its assertions by design |
 
@@ -397,8 +397,8 @@ go test -tags "fts5 docbank_eval" -run 'Stand|Synonym|Score|Choose' ./scripts/fo
 
 Do not copy an eval's assertions into a unit test or the reverse. The current
 checkout must satisfy every assertion. A run against a legacy binary
-(`EVAL_BIN`) may report a feature as unsupported (a rejected `[substrate]`
-table, a refused floor with HTTP 422) and fails on any other error.
+(`EVAL_BIN`) may report a feature as unsupported (a rejected config table, a refused floor with HTTP 422) and fails on any
+other error.
 
 ### Backend support and drift checks
 
