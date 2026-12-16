@@ -66,4 +66,8 @@ document for it.
 A semantic chunk can cross a heading. The result names the section that holds
 most of the chunk, and no section when the units of that chunk cannot be told
 apart, because a wrong section is worse than none. Lexical segments are cut at
-sections, so a lexical hit always names the section it matched in.
+sections, so a lexical hit in text under a heading names that section.
+
+Text outside every heading, such as a plain text file or a page with no
+heading, has no section the outline can read back, so its hits carry no
+`locator` and `section` granularity returns one result per document for it.
