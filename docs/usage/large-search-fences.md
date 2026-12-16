@@ -50,5 +50,5 @@ up to 16 MiB, so the bound comes from the version count, not the body.
 
 ## Upgrade
 
-This change raises the daemon protocol revision to 147, so a running older
+This change raises the daemon protocol revision to 148, so a running older
 daemon is replaced the next time a client connects.
