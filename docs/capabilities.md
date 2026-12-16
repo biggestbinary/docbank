@@ -286,7 +286,8 @@ matches, with optional query expansion, reranking, and QMD retrieval. See
 [Document processing](architecture/document-processing.md) for how these pieces
 fit together.
 
-The daemon extracts plain text, EPUB, and PDF text layers locally, and indexes
+The daemon extracts plain text, EPUB, web archives (`.mhtml`, `.mht`, and
+Confluence `.doc` exports), and PDF text layers locally, and indexes
 new PDFs for ordinary search as they are added. With configuration, it can also
 transcribe audio and opt-in MP4 or QuickTime sound tracks and convert documents
 through Docling (directly or through a separate

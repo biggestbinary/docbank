@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.kenn.io/docbank/document"
 )
@@ -332,3 +333,61 @@ func RenditionDisclosureFingerprint(contract string, descriptor document.Renditi
 		contract, descriptor.ID, descriptor.Fingerprint, endpoint, deployment,
 	}, "\x00")))
 }
+
+// VirtualUnits counts complete Markdown as 48-line units of 80 code points,
+// without inserting any wrapping into the text.
+func VirtualUnits(markdown string) int64 {
+	if markdown == "" {
+		return 0
+	}
+	markdown = strings.TrimSuffix(markdown, "\n")
+	var lines int64
+	for line := range strings.SplitSeq(markdown, "\n") {
+		lines += max(1, (int64(utf8.RuneCountInString(line))+79)/80)
+	}
+	return (lines + 47) / 48
+}
+
+// RunesPerUnit bounds the code points one virtual unit can hold: 48 lines of
+// 80 code points plus one newline per line.
+const RunesPerUnit = 3888
+
+// Budget tracks the virtual units and output bytes a rendering has left.
+// Providers that emit one Markdown unit per source part share it.
+type Budget struct {
+	maxUnits, maxBytes int64
+	units, bytes       int64
+}
+
+// NewBudget returns a budget of maxUnits virtual units and maxBytes output bytes.
+func NewBudget(maxUnits, maxBytes int64) Budget {
+	return Budget{maxUnits: maxUnits, maxBytes: maxBytes}
+}
+
+// MaxRunes returns the most code points the next part may normalize to. It
+// reports false when the byte budget is already overspent.
+func (budget *Budget) MaxRunes() (int64, bool) {
+	remainingBytes := budget.maxBytes - budget.bytes
+	if remainingBytes < 0 {
+		return 0, false
+	}
+	return min(remainingBytes, RunesPerUnit*(budget.maxUnits-budget.units)), true
+}
+
+// Take charges markdown to the budget. It reports false and charges nothing
+// when the unit or byte budget cannot hold it.
+func (budget *Budget) Take(markdown string) bool {
+	used := VirtualUnits(markdown)
+	if used > budget.maxUnits-budget.units || int64(len(markdown)) > budget.maxBytes-budget.bytes {
+		return false
+	}
+	budget.units += used
+	budget.bytes += int64(len(markdown))
+	return true
+}
+
+// Units returns the virtual units charged so far.
+func (budget *Budget) Units() int64 { return budget.units }
+
+// OutputBytes returns the output bytes charged so far.
+func (budget *Budget) OutputBytes() int64 { return budget.bytes }

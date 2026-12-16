@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-10-05
+last_edited: 2026-12-14
 title: Document processing configuration
 description: Configure processing profiles the daemon can run, with credentials kept outside the portable policy.
 ---
@@ -23,7 +23,7 @@ A processing setup connects four named layers:
   document, response, and unit limits, requested artifact roles, disclosure
   settings, and a trust boundary. The daemon's local adapters are
   `docbank-plaintext-rendition/v1`, `docbank-epub-rendition/v1`,
-  `docbank-pdftext-rendition/v1`, and `docbank-office-rendition/v1`. Each must agree with the configured descriptor
+  `docbank-mhtml-rendition/v1`, `docbank-pdftext-rendition/v1`, and `docbank-office-rendition/v1`. Each must agree with the configured descriptor
   and `local_process` trust boundary.
 - `[embedding_profiles.<name>]` binds an embedding descriptor, input kind,
   optional rendition-chunk tokenizer and limits, and an optional pinned hosted
@@ -53,6 +53,24 @@ limits using `epub.New`, then copy its fingerprint into
 Filename disclosure follows `disclose_filename`. For supported packages and
 virtual-unit counting, see
 [local EPUB extraction](../document-understanding.md#extract-epub-locally).
+
+## Local web archive rendition
+
+To extract RFC 2557 web archives (`.mhtml`, `.mht`) and Confluence `.doc`
+exports that hold one, use `docbank-mhtml-rendition/v1` with descriptor ID
+`mhtml.in-process-v1` and trust boundary `local_process`. Set
+`max_document_bytes` from 1 through 524288000 and `max_units` from 1 through
+1000000. Construct the descriptor with
+`mhtml.New(mhtml.Profile{MaxDocumentBytes: 16 << 20, MaxUnits: 1000})` from
+`go.kenn.io/docbank/document/mhtml` using the same limits, then copy its
+fingerprint into `descriptor_fingerprint`. Changing either limit changes the
+descriptor. Request the `structured_evidence` artifact role and select this
+rendition from a processing profile, as you do for EPUB.
+
+Docbank detects these files by content, so a `.doc` file that starts with the
+compound-file signature still counts as a Word document. For what the provider
+keeps, drops, and counts as an external reference, see
+[local web archive extraction](../document-understanding.md#extract-web-archives-locally).
 
 ## Local Office rendition
 

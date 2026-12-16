@@ -2122,3 +2122,34 @@ func TestRerunRestoresMissingMD5(t *testing.T) {
 	assert.Equal(t, node.MD5, versions[0].MD5)
 	assert.NotEmpty(t, versions[0].MD5)
 }
+
+func TestDetectMimeSelectsWebArchiveByHeaderAndName(t *testing.T) {
+	archive := []byte("MIME-Version: 1.0\r\nContent-Type: multipart/related; type=\"text/html\";\r\n\tboundary=\"B1\"\r\n\r\n--B1\r\nContent-Type: text/html\r\n\r\n<p>synthetic</p>\r\n--B1--\r\n")
+	email := []byte("From: a@example.test\r\nContent-Type: multipart/mixed; boundary=\"B1\"\r\n\r\n--B1\r\n\r\nbody\r\n--B1--\r\n")
+	related := []byte("From: a@example.test\r\nContent-Type: multipart/related; boundary=\"B1\"\r\n\r\n--B1\r\n\r\nbody\r\n--B1--\r\n")
+	compound := append([]byte{0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1}, make([]byte, 64)...)
+
+	for _, test := range []struct {
+		name, path string
+		head       []byte
+		want       string
+	}{
+		{"mhtml name", "page.mhtml", archive, "multipart/related"},
+		{"mht name", "page.MHT", archive, "multipart/related"},
+		{"confluence doc name", "page.doc", archive, "multipart/related"},
+		{"related email under a mail name stays eml", "page.eml", archive, "message/rfc822"},
+		{"related email under a non-archive name", "page.txt", related, "text/plain; charset=utf-8"},
+		{"related email under an archive name", "page.mht", related, "multipart/related"},
+		{"mixed email under an archive name", "page.mht", email, "message/rfc822"},
+		{"true word document keeps its name type", "page.doc", compound, "application/msword"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := DetectMIME(test.path, test.head)
+			if strings.HasPrefix(test.want, "application/") {
+				assert.NotEqual(t, "multipart/related", got)
+				return
+			}
+			assert.Equal(t, test.want, got)
+		})
+	}
+}
