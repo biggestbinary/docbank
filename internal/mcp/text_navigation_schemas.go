@@ -59,13 +59,16 @@ func textSectionSchemas() (schema, schema) {
 		"actual_end": integerSchema(0, math.MaxInt32), "next_offset": integerSchema(0, math.MaxInt32),
 		"complete": booleanSchema(), "text": stringSchema(document.MaxTextSectionChars),
 		"text_sha256": sha256Schema(), "text_bytes": integerSchema(0, 4*document.MaxTextSectionChars),
+		"resolved_by": enumSchema(document.SectionResolvedByRange, document.SectionResolvedByAnchor,
+			document.SectionResolvedByAlias),
 	})
 	return rootObjectSchema(schema{
 			"citation": textCitationObjectSchema(), "section": textSectionRangeSchema(),
-			"anchor_id":       stringSchema(document.MaxTextAnchorChars),
-			schemaOffsetField: integerSchema(0, math.MaxInt32),
-			"max_chars":       integerSchema(1, document.MaxTextSectionChars),
+			"anchor_id":               stringSchema(document.MaxTextAnchorChars),
+			"expected_content_sha256": sha256Schema(),
+			schemaOffsetField:         integerSchema(0, math.MaxInt32),
+			"max_chars":               integerSchema(1, document.MaxTextSectionChars),
 		}, "citation", schemaOffsetField, "max_chars"), rootObjectSchema(withPrivateCache(pageProperties),
 			cacheRequired(append([]string{"citation", "section", schemaOffsetField, "actual_start", "actual_end",
-				"next_offset", "complete", "text", "text_sha256", "text_bytes"}, identity...)...)...)
+				"next_offset", "complete", "text", "text_sha256", "text_bytes", "resolved_by"}, identity...)...)...)
 }

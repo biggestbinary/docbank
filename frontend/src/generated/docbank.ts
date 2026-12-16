@@ -9606,6 +9606,15 @@ export interface TextOutlineRequest {
   offset: number;
 }
 
+export type TextSectionPageResolvedBy = typeof TextSectionPageResolvedBy[keyof typeof TextSectionPageResolvedBy];
+
+
+export const TextSectionPageResolvedBy = {
+  range: 'range',
+  anchor: 'anchor',
+  alias: 'alias',
+} as const;
+
 export interface TextSectionPage {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
@@ -9649,6 +9658,7 @@ export interface TextSectionPage {
      * @maximum 2147483647
      */
   offset: number;
+  resolved_by: TextSectionPageResolvedBy;
   section: TextSectionRange;
   /** @maxLength 16000 */
   text: string;
@@ -9667,6 +9677,8 @@ export interface TextSectionRequest {
   /** @maxLength 1100 */
   anchor_id?: string;
   citation: TextCitation;
+  /** @pattern ^[0-9a-f]{64}$ */
+  expected_content_sha256?: string;
   /**
      * @minimum 1
      * @maximum 16000

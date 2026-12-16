@@ -85,16 +85,19 @@ func TestTextNavigationClientSection(t *testing.T) {
 	valid := document.TextSectionPage{Citation: quote.Citation, Section: request.Section, Offset: 1,
 		ActualStart: 1, ActualEnd: 4, NextOffset: 4, Text: quote.Text, TextBytes: quote.TextBytes,
 		TextSHA256: quote.TextSHA256, AnchorID: "t", HeadingPath: []string{"T"},
-		ContentSHA256: strings.Repeat("e", 64), LineStart: 1, LineEnd: 2}
+		ContentSHA256: strings.Repeat("e", 64), LineStart: 1, LineEnd: 2,
+		ResolvedBy: document.SectionResolvedByRange}
 	for name, mutate := range map[string]func(*document.TextSectionPage){
-		"valid":    nil,
-		"identity": func(p *document.TextSectionPage) { p.Citation.NodeID++ },
-		"section":  func(p *document.TextSectionPage) { p.Section.End++ },
-		"offset":   func(p *document.TextSectionPage) { p.Offset++ },
-		"start":    func(p *document.TextSectionPage) { p.ActualStart++ },
-		"end":      func(p *document.TextSectionPage) { p.ActualEnd++ },
-		"next":     func(p *document.TextSectionPage) { p.NextOffset++ },
-		"complete": func(p *document.TextSectionPage) { p.Complete = true },
+		"valid":          nil,
+		"resolved by":    func(p *document.TextSectionPage) { p.ResolvedBy = document.SectionResolvedByAnchor },
+		"no resolved by": func(p *document.TextSectionPage) { p.ResolvedBy = "" },
+		"identity":       func(p *document.TextSectionPage) { p.Citation.NodeID++ },
+		"section":        func(p *document.TextSectionPage) { p.Section.End++ },
+		"offset":         func(p *document.TextSectionPage) { p.Offset++ },
+		"start":          func(p *document.TextSectionPage) { p.ActualStart++ },
+		"end":            func(p *document.TextSectionPage) { p.ActualEnd++ },
+		"next":           func(p *document.TextSectionPage) { p.NextOffset++ },
+		"complete":       func(p *document.TextSectionPage) { p.Complete = true },
 		"text length": func(p *document.TextSectionPage) {
 			p.Text = "abcdefghi"
 			p.TextBytes = 9

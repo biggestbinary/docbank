@@ -142,7 +142,7 @@ func TestMCPTextNavigationBounds(t *testing.T) {
 					"text": text, "text_bytes": len(text),
 					"text_sha256": fmt.Sprintf("%x", sha256.Sum256([]byte(text))),
 					"anchor_id":   "a", "heading_path": []string{"A"}, "content_sha256": strings.Repeat("e", 64),
-					"line_start": 1, "line_end": 2}
+					"line_start": 1, "line_end": 2, "resolved_by": "range"}
 			} else {
 				args["offset"] = 1
 				entries := make([]document.TextOutlineEntry, 50)
