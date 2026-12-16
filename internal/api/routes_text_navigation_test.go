@@ -189,3 +189,37 @@ func TestTextNavigationHTTPSectionShape(t *testing.T) {
 		})
 	}
 }
+
+func TestTextNavigationHTTPFailsClosed(t *testing.T) {
+	t.Parallel()
+	f := newCitationHTTPFixture(t, api.NewOperationGate())
+	root := document.TextSectionRange{Start: 0, End: 15}
+	resp, body := do(t, f.server, http.MethodPost, sectionPath, nil,
+		document.TextSectionRequest{Citation: f.citation, Section: root, MaxChars: 16000})
+	require.Equal(t, 200, resp.StatusCode, body)
+	var page document.TextSectionPage
+	require.NoError(t, json.Unmarshal([]byte(body), &page))
+	require.Equal(t, document.SectionResolvedByRange, page.ResolvedBy)
+
+	request := document.TextSectionRequest{Citation: f.citation, Section: root, MaxChars: 16000,
+		ExpectedContentSHA256: page.ContentSHA256}
+	resp, body = do(t, f.server, http.MethodPost, sectionPath, nil, request)
+	require.Equal(t, 200, resp.StatusCode, body)
+
+	request.ExpectedContentSHA256 = strings.Repeat("0", 64)
+	resp, body = do(t, f.server, http.MethodPost, sectionPath, nil, request)
+	require.Equal(t, 409, resp.StatusCode, body)
+	require.Contains(t, body, "section_stale")
+	require.NotContains(t, body, "Verified alpha")
+
+	request = document.TextSectionRequest{Citation: f.citation, AnchorID: "removed", MaxChars: 16000,
+		ExpectedContentSHA256: page.ContentSHA256}
+	resp, body = do(t, f.server, http.MethodPost, sectionPath, nil, request)
+	require.Equal(t, 404, resp.StatusCode, body)
+	require.Contains(t, body, "section_missing")
+	require.NotContains(t, body, "Verified alpha")
+	_, err := daemonconn.New(f.server.URL, testAPIKey).ReadTextSection(t.Context(), request)
+	code, ok := daemonconn.ProblemCode(err)
+	require.True(t, ok)
+	require.Equal(t, "section_missing", code)
+}

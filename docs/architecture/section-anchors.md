@@ -66,9 +66,10 @@ placement; one that starts in it is placed from the first character of the body.
 `read_text_section` and `POST /api/v1/text-citations/section` accept
 `anchor_id` in place of `section`: send either the range or the anchor, not
 both. The value is a full `anchor_id` or an unambiguous `heading_slug` from the
-outline. An unknown or ambiguous value fails as `invalid_text_navigation`
-instead of picking a section. The response carries the section's bounds, so a
-page sequence can continue by range or by anchor.
+outline. An unknown or ambiguous value fails as `section_missing` instead of
+picking a section; [section citations](section-citations.md) adds a hash check
+that keeps a saved anchor from reading changed text. The response carries the
+section's bounds, so a page sequence can continue by range or by anchor.
 
 ## Limits
 

@@ -33030,6 +33030,8 @@ type ReadTextSectionErrorResponseApplicationProblemPlusJSON404 api.Error
 
 type ReadTextSectionErrorResponseApplicationProblemPlusJSON408 api.Error
 
+type ReadTextSectionErrorResponseApplicationProblemPlusJSON409 api.Error
+
 type ReadTextSectionErrorResponseApplicationProblemPlusJSON413 api.Error
 
 type ReadTextSectionErrorResponseApplicationProblemPlusJSON416 api.Error

@@ -3,11 +3,18 @@ package document
 import (
 	"errors"
 	"unicode/utf8"
+
+	"go.kenn.io/docbank/internal/canonical"
 )
 
 var (
 	ErrInvalidTextNavigation = errors.New("text navigation is invalid")
 	ErrTextNavigationLimit   = errors.New("retained text exceeds the navigation limit")
+	// ErrTextSectionMissing means no single section has the requested anchor.
+	ErrTextSectionMissing = errors.New("no section has the requested anchor")
+	// ErrTextSectionStale means the section exists but its text no longer
+	// matches the expected content hash.
+	ErrTextSectionStale = errors.New("section text differs from the expected content hash")
 )
 
 const (
@@ -68,13 +75,27 @@ type TextOutlinePage struct {
 // TextSectionRequest reads a relative offset within one exact whole section,
 // chosen by its code-point range or by its anchor. AnchorID takes an anchor_id
 // or an unambiguous heading_slug from the outline and replaces Section.
+//
+// ExpectedContentSHA256 is the content_sha256 saved when the section was cited.
+// When present, the read fails with ErrTextSectionStale instead of returning
+// text that hashes differently, so a citation that outlives a re-render never
+// reads the wrong words. An anchor that names no single section fails with
+// ErrTextSectionMissing; neither failure falls back to another section.
 type TextSectionRequest struct {
-	Citation TextCitation     `json:"citation"`
-	Section  TextSectionRange `json:"section,omitzero"`
-	AnchorID string           `json:"anchor_id,omitempty" maxLength:"1100"`
-	Offset   int              `json:"offset" minimum:"0" maximum:"2147483647"`
-	MaxChars int              `json:"max_chars" minimum:"1" maximum:"16000"`
+	Citation              TextCitation     `json:"citation"`
+	Section               TextSectionRange `json:"section,omitzero"`
+	AnchorID              string           `json:"anchor_id,omitempty" maxLength:"1100"`
+	ExpectedContentSHA256 string           `json:"expected_content_sha256,omitempty" pattern:"^[0-9a-f]{64}$"`
+	Offset                int              `json:"offset" minimum:"0" maximum:"2147483647"`
+	MaxChars              int              `json:"max_chars" minimum:"1" maximum:"16000"`
 }
+
+// How a section request found its section, reported as TextSectionPage.ResolvedBy.
+const (
+	SectionResolvedByRange  = "range"
+	SectionResolvedByAnchor = "anchor"
+	SectionResolvedByAlias  = "alias"
+)
 
 // TextSectionPage preserves exact bytes and distinguishes a page from a whole section.
 type TextSectionPage struct {
@@ -92,9 +113,13 @@ type TextSectionPage struct {
 	ContentSHA256 string   `json:"content_sha256" pattern:"^[0-9a-f]{64}$"`
 	LineStart     int      `json:"line_start" minimum:"1" maximum:"2147483647"`
 	LineEnd       int      `json:"line_end" minimum:"1" maximum:"2147483647"`
-	Text          string   `json:"text" maxLength:"16000"`
-	TextSHA256    string   `json:"text_sha256" pattern:"^[0-9a-f]{64}$"`
-	TextBytes     int      `json:"text_bytes" minimum:"0" maximum:"64000"`
+	// ResolvedBy says whether the request named the section by its range, its
+	// full anchor_id, or an unambiguous heading_slug alias. AnchorID is the
+	// full anchor of the section either way.
+	ResolvedBy string `json:"resolved_by" enum:"range,anchor,alias"`
+	Text       string `json:"text" maxLength:"16000"`
+	TextSHA256 string `json:"text_sha256" pattern:"^[0-9a-f]{64}$"`
+	TextBytes  int    `json:"text_bytes" minimum:"0" maximum:"64000"`
 }
 
 // ValidateTextOutlineRequest checks shape without assuming retained bytes exist.
@@ -112,6 +137,9 @@ func ValidateTextOutlineRequest(request TextOutlineRequest) error {
 func ValidateTextSectionRequest(request TextSectionRequest) error {
 	if err := ValidateTextCitation(request.Citation); err != nil {
 		return err
+	}
+	if request.ExpectedContentSHA256 != "" && !canonical.IsSHA256Hex(request.ExpectedContentSHA256) {
+		return ErrInvalidTextNavigation
 	}
 	section := request.Section
 	if request.AnchorID != "" {
