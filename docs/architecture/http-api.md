@@ -1055,7 +1055,7 @@ same option. The CLI flag is `--min-similarity`, and the MCP argument is
 `min_similarity`. Optional `granularity` (`document` by default, or `section`)
 and the `locator` on each result are described in
 [Section search](section-search.md). This contract uses daemon protocol
-revision 148.
+revision 149.
 
 To prefer retained content matches, including transcripts, over filename-only
 matches, set optional `content_first: true`. Selection applies the source fence
