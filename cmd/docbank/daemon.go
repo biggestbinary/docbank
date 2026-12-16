@@ -502,7 +502,6 @@ func serveDaemon(ctx context.Context, ready func(serveReady)) (retErr error) {
 	if background && !persistent && cfg.Server.IdleTimeout.Std() > 0 && len(cfg.Watches) == 0 && cfg.Storage.PackInterval.Std() == 0 && drainMCP == nil {
 		idleTimeout = cfg.Server.IdleTimeout.Std()
 	}
-	rtStore := daemonconn.RuntimeStore(layout.Root)
 	webAddress := ""
 	if webListener != nil {
 		webAddress = webListener.Addr().String()
@@ -515,7 +514,7 @@ func serveDaemon(ctx context.Context, ready func(serveReady)) (retErr error) {
 	if localListener != nil {
 		record.Metadata["network_address"] = listener.Addr().String()
 	}
-	recPath, err = rtStore.Write(record)
+	recPath, err = daemonconn.WriteRecord(layout.Root, record)
 	if err != nil {
 		return fmt.Errorf("writing daemon runtime record: %w", err)
 	}
