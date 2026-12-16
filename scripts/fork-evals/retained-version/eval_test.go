@@ -10,8 +10,9 @@
 // document summary, and the MCP search_documents, answer_question and
 // get_document tools. It also counts unfenced (all_live) results that name
 // version 1, which must stay 0, and records fenced search latency p50 and p95.
-// All words are made-up syllables from this file; no model, network or private
-// data is involved.
+// All words are made-up syllables from this file. A stand-in embedding server
+// replaces the shared one, so no model, download, network or private data is
+// involved.
 //
 //	EVAL_LABEL=after  EVAL_OUT=after.json  go test -tags "fts5 docbank_eval" -run TestEval ./scripts/fork-evals/retained-version
 //	EVAL_LABEL=before EVAL_OUT=before.json EVAL_BIN=/path/to/base/docbank go test -tags "fts5 docbank_eval" -run TestEval ./scripts/fork-evals/retained-version
@@ -250,6 +251,7 @@ func TestEval(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
 	defer cancel()
 	d := evalkit.NewDaemon(t, evalkit.Binary(t), evalkit.DaemonOptions{})
+	d.ServeEmbedder(t) // a synthetic stand-in: no model install or download
 	require.NoError(t, d.Start(ctx))
 	e := &env{t: t, ctx: ctx, d: d}
 	docs := make([]*doc, documents)

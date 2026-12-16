@@ -347,3 +347,31 @@ func TestProcessingCoverageCountsRetainedVersionEmbeddings(t *testing.T) {
 	require.Len(t, coverage.Embeddings, 1)
 	assert.Equal(t, 1, coverage.Embeddings[0].Complete, "a retained version keeps its completed embedding")
 }
+
+func TestSemanticSearchCoverageIgnoresRetainedVersionEmbeddings(t *testing.T) {
+	t.Parallel()
+	s, version, profile, _ := newEmbeddingCatalogFixture(t)
+	ctx := t.Context()
+	record := embeddingSetFixture(ctx, s, version, profile.Fingerprint, document.EmbeddingInputOriginalFile, "optional", "")
+	require.NoError(t, s.StageEmbeddingSet(ctx, record))
+	require.NoError(t, s.PublishEmbeddingHead(ctx, EmbeddingHeadRecord{
+		Key:   EmbeddingHeadKey{ContentVersionID: version, BindingID: record.BindingID, InputKind: record.InputKind},
+		SetID: record.ID, VectorSpaceID: record.VectorSpace.ID,
+		ProcessingProfileFingerprint: profile.Fingerprint, PublishedAt: embeddingCatalogTime, FencingToken: 1,
+	}))
+	opts := SearchOptions{ContentVersionIDs: []string{version}}
+	required, complete, err := s.semanticSearchCoverageTx(ctx, s.db, profile.Fingerprint, record.BindingID,
+		record.InputKind, record.VectorSpace.ID, opts)
+	require.NoError(t, err)
+	assert.Equal(t, 1, required)
+	assert.Equal(t, 1, complete, "the current version's embedding is searchable")
+	node, err := s.NodeByPath(ctx, "/synthetic-source-a.pdf")
+	require.NoError(t, err)
+	_, _, err = s.ReplaceContent(ctx, node.ID, node.Revision, fakeHash("77"), 9, "application/pdf")
+	require.NoError(t, err)
+	required, complete, err = s.semanticSearchCoverageTx(ctx, s.db, profile.Fingerprint, record.BindingID,
+		record.InputKind, record.VectorSpace.ID, opts)
+	require.NoError(t, err)
+	assert.Equal(t, 1, required)
+	assert.Zero(t, complete, "semantic retrieval cannot search a retained version, so coverage stays incomplete")
+}

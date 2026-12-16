@@ -1203,9 +1203,11 @@ func (s *Store) semanticSearchCoverageTx(ctx context.Context, tx metadataQuerier
 		return 0, 0, err
 	}
 	filterSQL, filterArgs := searchFilterSQL(opts, s.postgresSchema != "", 4)
+	// Semantic retrieval reads current versions only, so a retained version
+	// never counts as complete here even when it keeps a published embedding.
 	args := []any{profileFingerprint, bindingID, inputKind, vectorSpaceID}
 	args = append(args, filterArgs...)
-	err = tx.QueryRowContext(ctx, `SELECT COUNT(DISTINCT n.id) `+currentEmbeddingHeadsSQL(searchNodeFrom(opts))+`
+	err = tx.QueryRowContext(ctx, `SELECT COUNT(DISTINCT n.id) `+currentEmbeddingHeadsSQL(nodeFrom)+`
 		AND eh.profile_fingerprint=$1 AND eh.binding_id=$2 AND eh.input_kind=$3 AND eh.vector_space_id=$4 `+filterSQL,
 		args...).Scan(&complete)
 	return required, complete, err
