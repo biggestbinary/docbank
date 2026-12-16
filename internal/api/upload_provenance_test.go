@@ -191,3 +191,48 @@ func TestAPIOnlyIntakeAcceptsUploadWithOrigin(t *testing.T) {
 	require.Equal(t, http.StatusCreated, resp.StatusCode, body)
 	assert.Equal(t, 1, versionsFor(t, ts, "rcpt-s").Total)
 }
+
+func TestSupersedingReplacementRetiresOldReceiptLookup(t *testing.T) {
+	t.Parallel()
+	ts, s := newTestServer(t, nil)
+	resp, body := uploadWithOrigin(t, ts, s.RootID(), "v.txt", []byte("first body"), originHeader("rcpt-1", "origin://v/1"))
+	require.Equal(t, http.StatusCreated, resp.StatusCode, body)
+	var created api.UploadReceipt
+	require.NoError(t, json.Unmarshal([]byte(body), &created))
+	old := versionsFor(t, ts, "rcpt-1")
+	require.Len(t, old.Items, 1)
+	require.True(t, old.Items[0].Active)
+
+	next := []byte("second body")
+	superseding, err := json.Marshal(api.UploadProvenance{
+		SourceKind: syntheticKind, SourceDescription: "rcpt-2", OriginalPath: "origin://v/2",
+		Supersedes: &old.Items[0].ProvenanceIdentity,
+	})
+	require.NoError(t, err)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPut,
+		ts.URL+"/api/v1/nodes/"+strconv.FormatInt(created.Node.ID, 10)+"/content", bytes.NewReader(next))
+	require.NoError(t, err)
+	req.Header.Set("If-Match", strconv.Quote(strconv.FormatInt(created.Node.Revision, 10)))
+	req.Header.Set("Content-Type", "text/plain")
+	req.Header.Set(api.BlobHashHeader, uploadIdentity(next))
+	req.Header.Set(api.BlobSizeHeader, strconv.Itoa(len(next)))
+	req.Header.Set(api.ProvenanceHeader, string(superseding))
+	put, err := ts.Client().Do(req)
+	require.NoError(t, err)
+	defer func() { _ = put.Body.Close() }()
+	putBody, err := io.ReadAll(put.Body)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, put.StatusCode, string(putBody))
+	var replaced api.ContentReplacementReceipt
+	require.NoError(t, json.Unmarshal(putBody, &replaced))
+
+	old = versionsFor(t, ts, "rcpt-1")
+	require.Len(t, old.Items, 1)
+	assert.Equal(t, created.Node.CurrentVersionID, old.Items[0].ContentVersionID)
+	assert.False(t, old.Items[0].Active)
+	current := versionsFor(t, ts, "rcpt-2")
+	require.Len(t, current.Items, 1)
+	assert.Equal(t, replaced.Version.ID, current.Items[0].ContentVersionID)
+	assert.True(t, current.Items[0].Active)
+	assert.Equal(t, created.Node.ID, current.Items[0].NodeID)
+}
