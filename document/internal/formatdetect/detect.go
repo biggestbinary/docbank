@@ -109,6 +109,8 @@ func DetectFormatContext(ctx context.Context, reader io.ReaderAt, size int64, de
 		detected, err = detectCompoundFormat(reader, size)
 	case bytes.HasPrefix(prefix, []byte("PK\x03\x04")) || bytes.HasPrefix(prefix, []byte("PK\x05\x06")):
 		detected, err = detectZIPFormatContext(ctx, reader, size)
+	case mediaType == mhtmlMediaType:
+		detected, err = detectMHTML(reader, size)
 	default:
 		if size > maxTextSniffBytes {
 			return CandidateFormat{}, errors.New("document text exceeds type-detection limit")
