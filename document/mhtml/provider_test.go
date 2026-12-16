@@ -240,13 +240,27 @@ func TestProviderWarnsOnlyForExternalReferencesInCSSCode(t *testing.T) {
 	}
 }
 
-func TestAnalyzeChecksEveryPageAgainstOneLocatorSet(t *testing.T) {
+func TestProviderChecksEveryPageAgainstOneLocatorSet(t *testing.T) {
 	data := "Content-Type: multipart/related; boundary=B1\r\n\r\n" +
 		"--B1\r\nContent-Type: text/html\r\n\r\n<img src=\"https://example.test/archived.png\">\r\n" +
 		"--B1\r\nContent-Type: text/html\r\n\r\n<img src=\"https://example.test/archived.png\"><img src=\"https://example.test/live.png\">\r\n" +
 		"--B1\r\nContent-Type: image/png\r\nContent-Location: https://example.test/archived.png\r\n\r\nPNG\r\n--B1--\r\n"
-	analysis, err := Analyze([]byte(data))
+	result, err := render(t, qualifiedProfile, []byte(data), "page.mht")
 	require.NoError(t, err)
-	assert.Len(t, analysis.Pages, 2)
-	assert.True(t, analysis.ExternalReferences, "the second page names a live resource")
+	assert.Len(t, result.Evidence.Units, 2)
+	assert.Equal(t, []string{"external_references_blocked"}, result.Receipt.Warnings, "the second page names a live resource")
+}
+
+func TestProviderRefusesHTMLPartsItCannotDecodeToSafeUTF8(t *testing.T) {
+	for name, part := range map[string]string{
+		"unknown charset":     "Content-Type: text/html; charset=x-synthetic-unknown\r\n\r\n<p>text</p>",
+		"invalid, no charset": "Content-Type: text/html\r\nContent-Transfer-Encoding: 8bit\r\n\r\n<p>\xc3\x28</p>",
+		"meta charset only":   "Content-Type: text/html\r\nContent-Transfer-Encoding: 8bit\r\n\r\n<meta charset=\"iso-8859-1\"><p>caf\xe9</p>",
+	} {
+		t.Run(name, func(t *testing.T) {
+			data := "Content-Type: multipart/related; boundary=B1\r\n\r\n--B1\r\n" + part + "\r\n--B1--\r\n"
+			result, err := render(t, qualifiedProfile, []byte(data), "page.mht")
+			requireClass(t, result, err, document.RenditionErrorUnsupportedInput)
+		})
+	}
 }

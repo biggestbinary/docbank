@@ -98,7 +98,7 @@ func TestLibreOfficeRuntimeQualifiesRealSandbox(t *testing.T) {
 	}
 	runtime, err := NewRuntime(RuntimeConfig{Executable: executable})
 	require.NoError(t, err)
-	assert.Equal(t, StatusUnconfigured, runtime.Status())
+	assert.False(t, runtime.Qualified())
 	require.NoError(t, runtime.Qualify(t.Context()))
-	assert.Equal(t, StatusQualified, runtime.Status())
+	assert.True(t, runtime.Qualified())
 }

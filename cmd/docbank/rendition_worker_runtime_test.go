@@ -44,7 +44,7 @@ func TestConfiguredWorkerPreservesResumeAndAllowlist(t *testing.T) {
 	profile.DescriptorFingerprint = descriptor.Fingerprint
 	profile.DisclosureFingerprint = docling.WorkerDisclosureFingerprint(profile.AdapterContract, descriptor, profile.Runtime.Endpoint, profile.DeploymentFingerprint)
 	cfg.RenditionProfiles["documents"] = profile
-	providers, _, err := configureRenditionProviders(cfg)
+	providers, _, err := configureRenditionProviders(cfg, nil)
 	require.NoError(t, err)
 	provider, ok := providers["documents"].(document.ResumableRenditionProvider)
 	require.True(t, ok, "configured wrapper must preserve the optional interface")
@@ -68,7 +68,7 @@ func TestConfiguredWorkerPreservesResumeAndAllowlist(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, delegate.calls, "an allowlisted request must reach the resumable delegate")
 	native, _ := doclingDocumentProcessingConfig(t, "http://127.0.0.1:5001")
-	providers, _, err = configureRenditionProviders(native)
+	providers, _, err = configureRenditionProviders(native, nil)
 	require.NoError(t, err)
 	_, ok = providers["documents"].(document.ResumableRenditionProvider)
 	require.False(t, ok, "native clients must not acquire an unqualified durable protocol")

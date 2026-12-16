@@ -71,7 +71,7 @@ func TestProviderWordKeepsPageUnits(t *testing.T) {
 	assert.Equal(t, ConverterVersion, conversion.ConverterVersion)
 	assert.Equal(t, int64(3), conversion.Pages)
 	assert.Equal(t, testRunnerIdentity, conversion.RunnerIdentity)
-	assert.Equal(t, provider.runtime.Policy().Fingerprint(), conversion.PolicyFingerprint)
+	assert.Equal(t, provider.runtime.policy.Load().Fingerprint(), conversion.PolicyFingerprint)
 	assert.Equal(t, digest(runner.pdf), conversion.PDFSHA256)
 	assert.Equal(t, digest(flatODF(FlatTextKind, "<p/>")), conversion.NormalizedSHA256)
 }

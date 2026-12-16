@@ -80,7 +80,7 @@ func TestPDFTextRuntimeDescriptorAndLimits(t *testing.T) {
 		t.Run(field, func(t *testing.T) {
 			cfg := pdfTextRuntimeConfig(t)
 			require.NoError(t, cfg.Validate())
-			_, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+			_, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 			require.NoError(t, err)
 			binding := cfg.RenditionProfiles["pdf"]
 			switch field {
@@ -90,7 +90,7 @@ func TestPDFTextRuntimeDescriptorAndLimits(t *testing.T) {
 				binding.MaxUnits--
 			}
 			cfg.RenditionProfiles["pdf"] = binding
-			_, err = executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+			_, err = executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 			require.ErrorContains(t, err, "descriptor differs")
 		})
 	}
@@ -106,7 +106,7 @@ func TestPDFTextConfiguredPasswords(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, file.Close())
 	cfg.Media.PDFPasswordsFile = path
-	providers, _, err := configureRenditionProviders(cfg)
+	providers, _, err := configureRenditionProviders(cfg, nil)
 	require.NoError(t, err)
 	provider, ok := providers["pdf"].(interface {
 		PDFPasswords() ([]string, bool, error)

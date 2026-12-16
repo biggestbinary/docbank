@@ -132,7 +132,7 @@ func doclingTestXLSX(t *testing.T, sheetCount int) []byte {
 func TestExecutableProcessingProfilesRegistersDoclingDocument(t *testing.T) {
 	cfg, descriptor := doclingDocumentProcessingConfig(t, "http://127.0.0.1:5001")
 	require.NoError(t, cfg.Validate())
-	profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+	profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 	require.NoError(t, err)
 	require.Equal(t, descriptor, profiles["documents"].RenditionProvider.Descriptor())
 	disclosure := profiles["documents"].RenditionDisclosure
@@ -175,7 +175,7 @@ func TestExternalRenditionRuntimeAuthority(t *testing.T) {
 				t.Run(test.name, func(t *testing.T) {
 					cfg, _ := adapter.configure(t)
 					test.mutate(&cfg)
-					_, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+					_, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 					require.ErrorContains(t, err, test.want)
 				})
 			}
@@ -193,7 +193,7 @@ func TestExternalRenditionRuntimeAuthority(t *testing.T) {
 					processing := cfg.ProcessingProfiles["documents"]
 					processing.Rendition = "other"
 					cfg.ProcessingProfiles["other"] = processing
-					profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+					profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 					require.NoError(t, err)
 					require.Same(t, profiles["documents"].RenditionProvider, profiles["other"].RenditionProvider)
 				})
@@ -214,14 +214,14 @@ func TestExternalRenditionRuntimeAuthority(t *testing.T) {
 				t.Run(test.name, func(t *testing.T) {
 					cfg, _ := adapter.configure(t)
 					test.mutate(&cfg)
-					_, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+					_, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 					require.ErrorContains(t, err, test.want)
 				})
 			}
 			t.Run("staged runtime", func(t *testing.T) {
 				cfg, _ := adapter.configure(t)
 				cfg.ProcessingProfiles = nil
-				profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+				profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 				require.NoError(t, err)
 				require.Empty(t, profiles)
 			})
@@ -232,14 +232,14 @@ func TestExternalRenditionRuntimeAuthority(t *testing.T) {
 				second.Rendition = "copy"
 				second.MaxDocumentChars--
 				cfg.ProcessingProfiles["copy"] = second
-				profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+				profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 				require.NoError(t, err)
 				require.Same(t, profiles["documents"].RenditionProvider, profiles["copy"].RenditionProvider)
 				p := cfg.RenditionProfiles["copy"]
 				p.Runtime = new(*p.Runtime)
 				p.Runtime.RequestTimeout = config.Duration(2 * time.Second)
 				cfg.RenditionProfiles["copy"] = p
-				_, err = executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+				_, err = executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 				require.ErrorContains(t, err, "conflicts with another profile")
 			})
 		})
@@ -269,7 +269,7 @@ func TestDoclingDocumentRuntimeBounds(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			cfg, _ := doclingDocumentProcessingConfig(t, "http://127.0.0.1:5001")
 			test.mutate(&cfg)
-			_, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+			_, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 			require.ErrorContains(t, err, test.want)
 		})
 	}

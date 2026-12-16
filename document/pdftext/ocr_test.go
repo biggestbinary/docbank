@@ -67,8 +67,6 @@ type fakeProcessor struct {
 	local    bool
 	delay    time.Duration
 	policy   string
-	// internalRetries is what the fake reports about its own retry budget.
-	internalRetries int
 }
 
 func newFakeProcessor(script map[int][]error) *fakeProcessor {
@@ -88,8 +86,6 @@ func (p *fakeProcessor) PolicyFingerprint() string {
 	}
 	return strings.Repeat("b", 64)
 }
-
-func (p *fakeProcessor) InternalRetries() int { return p.internalRetries }
 
 func (p *fakeProcessor) Process(ctx context.Context, source ocr.Source) (ocr.Result, error) {
 	data := make([]byte, 0, source.Size)
@@ -277,13 +273,6 @@ func TestOCRProfileIsPartOfProviderIdentity(t *testing.T) {
 	require.NotEqual(t, plain.Descriptor().PolicyFingerprint, withOCR.Descriptor().PolicyFingerprint)
 }
 
-func TestOCRRejectsProcessorWithOwnRetries(t *testing.T) {
-	processor := newFakeProcessor(nil)
-	processor.internalRetries = 2
-	_, err := New(Profile{MaxDocumentBytes: 1 << 20, MaxPages: 5, OCR: &OCRProfile{Renderer: &fakeRenderer{}, Processor: processor}})
-	require.ErrorContains(t, err, "retry")
-}
-
 func TestOCRProfileValidation(t *testing.T) {
 	good := func() OCRProfile {
 		return OCRProfile{Renderer: &fakeRenderer{}, Processor: newFakeProcessor(nil)}
@@ -324,19 +313,14 @@ func TestOCRLocalOnlyProcessorRejectsNonLoopbackEndpoints(t *testing.T) {
 	policy, err := glmocr.NewPolicy(glmocr.PolicyConfig{MaxDocumentBytes: 1 << 20, MaxResponseBytes: 1 << 20, MaxUnits: 4, NormalizePolicy: normalize})
 	require.NoError(t, err)
 
-	single, err := glmocr.NewClient(policy, glmocr.ClientConfig{DisableRetries: true})
+	single, err := glmocr.NewClient(policy, glmocr.ClientConfig{MaxRetries: glmocr.SingleAttempt})
 	require.NoError(t, err)
 	_, err = New(Profile{MaxDocumentBytes: 1 << 20, MaxPages: 5, OCR: &OCRProfile{Renderer: &fakeRenderer{}, Processor: single}})
-	require.NoError(t, err, "the enforced-loopback single-attempt GLM-OCR client is accepted")
-
-	retrying, err := glmocr.NewClient(policy, glmocr.ClientConfig{})
-	require.NoError(t, err)
-	_, err = New(Profile{MaxDocumentBytes: 1 << 20, MaxPages: 5, OCR: &OCRProfile{Renderer: &fakeRenderer{}, Processor: retrying}})
-	require.ErrorContains(t, err, "retry", "a client with its own retries would break the one-retry page budget")
+	require.NoError(t, err, "the enforced-loopback GLM-OCR client is accepted")
 
 	// A caller-supplied transport can proxy or dial off-host, so it is not
 	// certified local even when its endpoint is loopback.
-	supplied, err := glmocr.NewClient(policy, glmocr.ClientConfig{DisableRetries: true, HTTPClient: &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(&url.URL{Scheme: "http", Host: "198.51.100.7:3128"})}}})
+	supplied, err := glmocr.NewClient(policy, glmocr.ClientConfig{MaxRetries: glmocr.SingleAttempt, HTTPClient: &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(&url.URL{Scheme: "http", Host: "198.51.100.7:3128"})}}})
 	require.NoError(t, err)
 	require.False(t, supplied.LocalOnly())
 	_, err = New(Profile{MaxDocumentBytes: 1 << 20, MaxPages: 5, OCR: &OCRProfile{Renderer: &fakeRenderer{}, Processor: supplied}})
