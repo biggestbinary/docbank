@@ -240,15 +240,15 @@ func TestProviderWarnsOnlyForExternalReferencesInCSSCode(t *testing.T) {
 	}
 }
 
-func TestAnalyzeChecksEveryPageAgainstOneLocatorSet(t *testing.T) {
+func TestProviderChecksEveryPageAgainstOneLocatorSet(t *testing.T) {
 	data := "Content-Type: multipart/related; boundary=B1\r\n\r\n" +
 		"--B1\r\nContent-Type: text/html\r\n\r\n<img src=\"https://example.test/archived.png\">\r\n" +
 		"--B1\r\nContent-Type: text/html\r\n\r\n<img src=\"https://example.test/archived.png\"><img src=\"https://example.test/live.png\">\r\n" +
 		"--B1\r\nContent-Type: image/png\r\nContent-Location: https://example.test/archived.png\r\n\r\nPNG\r\n--B1--\r\n"
-	pages, external, err := analyze([]byte(data))
+	result, err := render(t, qualifiedProfile, []byte(data), "page.mht")
 	require.NoError(t, err)
-	assert.Len(t, pages, 2)
-	assert.True(t, external, "the second page names a live resource")
+	assert.Len(t, result.Evidence.Units, 2)
+	assert.Equal(t, []string{"external_references_blocked"}, result.Receipt.Warnings, "the second page names a live resource")
 }
 
 func TestProviderRefusesHTMLPartsItCannotDecodeToSafeUTF8(t *testing.T) {

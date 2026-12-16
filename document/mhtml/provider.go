@@ -92,7 +92,7 @@ func (p *Provider) Render(ctx context.Context, upload document.AuthorizedUpload,
 	if err != nil {
 		return document.RenditionResult{}, err
 	}
-	pages, externalReferences, err := analyze(data)
+	archive, err := mhtmlparse.Parse(data, formatdetect.MHTMLLimits(), mhtmlparse.IsHTML)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return document.RenditionResult{}, provider.Canceled(ctxErr)
 	}
@@ -102,13 +102,31 @@ func (p *Provider) Render(ctx context.Context, upload document.AuthorizedUpload,
 	case err != nil:
 		return document.RenditionResult{}, unsupported()
 	}
+	// The declared root leads, so a unit order never depends on part position.
+	root, _ := archive.Root()
+	order := []int{root.Index}
+	for index, part := range archive.Parts {
+		if index != root.Index && mhtmlparse.IsHTML(part.MediaType) {
+			order = append(order, index)
+		}
+	}
+	// An HTML part that failed to decode rejects the archive rather than
+	// extracting from a subset of its pages.
+	externalReferences := false
+	for _, index := range order {
+		part := archive.Parts[index]
+		if part.Undecodable || part.Body == nil {
+			return document.RenditionResult{}, unsupported()
+		}
+		externalReferences = externalReferences || archive.HasExternalReference(part.Body)
+	}
 
 	evidence := document.SourceEvidenceV1{
 		ContractVersion: document.SourceEvidenceContractV1, Family: "text",
 		UnitKind: document.EvidenceUnitSection, Completeness: document.EvidenceComplete,
 	}
 	budget := providerutil.NewBudget(p.profile.MaxUnits, int64(authorization.MaxTotalResultBytes))
-	for index, page := range pages {
+	for index, partIndex := range order {
 		if err := ctx.Err(); err != nil {
 			return document.RenditionResult{}, provider.Canceled(err)
 		}
@@ -116,7 +134,7 @@ func (p *Provider) Render(ctx context.Context, upload document.AuthorizedUpload,
 		if !ok {
 			return document.RenditionResult{}, rejected("MHTML output exceeds its limit")
 		}
-		markdown, err := document.RenditionMarkdownFromHTML(page.html, int(maxRunes))
+		markdown, err := document.RenditionMarkdownFromHTML(archive.Parts[partIndex].Body, int(maxRunes))
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return document.RenditionResult{}, provider.Canceled(ctxErr)
 		}
@@ -132,7 +150,7 @@ func (p *Provider) Render(ctx context.Context, upload document.AuthorizedUpload,
 		evidence.Units = append(evidence.Units, document.SourceEvidenceUnitV1{Order: index, Text: markdown,
 			Locator: document.SourceEvidenceLocatorV1{
 				Kind: document.EvidenceLocatorSection, IndexOrigin: document.EvidenceIndexOriginNone,
-				Name: "part-" + strconv.Itoa(page.partIndex),
+				Name: "part-" + strconv.Itoa(partIndex),
 			}})
 	}
 	if err := document.ValidateSourceEvidenceV1(evidence); err != nil {

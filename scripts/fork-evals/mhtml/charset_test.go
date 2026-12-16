@@ -35,14 +35,16 @@ type charsetCase struct {
 	parts []string
 }
 
-func utf16LE(text string) string {
+func utf16Bytes(text string) []byte {
 	var out bytes.Buffer
 	for _, unit := range utf16.Encode([]rune(text)) {
 		out.WriteByte(byte(unit))
 		out.WriteByte(byte(unit >> 8))
 	}
-	return base64.StdEncoding.EncodeToString(out.Bytes())
+	return out.Bytes()
 }
+
+func utf16LE(text string) string { return base64.StdEncoding.EncodeToString(utf16Bytes(text)) }
 
 func charsetCases() []charsetCase {
 	const page = "<html><body><p>zorvik paragraph text.</p></body></html>"
@@ -54,6 +56,14 @@ func charsetCases() []charsetCase {
 		{"meta-charset-only", []string{"Content-Type: text/html\r\nContent-Transfer-Encoding: 8bit\r\n\r\n<html><head><meta charset=\"iso-8859-1\"></head><body><p>caf\xe9 quomar</p></body></html>"}},
 		{"unknown-charset", []string{"Content-Type: text/html; charset=x-synthetic-unknown\r\n\r\n" + page}},
 		{"invalid-utf8-empty-charset", []string{"Content-Type: text/html\r\nContent-Transfer-Encoding: 8bit\r\n\r\n<p>drevil \xc3\x28 text</p>"}},
+		{"utf8-bom-declared", []string{"Content-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
+			base64.StdEncoding.EncodeToString([]byte("\xef\xbb\xbf"+page))}},
+		{"utf16-bom-undeclared", []string{"Content-Type: text/html\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
+			base64.StdEncoding.EncodeToString(append([]byte{0xff, 0xfe}, utf16Bytes(page)...))}},
+		{"utf8-label-invalid-bytes", []string{"Content-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n<p>tulgex \xff text</p>"}},
+		{"replacement-label", []string{"Content-Type: text/html; charset=iso-2022-kr\r\n\r\n" + page}},
+		{"odd-length-utf16", []string{"Content-Type: text/html; charset=utf-16le\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
+			base64.StdEncoding.EncodeToString(append(utf16Bytes(page), 'x'))}},
 		{"nul-byte", []string{"Content-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
 			base64.StdEncoding.EncodeToString([]byte("<p>sanbro\x00text</p>"))}},
 		{"empty-html-part", []string{"Content-Type: text/html; charset=utf-8\r\n\r\n"}},

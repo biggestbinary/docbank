@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/net/html/charset"
+	"golang.org/x/text/transform"
 )
 
 // Parse failures. Callers classify them with errors.Is.
@@ -104,12 +105,13 @@ func IsHTML(mediaType string) bool {
 // for parts that keep reports true for, and it fails closed on any limit.
 // It performs no I/O beyond the supplied bytes.
 func Parse(data []byte, limits Limits, keep func(mediaType string) bool) (*Archive, error) {
-	reader, header, err := openMessage(data, limits)
-	if err != nil {
-		if errors.Is(err, errHeader) {
-			return nil, fmt.Errorf("%w: %w", ErrNotArchive, err)
-		}
+	if err := validLimits(limits); err != nil {
 		return nil, err
+	}
+	reader := textproto.NewReader(bufio.NewReader(bytes.NewReader(data)))
+	header, err := reader.ReadMIMEHeader()
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("%w: header: %w", ErrNotArchive, err)
 	}
 	mediaType, params, err := mime.ParseMediaType(header.Get("Content-Type"))
 	if err != nil || (mediaType != MediaType && mediaType != "application/x-mimearchive") || params["boundary"] == "" {
@@ -126,21 +128,11 @@ func Parse(data []byte, limits Limits, keep func(mediaType string) bool) (*Archi
 	return archive, nil
 }
 
-// errHeader marks a top-level header block that cannot be read.
-var errHeader = errors.New("header")
-
-// openMessage checks the limits and reads the top-level header block that
-// Parse and Measure share.
-func openMessage(data []byte, limits Limits) (*textproto.Reader, textproto.MIMEHeader, error) {
+func validLimits(limits Limits) error {
 	if limits.MaxParts < 1 || limits.MaxDepth < 1 || limits.MaxPartBytes < 1 || limits.MaxExpandedBytes < 1 {
-		return nil, nil, errors.New("MHTML limits must be positive")
+		return errors.New("MHTML limits must be positive")
 	}
-	reader := textproto.NewReader(bufio.NewReader(bytes.NewReader(data)))
-	header, err := reader.ReadMIMEHeader()
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, nil, fmt.Errorf("%w: %w", errHeader, err)
-	}
-	return reader, header, nil
+	return nil
 }
 
 type walker struct {
@@ -208,10 +200,17 @@ func (w *walker) part(part *multipart.Part, depth int) error {
 	limit := min(w.limits.MaxPartBytes, remaining)
 	var buffer bytes.Buffer
 	keepBody := w.keep != nil && w.keep(mediaType)
-	decodeHTML := keepBody && IsHTML(mediaType)
 	var sink io.Writer = io.Discard
 	if keepBody {
 		sink = &buffer
+	}
+	// A kept HTML part is read as text, so every bound counts what a provider reads.
+	var oddUTF16 func() bool
+	if keepBody && IsHTML(mediaType) {
+		if decoded, oddUTF16, err = htmlReader(decoded, params["charset"]); err != nil {
+			leaf.Undecodable = true
+			decoded = strings.NewReader("")
+		}
 	}
 	written, copyErr := io.Copy(sink, io.LimitReader(decoded, limit+1))
 	if written > limit {
@@ -223,28 +222,17 @@ func (w *walker) part(part *multipart.Part, depth int) error {
 	if copyErr != nil {
 		// A malformed encoding inside a leaf loses only that leaf.
 		leaf.Undecodable = true
-		buffer.Reset()
 	}
 	if err := drain(part); err != nil {
 		return fmt.Errorf("%w: %w", ErrNotArchive, err)
 	}
-	body := buffer.Bytes()
-	if decodeHTML && !leaf.Undecodable {
-		var err error
-		if body, err = htmlText(body, params["charset"], w.limits.MaxPartBytes); errors.Is(err, ErrByteLimit) {
-			return err
-		} else if err != nil {
-			leaf.Undecodable = true
-		} else {
-			// The text a provider reads is what the bounds count.
-			if written = int64(len(body)); written > remaining {
-				return ErrExpandedLimit
-			}
-		}
+	if keepBody && IsHTML(mediaType) && !leaf.Undecodable &&
+		(!utf8.Valid(buffer.Bytes()) || bytes.IndexByte(buffer.Bytes(), 0) >= 0 || oddUTF16()) {
+		leaf.Undecodable = true
 	}
 	leaf.Size = written
 	if keepBody && !leaf.Undecodable {
-		leaf.Body = body
+		leaf.Body = buffer.Bytes()
 	}
 	w.archive.ExpandedBytes += written
 	w.archive.MaxPartBytes = max(w.archive.MaxPartBytes, written)
@@ -252,30 +240,48 @@ func (w *walker) part(part *multipart.Part, depth int) error {
 	return nil
 }
 
-// htmlText converts the body of an HTML part to UTF-8 under its declared
-// character set, bounded by limit. It rejects an unknown character set and text
-// that is not safe UTF-8, which is what the renderer would refuse. Only the
-// declared character set counts: a <meta charset> inside the page is ignored,
-// so inspection and rendering read the same bytes the same way.
-func htmlText(body []byte, label string, limit int64) ([]byte, error) {
-	if label != "" {
-		reader, err := charset.NewReaderLabel(label, bytes.NewReader(body))
-		if err != nil {
-			return nil, err
+// htmlReader converts an HTML part to UTF-8 as a browser would: a byte order
+// mark wins, then the declared Content-Type charset, else UTF-8. A <meta
+// charset> in the page is ignored, so inspection and rendering read the same
+// text. It fails for an unknown label or one that decodes to U+FFFD only, such
+// as iso-2022-kr. UTF-8 passes through unchanged so that invalid bytes stay
+// visible to the caller's utf8.Valid check; the returned func reports a UTF-16
+// stream that ended mid-unit.
+func htmlReader(body io.Reader, label string) (io.Reader, func() bool, error) {
+	buffered := bufio.NewReader(body)
+	head, _ := buffered.Peek(3)
+	for bom, bomLabel := range map[string]string{"\xef\xbb\xbf": "utf-8", "\xfe\xff": "utf-16be", "\xff\xfe": "utf-16le"} {
+		if bytes.HasPrefix(head, []byte(bom)) {
+			_, _ = buffered.Discard(len(bom))
+			label = bomLabel
+			break
 		}
-		converted, err := io.ReadAll(io.LimitReader(reader, limit+1))
-		if err != nil {
-			return nil, err
-		}
-		if int64(len(converted)) > limit {
-			return nil, ErrByteLimit
-		}
-		body = converted
 	}
-	if !utf8.Valid(body) || bytes.IndexByte(body, 0) >= 0 {
-		return nil, errors.New("HTML is not safe UTF-8")
+	notOdd := func() bool { return false }
+	if label == "" {
+		return buffered, notOdd, nil
 	}
-	return body, nil
+	encoding, name := charset.Lookup(label)
+	if encoding == nil || name == "replacement" {
+		return nil, notOdd, errors.New("unsupported character set " + strconv.Quote(label))
+	}
+	if name == "utf-8" {
+		return buffered, notOdd, nil
+	}
+	counted := &countingReader{reader: buffered}
+	odd := func() bool { return (name == "utf-16le" || name == "utf-16be") && counted.n%2 == 1 }
+	return transform.NewReader(counted, encoding.NewDecoder()), odd, nil
+}
+
+type countingReader struct {
+	reader io.Reader
+	n      int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.reader.Read(p)
+	c.n += int64(n)
+	return n, err
 }
 
 func drain(reader io.Reader) error {
@@ -319,12 +325,13 @@ func (s *lineStripper) Read(p []byte) (int, error) {
 // as Parse and keeps no bodies. A message without a multipart top level has
 // no parts to measure.
 func Measure(data []byte, limits Limits) (*Archive, error) {
-	reader, header, err := openMessage(data, limits)
-	if errors.Is(err, errHeader) {
-		return &Archive{}, nil
-	}
-	if err != nil {
+	if err := validLimits(limits); err != nil {
 		return nil, err
+	}
+	reader := textproto.NewReader(bufio.NewReader(bytes.NewReader(data)))
+	header, err := reader.ReadMIMEHeader()
+	if err != nil && !errors.Is(err, io.EOF) {
+		return &Archive{}, nil
 	}
 	mediaType, params, err := mime.ParseMediaType(header.Get("Content-Type"))
 	if err != nil || !strings.HasPrefix(mediaType, "multipart/") || params["boundary"] == "" {
