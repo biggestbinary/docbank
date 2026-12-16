@@ -28,6 +28,21 @@ type Processor interface {
 	Process(ctx context.Context, source Source) (Result, error)
 }
 
+// LocalProcessor marks a Processor that sends source bytes only to the local
+// host (loopback network or a local subprocess). Profiles with a local trust
+// boundary accept only a LocalProcessor, so a hosted or remote OCR provider
+// cannot be attached to them by mistake.
+type LocalProcessor interface {
+	Processor
+	// LocalOnly reports whether every request stays on the local host. It is
+	// true only when the processor enforces that destination itself, not when
+	// a caller supplied the transport.
+	LocalOnly() bool
+	// PolicyFingerprint identifies every setting that changes the processor's
+	// output, beyond the model identity (bounds, normalization, endpoint).
+	PolicyFingerprint() string
+}
+
 // Source describes one authoritative document stream. NewSource validates the
 // metadata before a provider can take ownership of Content.
 type Source struct {
