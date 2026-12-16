@@ -40,6 +40,10 @@ type SearchHit struct {
 	Node  Node
 	Path  string
 	Match string
+
+	// score is the raw lexical relevance (higher is better) of a name hit on
+	// every read. Content hits leave it nil.
+	score *float64
 }
 
 // ExplainedLexicalCandidate adds stable evidence identity and a bounded
@@ -54,6 +58,12 @@ type ExplainedLexicalCandidate struct {
 	BlobHash     string
 	Excerpt      string
 	Locator      document.EvidenceLocatorV1
+	// Score is the raw lexical relevance of the evidence that surfaced the
+	// candidate: the negated SQLite FTS5 BM25 rank, or the PostgreSQL text
+	// rank. Higher is better. It is nil when the read has no lexical rank,
+	// such as photo query pages. Name and content scores come from separate
+	// indexes, so compare them only within one evidence kind.
+	Score *float64
 
 	excerptPrefix string
 }
@@ -198,7 +208,8 @@ func (s *Store) searchExplainedLexicalCandidates(ctx context.Context, query stri
 		}
 		args := []any{fq}
 		contentQuery := `SELECT ` + nodeCols + `,'' AS build_id,'' AS segment_id,
-			 snippet(content_fts,2,char(1),char(2),' … ',24) AS excerpt,'' AS locator_json,'' AS headings_json,'' AS provider_id
+			 snippet(content_fts,2,char(1),char(2),' … ',24) AS excerpt,'' AS locator_json,'' AS headings_json,'' AS provider_id,
+			 -content_fts.rank AS lexical_score
 			FROM content_fts CROSS JOIN content_versions matched_cv ON matched_cv.blob_hash=content_fts.blob_hash
 			CROSS JOIN nodes n ON n.id=matched_cv.node_id AND n.current_version_id=matched_cv.version_id
 			CROSS JOIN content_versions cv ON cv.version_id=matched_cv.version_id
@@ -208,7 +219,8 @@ func (s *Store) searchExplainedLexicalCandidates(ctx context.Context, query stri
 		if generationID != "" {
 			contentQuery = selectedCTE + `SELECT ` + nodeCols + `,rendition_lexical_fts.build_id,
 				 rendition_lexical_fts.segment_id,snippet(rendition_lexical_fts,2,char(1),char(2),' … ',24),
-				 ru.locator_json,ru.heading_path_json,coalesce(json_extract(rb.provider_receipt_json,'$.provider_id'),'')
+				 ru.locator_json,ru.heading_path_json,coalesce(json_extract(rb.provider_receipt_json,'$.provider_id'),''),
+				 -rendition_lexical_fts.rank
 				FROM rendition_lexical_fts ` + selectedJoin + `
 				CROSS JOIN rendition_lexical_generation_builds gb
 				 ON gb.build_id=rendition_lexical_fts.build_id
@@ -353,7 +365,8 @@ func explainedNameCandidates(hits []SearchHit) []ExplainedLexicalCandidate {
 	result := make([]ExplainedLexicalCandidate, len(hits))
 	for index, hit := range hits {
 		result[index] = ExplainedLexicalCandidate{Node: hit.Node, Path: hit.Path,
-			Match: SearchMatchName, EvidenceKind: "node_name", Excerpt: boundedExplainedSearchExcerpt(hit.Node.Name, maxExplainedSearchExcerptRunes)}
+			Match: SearchMatchName, EvidenceKind: "node_name", Score: hit.score,
+			Excerpt: boundedExplainedSearchExcerpt(hit.Node.Name, maxExplainedSearchExcerptRunes)}
 	}
 	return result
 }
@@ -361,12 +374,14 @@ func explainedNameCandidates(hits []SearchHit) []ExplainedLexicalCandidate {
 func scanExplainedLexicalRow(row interface{ Scan(dest ...any) error }, candidate *ExplainedLexicalCandidate, extra ...any) (Node, error) {
 	var node Node
 	var locatorJSON, headingsJSON, providerID string
+	var score float64
 	if err := row.Scan(append([]any{&node.ID, &node.ParentID, &node.Name, &node.Kind,
 		&node.CurrentVersionID, &node.BlobHash, &node.MD5, &node.Size, &node.MimeType,
 		&node.Revision, &node.CreatedAt, &node.ModifiedAt, &node.TrashedAt,
-		&candidate.BuildID, &candidate.SegmentID, &candidate.Excerpt, &locatorJSON, &headingsJSON, &providerID}, extra...)...); err != nil {
+		&candidate.BuildID, &candidate.SegmentID, &candidate.Excerpt, &locatorJSON, &headingsJSON, &providerID, &score}, extra...)...); err != nil {
 		return Node{}, err
 	}
+	candidate.Score = &score
 	if locatorJSON != "" {
 		if err := json.Unmarshal([]byte(locatorJSON), &candidate.Locator); err != nil {
 			return Node{}, fmt.Errorf("decoding lexical evidence locator: %w", err)
@@ -3154,13 +3169,14 @@ func nameSearchCandidates(match string) (sqlquery.Query, error) {
 	return query, nil
 }
 
+// nameSearchPageSQL appends each hit's raw lexical score to the node columns.
 func nameSearchPageSQL(names, filter string) string {
 	// CROSS JOIN leads from name hits; paging first loads full metadata only for the selected hits.
 	return `WITH name_matches AS (` + names + `), name_page AS (
 		SELECT n.id,name_matches.score,n.name FROM name_matches CROSS JOIN ` + nodeFrom + `
 		WHERE name_matches.doc_key=n.id AND n.trashed_at IS NULL ` + filter + `
 		ORDER BY name_matches.score DESC,n.name,n.id LIMIT ?
-	) SELECT ` + nodeCols + ` FROM name_page CROSS JOIN ` + nodeFrom + `
+	) SELECT ` + nodeCols + `,name_page.score FROM name_page CROSS JOIN ` + nodeFrom + `
 		WHERE n.id=name_page.id
 		ORDER BY name_page.score DESC,name_page.name,name_page.id`
 }
@@ -3202,6 +3218,9 @@ func (s *Store) SearchPageWithOptions(
 		hits := make([]SearchHit, len(candidates))
 		for i, candidate := range candidates {
 			hits[i] = SearchHit{Node: candidate.Node, Path: candidate.Path, Match: candidate.Match}
+			if candidate.Match == SearchMatchName {
+				hits[i].score = candidate.Score
+			}
 		}
 		return hits, truncated, nil
 	}
@@ -3693,15 +3712,26 @@ func NormalizeSearchMIMEType(value string) (string, error) {
 	return mediaType, nil
 }
 
+// scanSearchRows reads node rows. Name rows end with the raw lexical score;
+// content rows carry none.
 func scanSearchRows(rows *sql.Rows, match, query string) ([]SearchHit, error) {
 	defer func() { _ = rows.Close() }()
 	var hits []SearchHit
 	for rows.Next() {
-		n, err := scanNode(rows)
+		var score float64
+		var extra []any
+		if match == SearchMatchName {
+			extra = []any{&score}
+		}
+		n, err := scanNode(rows, extra...)
 		if err != nil {
 			return nil, err
 		}
-		hits = append(hits, SearchHit{Node: n, Match: match})
+		hit := SearchHit{Node: n, Match: match}
+		if match == SearchMatchName {
+			hit.score = &score
+		}
+		hits = append(hits, hit)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("searching %q: %w", query, err)

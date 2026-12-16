@@ -1,10 +1,18 @@
 package retrieval
 
 import (
+	"errors"
+	"fmt"
+	"math"
+
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/document/embedding"
 	"go.kenn.io/docbank/internal/store"
 )
+
+// ErrInvalidSearchRequest marks a search request whose options contradict its
+// mode or the active vector space, such as a similarity floor without a vector lane.
+var ErrInvalidSearchRequest = errors.New("invalid search request")
 
 const (
 	DefaultCandidateLimit = embedding.DefaultCandidateLimit
@@ -87,6 +95,9 @@ type Candidate struct {
 	Lane          Lane
 	Rank          int
 	Score         float64
+	// RawScore is the lane's own relevance (BM25 or vector similarity), or
+	// nil when the lane has none. It never feeds fusion.
+	RawScore      *float64
 	VectorSpaceID string
 	Path          string
 	Excerpt       string
@@ -120,9 +131,14 @@ type Result struct {
 	Excerpt         string
 	LexicalRank     int
 	SemanticRank    int
-	Evidence        []EvidenceReference
-	Explanation     []Contribution
-	rerankExcerpt   string
+	// LexicalScore and SemanticScore are the lanes' raw relevance: BM25 (higher
+	// is better, comparable only within one query) and the vector metric's
+	// similarity. Each is nil when its lane did not return the result.
+	LexicalScore  *float64
+	SemanticScore *float64
+	Evidence      []EvidenceReference
+	Explanation   []Contribution
+	rerankExcerpt string
 }
 
 type CoverageState string
@@ -144,11 +160,47 @@ type Coverage struct {
 type Degradation string
 
 const (
-	DegradationNone                Degradation = ""
+	DegradationNone Degradation = ""
+	// DegradationSemanticUnavailable reports that a hybrid or semantic request
+	// ran as keyword search because no embedding binding can serve it.
 	DegradationSemanticUnavailable Degradation = "semantic_unavailable"
-	DegradationExpansionDegraded   Degradation = "query_expansion_degraded"
-	DegradationRerankingDegraded   Degradation = "reranking_degraded"
+	// DegradationSemanticIndexBuilding reports that a hybrid request ran as
+	// keyword search while the built-in search-by-meaning index rebuilds.
+	DegradationSemanticIndexBuilding Degradation = "semantic_index_building"
+	DegradationExpansionDegraded     Degradation = "query_expansion_degraded"
+	DegradationRerankingDegraded     Degradation = "reranking_degraded"
 )
+
+// DegradationFor names why a semantic or hybrid request ran as keyword search.
+// Every search path derives the label here so document and media search agree.
+// The built-in index rebuilding explains only a hybrid request, because a
+// semantic request is refused while it builds. Auto and lexical requests are
+// keyword searches by definition and never degrade.
+func DegradationFor(requested, actual Mode, building bool) Degradation {
+	if requested != ModeSemantic && requested != ModeHybrid || actual != ModeLexical && actual != ModeAuto {
+		return DegradationNone
+	}
+	if building && requested == ModeHybrid {
+		return DegradationSemanticIndexBuilding
+	}
+	return DegradationSemanticUnavailable
+}
+
+// ValidateMinSimilarity checks a similarity floor against the requested mode.
+// Only semantic and hybrid searches have a vector lane to floor. Callers on
+// every boundary share it so one request fails with one message.
+func ValidateMinSimilarity(mode Mode, floor *float64) error {
+	if floor == nil {
+		return nil
+	}
+	if mode != ModeSemantic && mode != ModeHybrid {
+		return fmt.Errorf("%w: min_similarity requires semantic or hybrid mode", ErrInvalidSearchRequest)
+	}
+	if math.IsNaN(*floor) || math.IsInf(*floor, 0) {
+		return fmt.Errorf("%w: min_similarity must be a finite number", ErrInvalidSearchRequest)
+	}
+	return nil
+}
 
 type TraceCode string
 

@@ -1457,7 +1457,9 @@ any failure cause. When similar search lacks a source embedding, the header
 adds `next=` with the planning command.
 
 Each hit is one line with selector, match, and path. Processing hits add the
-daemon score, a lexical, semantic, or hybrid match kind, and a short excerpt.
+daemon score, the raw `lexical_score` and `semantic_score` of each lane that
+returned the hit, a lexical, semantic, or hybrid match kind, and a short
+excerpt. The header adds `requested=` when the actual mode differs.
 Ordinary lexical hits omit score and excerpt because that API exposes neither.
 Hybrid output lists folder name matches as `match=name` lines after the
 processing hits. Values with spaces, quotes, or backslashes use Go string
@@ -1491,9 +1493,11 @@ version IDs, and the CLI adds the selected daemon's vault UUID.
 | `auto` | Use lexical retrieval and report the actual mode |
 | `--binding` | Select the semantic/hybrid embedding binding; required when the profile has several, inferred when it has one; rejected for lexical/auto |
 | `--limit` | 1–100 results; default 50 |
+| `--min-similarity` | Drop vector matches whose similarity is below this number; semantic and hybrid only |
 | `--rerank` | Opt into configured provider reranking for the source-fenced results |
 | `--explain` | Include bounded retrieval-stage codes and counts |
-| `--json` | Emit the processing search report, including modes, coverage, degradation, results, truncation, and trace |
+| `--json` | Emit the processing search report, including modes, coverage, degradation, results with raw lane scores, truncation, and trace |
+| `--explain` with the table | Adds LEXICAL and SEMANTIC columns with the raw lane scores |
 
 You cannot combine processing search with `--tag`, `--mime-type`, `--under`,
 `--modified-since`, or `--modified-before`. Human output reports the mode,

@@ -473,6 +473,10 @@ type DocumentSearchRequest struct {
 	BindingID    string                        `json:"binding_id,omitzero"`
 	Fence        DocumentSourceFence           `json:"fence"`
 
+	// MinSimilarity drops vector candidates whose raw similarity is below it
+	// before fusion. Valid only for semantic and hybrid modes.
+	MinSimilarity *float64 `json:"min_similarity,omitzero"`
+
 	Explain      bool `json:"explain,omitzero"`
 	ContentFirst bool `json:"content_first,omitzero"`
 }
@@ -529,17 +533,22 @@ type DocumentValiditySuccessor struct {
 }
 
 type DocumentSearchResult struct {
-	Validity         *DocumentResultValidity     `json:"validity,omitzero"`
-	VaultUID         string                      `json:"vault_uid"`
-	NodeID           int64                       `json:"node_id"`
-	ContentVersionID string                      `json:"content_version_id"`
-	Rank             int                         `json:"rank"`
-	Score            float64                     `json:"score"`
-	Path             string                      `json:"path"`
-	Excerpt          string                      `json:"excerpt,omitzero"`
-	LexicalRank      int                         `json:"lexical_rank,omitzero"`
-	SemanticRank     int                         `json:"semantic_rank,omitzero"`
-	Evidence         []DocumentEvidenceReference `json:"evidence"`
+	Validity         *DocumentResultValidity `json:"validity,omitzero"`
+	VaultUID         string                  `json:"vault_uid"`
+	NodeID           int64                   `json:"node_id"`
+	ContentVersionID string                  `json:"content_version_id"`
+	Rank             int                     `json:"rank"`
+	Score            float64                 `json:"score"`
+	Path             string                  `json:"path"`
+	Excerpt          string                  `json:"excerpt,omitzero"`
+	LexicalRank      int                     `json:"lexical_rank,omitzero"`
+	SemanticRank     int                     `json:"semantic_rank,omitzero"`
+	// LexicalScore is the raw keyword relevance (BM25; higher is better) and
+	// SemanticScore the raw vector similarity. Each appears only when its lane
+	// returned the result. Scores from different queries are not comparable.
+	LexicalScore  *float64                    `json:"lexical_score,omitzero"`
+	SemanticScore *float64                    `json:"semantic_score,omitzero"`
+	Evidence      []DocumentEvidenceReference `json:"evidence"`
 }
 
 type DocumentSearchCoverage struct {

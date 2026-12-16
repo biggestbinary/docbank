@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/internal/query"
+	"go.kenn.io/docbank/internal/retrieval"
 	"go.kenn.io/docbank/internal/store"
 )
 
@@ -60,8 +61,13 @@ func TestDocumentSearchSelectsTextBindingInMixedProfile(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "hybrid", string(report.RequestedMode))
 		require.Equal(t, "lexical", string(report.ActualMode))
+		require.Equal(t, []retrieval.Degradation{retrieval.DegradationSemanticUnavailable}, report.Degradations,
+			"a hybrid request that falls back to words says why")
 		require.Empty(t, report.Results)
 		require.Empty(t, x.service.Profiles()[0].QueryEmbeddingBindings)
+		auto, err := x.service.Search(t.Context(), SearchRequest{Profile: "images", Query: "unmatchednebula", Mode: "auto", Fence: SourceFence{VaultUID: x.f.catalog.VaultID(), ContentVersionIDs: []string{x.f.node.CurrentVersionID}}})
+		require.NoError(t, err)
+		require.Empty(t, auto.Degradations, "auto asks for words, so lexical is not a degradation")
 	})
 	t.Run("mixed profile", func(t *testing.T) {
 		f := newPhotoDescriptionFixture(t)

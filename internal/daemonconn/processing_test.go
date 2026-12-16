@@ -477,6 +477,9 @@ func TestProcessingClientValidatesSearchResponseAgainstExactFence(t *testing.T) 
 		{name: "unbounded lane rank", mutate: func(report *api.DocumentSearchReport) {
 			report.Results[0].SemanticRank = 1001
 		}},
+		{name: "lane score without its lane rank", mutate: func(report *api.DocumentSearchReport) {
+			report.Results[0].LexicalScore = new(1.5)
+		}},
 		{name: "duplicate lane rank", mutate: func(report *api.DocumentSearchReport) {
 			duplicate := report.Results[0]
 			duplicate.NodeID, duplicate.ContentVersionID, duplicate.Rank = 8, otherVersionID, 2
