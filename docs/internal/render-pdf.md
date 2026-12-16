@@ -101,12 +101,13 @@ identify their original units.
 `renderpdf.Runtime` holds the operator-pinned executable and qualifies it in the
 daemon. `Qualify` hashes the executable, discovers the runtime manifest, builds
 the policy, and converts a trusted DOCX end to end inside the sandbox. Only then
-does `Status` report `qualified`; until then it reports `unconfigured`, and
-`Convert` fails with `ErrUnavailable`. The PDF text step needs no `pdftotext` or
-`pdfinfo`: the embedded PDFium reads the converted PDF.
+does `Qualified` report true; until then `Convert` fails with
+`ErrUnavailable`. The PDF text step needs no `pdftotext` or `pdfinfo`: the
+embedded PDFium reads the converted PDF.
 
-The daemon starts one `probe:office-pdf` worker for `[office_pdf]`, like the
-page and email PDF probes. A failure logs a warning and leaves the renderer
+The daemon builds one `Runtime` at startup, shared by every rendition profile
+and the probe, and starts one `probe:office-pdf` worker for `[office_pdf]`, like
+the page and email PDF probes. A failure logs a warning and leaves the renderer
 unconfigured. Retained originals stay readable, and Office rendition jobs retry
 after the next qualification.
 
