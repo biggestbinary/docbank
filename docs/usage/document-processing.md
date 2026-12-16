@@ -1110,6 +1110,10 @@ useful:
   text layer. An image-only PDF completes with those omissions and an empty text
   body. A Go embedder can add local per-page OCR for those pages. See
   [local PDF text extraction](../document-understanding.md#extract-pdf-text-locally).
+  The `docbank-office-rendition/v1` adapter converts legacy Office, OpenDocument,
+  RTF, and Visio files to PDF inside a local sandbox and reads that PDF's text.
+  Word formats keep page units; other families report degraded provenance. See
+  [Office rendition](../document-understanding.md#extract-text-from-office-files-in-the-daemon).
 - **Hosted provider.** A configured Mistral OCR or embedding runtime, or an
   embedded caller's rendition or embedding provider, may cross a hosted-provider
   trust boundary. The reviewed plan names the provider and the input class it

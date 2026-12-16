@@ -9,7 +9,9 @@ import (
 
 // FormatMetadata describes a declared media type and filename extensions.
 // Provider marks entries that belong to the existing rendition format table;
-// query-only entries never authorize document processing.
+// query-only entries never authorize document processing. LocalOnly marks
+// provider formats that only the sandboxed local Office converter handles; the
+// hosted Mistral capability probe never covers them.
 type FormatMetadata struct {
 	ID          string   `json:"id"`
 	Family      string   `json:"family"`
@@ -18,6 +20,7 @@ type FormatMetadata struct {
 	Extensions  []string `json:"extensions"`
 	UnitKind    string   `json:"unit_kind"`
 	Provider    bool     `json:"provider"`
+	LocalOnly   bool     `json:"local_only,omitzero"`
 }
 
 //go:embed format_metadata.json
