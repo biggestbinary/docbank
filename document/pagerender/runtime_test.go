@@ -336,3 +336,44 @@ func (ctx *expiringContext) Err() error {
 }
 
 func (ctx *expiringContext) expire() { ctx.once.Do(func() { close(ctx.done) }) }
+
+func TestRealRuntimeRenderPagesRendersOnlyRequestedPages(t *testing.T) {
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+		t.Skip("optional renderer is Linux amd64 only")
+	}
+	renderer := os.Getenv("DOCBANK_TEST_PDFTOPPM")
+	var err error
+	if renderer == "" {
+		renderer, err = exec.LookPath("pdftoppm")
+	}
+	if err != nil {
+		t.Skip("Poppler unavailable")
+	}
+	limiter, err := exec.LookPath("prlimit")
+	if err != nil {
+		t.Skip("prlimit unavailable")
+	}
+	inspector := filepath.Join(t.TempDir(), "page-inspect")
+	out, err := exec.CommandContext(t.Context(), "go", "build", "-tags", "fts5", "-o", inspector, "./cmd/docbank-page-inspect").CombinedOutput()
+	require.NoError(t, err, string(out))
+	engine, err := New(t.Context(), Profile{Inspector: testPin(t, inspector), Renderer: testPin(t, renderer), Limiter: testPin(t, limiter), DeploymentIdentity: "synthetic-test-deployment"})
+	require.NoError(t, err)
+	data := syntheticPDF([]string{"/MediaBox [0 0 100 100]", "/MediaBox [0 0 200 100]", "/MediaBox [0 0 100 300]"}, "")
+	source := testSource(data)
+
+	pages, err := engine.RenderPages(t.Context(), data, source, []int{3, 2, 9}, 72)
+	require.NoError(t, err)
+	require.Len(t, pages, 3)
+	require.NoError(t, pages[0].Err)
+	require.Equal(t, 3, pages[0].Page)
+	require.Equal(t, int64(300), pages[0].Image.Height)
+	require.NoError(t, pages[1].Err)
+	require.Equal(t, int64(200), pages[1].Image.Width)
+	require.ErrorIs(t, pages[2].Err, ErrUnsupported, "an out-of-range page fails alone")
+	require.Empty(t, pages[2].PNG)
+
+	_, err = engine.RenderPages(t.Context(), data, source, nil, 72)
+	require.ErrorIs(t, err, ErrUnsupported)
+	_, err = engine.RenderPages(t.Context(), data, testSource([]byte("other")), []int{1}, 72)
+	require.Error(t, err, "source identity mismatch fails the whole call")
+}
