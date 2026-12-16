@@ -652,6 +652,9 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 	if err := startPageRuntimeWorker(pageRuntime, cfg, jobSupervisor, s, blobs, operationGate, logger); err != nil {
 		return nil, err
 	}
+	if err := startOfficeRuntimeProbe(cfg, jobSupervisor, logger); err != nil {
+		return nil, err
+	}
 	if err := startMailboxJobs(sigCtx, jobSupervisor, s, blobs, layout.BlobTmpDir(), operationGate, logger); err != nil {
 		return nil, err
 	}

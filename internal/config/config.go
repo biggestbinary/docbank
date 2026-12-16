@@ -539,12 +539,34 @@ type EmailPDFConfig struct {
 	FontsSHA256  string `toml:"fonts_sha256"`
 }
 
+// OfficePDFConfig opts into the pinned, sandboxed LibreOffice converter that
+// reads legacy Office, OpenDocument, RTF, and Visio files. The daemon discovers
+// the runtime files itself and downloads nothing.
+type OfficePDFConfig struct {
+	// LibreOffice is the absolute path to soffice.bin.
+	LibreOffice string `toml:"libreoffice"`
+	// LibreOfficeSHA256 pins the executable's bytes.
+	LibreOfficeSHA256 string `toml:"libreoffice_sha256"`
+}
+
+// Validate checks syntax only; it opens no file.
+func (c OfficePDFConfig) Validate() error {
+	if !filepath.IsAbs(c.LibreOffice) || filepath.Clean(c.LibreOffice) != c.LibreOffice {
+		return errors.New("libreoffice must be an absolute clean path")
+	}
+	if !lowercaseSHA256Pattern.MatchString(c.LibreOfficeSHA256) {
+		return errors.New("libreoffice_sha256 must be a lowercase SHA-256 value")
+	}
+	return nil
+}
+
 // Config is the full contents of config.toml.
 type Config struct {
 	Integrations       IntegrationsConfig                 `toml:"integrations"`
 	Media              MediaConfig                        `toml:"media"`
 	PageRuntime        *pagerender.Profile                `toml:"page_runtime"`
 	EmailPDF           *EmailPDFConfig                    `toml:"email_pdf"`
+	OfficePDF          *OfficePDFConfig                   `toml:"office_pdf"`
 	Server             ServerConfig                       `toml:"server"`
 	Web                WebConfig                          `toml:"web"`
 	MCP                MCPConfig                          `toml:"mcp"`
@@ -899,6 +921,11 @@ func (c Config) Validate() error {
 	if c.PageRuntime != nil {
 		if err := c.PageRuntime.Validate(); err != nil {
 			return fmt.Errorf("[page_runtime]: %w", err)
+		}
+	}
+	if c.OfficePDF != nil {
+		if err := c.OfficePDF.Validate(); err != nil {
+			return fmt.Errorf("[office_pdf]: %w", err)
 		}
 	}
 	if c.Backup.ZstdLevel != 0 && (c.Backup.ZstdLevel < 1 || c.Backup.ZstdLevel > 19) {
