@@ -169,6 +169,10 @@ func TestVectorIndexWorkersPostgres(t *testing.T) {
 		t.Parallel()
 		checkVectorIndexRestoresRetainedVectors(t, postgresPublicationFixture)
 	})
+	t.Run("ProcessingStartsOnRetainedVersion", func(t *testing.T) {
+		t.Parallel()
+		checkProcessingStartsOnRetainedVersion(t, postgresPublicationFixture)
+	})
 	t.Run("ProcessingServiceCompletesEmbeddingAfterWorkerStops", func(t *testing.T) {
 		t.Parallel()
 		checkProcessingServiceCompletesEmbeddingAfterWorkerStops(t, postgresPublicationFixture)

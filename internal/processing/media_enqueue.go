@@ -147,6 +147,8 @@ func (service *Service) enqueuePreparedRendition(
 			ContentVersionID: version.ID, Profile: profile.record,
 			CapturedArtifactPolicy: prepared.capturedPolicy, ExecutionIdentity: prepared.identity,
 			Authorization: authorization, ExplicitStart: explicitStart,
+			// Start admits a retained version of a live file; a stale watch node does not.
+			AllowRetainedVersion: node.CurrentVersionID != version.ID,
 		})
 		return enqueueErr
 	})

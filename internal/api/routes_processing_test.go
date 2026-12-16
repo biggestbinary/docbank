@@ -265,9 +265,10 @@ func TestProcessingCoverageTracksTrashRestoreAndSupersessionEligibility(t *testi
 		replacementHash, replacementSize, "text/plain")
 	require.NoError(t, err)
 	assert.Equal(t, replacement.ID, replaced.CurrentVersionID)
-	superseded := readCoverage(node.CurrentVersionID)
-	assert.Equal(t, "stale", superseded.Renditions.State)
-	assert.Equal(t, 1, superseded.Renditions.Stale)
+	// The replaced version stays a retained version of a live file, so its
+	// evidence still counts.
+	retained := readCoverage(node.CurrentVersionID)
+	assert.Equal(t, 1, retained.Renditions.Complete)
 	current := readCoverage(replacement.ID)
 	assert.Equal(t, "unavailable", current.Renditions.State)
 	assert.Equal(t, 1, current.Renditions.Unavailable)
@@ -376,6 +377,10 @@ func TestProcessingSourceFenceResolveRouteFailsClosedWithStableSanitizedErrors(t
 	current, _, err = catalog.ReplaceContent(t.Context(), current.ID, current.Revision,
 		replacementHash, replacementSize, "text/plain")
 	require.NoError(t, err)
+	trashedNode := createFileWithContent(t, ts, catalog, "/trashed.txt", "trashed\n")
+	trashedID := trashedNode.CurrentVersionID
+	_, _, err = catalog.Trash(t.Context(), trashedNode.ID, trashedNode.Revision)
+	require.NoError(t, err)
 	tooMany := make([]string, processing.MaxSourceFenceIDs+1)
 	for index := range tooMany {
 		tooMany[index] = fmt.Sprintf("00000000-0000-4000-8000-%012d", index)
@@ -398,7 +403,8 @@ func TestProcessingSourceFenceResolveRouteFailsClosedWithStableSanitizedErrors(t
 		{name: "missing mode", request: map[string]any{}, wantStatus: http.StatusUnprocessableEntity, wantCode: "validation"},
 		{name: "both modes", request: map[string]any{"content_version_ids": []string{current.CurrentVersionID}, "filters": map[string]any{}}, wantStatus: http.StatusUnprocessableEntity, wantCode: "validation"},
 		{name: "unknown filter", request: map[string]any{"filters": map[string]any{"path": "/private/host/path"}}, wantStatus: http.StatusUnprocessableEntity, wantCode: "validation"},
-		{name: "stale version", request: map[string]any{"content_version_ids": []string{oldID}}, wantStatus: http.StatusConflict, wantCode: "stale_version"},
+		{name: "stale version", request: map[string]any{"content_version_ids": []string{trashedID}}, wantStatus: http.StatusConflict, wantCode: "stale_version"},
+		{name: "two versions of one file", request: map[string]any{"content_version_ids": []string{oldID, current.CurrentVersionID}}, wantStatus: http.StatusUnprocessableEntity, wantCode: "validation"},
 		{name: "missing version", request: map[string]any{"content_version_ids": []string{"33333333-3333-4333-8333-333333333333"}}, wantStatus: http.StatusNotFound, wantCode: "not_found"},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {

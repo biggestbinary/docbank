@@ -2283,6 +2283,9 @@ var backendSuites = []backendSuite{
 		{"SearchValidity", checkSearchValiditySQLite, checkSearchValidityPostgres},
 		{"SearchValiditySnapshot", nil, checkSearchValiditySnapshotPostgres},
 	}},
+	{name: "retained-version-fences", postgres: "native operations", scope: "Explicit fences, coverage, validity, rendition reads and document summaries over a retained non-current version of a live file; unfenced search stays on the current version.", scenarios: []backendScenario{
+		{"RetainedVersionFences", func(t *testing.T) { t.Helper(); checkRetainedVersionFences(t, newTestStore) }, func(t *testing.T) { t.Helper(); checkRetainedVersionFences(t, newPostgresQueryStore) }},
+	}},
 	{name: "embeddings", postgres: "native operations", scope: "Document embedding catalogs, job claims, consent, reconciliation and publication; includes native image preparation; excludes ranked search.", scenarios: []backendScenario{
 		{"WatchedRenditionEmbeddingTargets", func(t *testing.T) {
 			t.Helper()
