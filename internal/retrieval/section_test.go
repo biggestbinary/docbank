@@ -191,3 +191,41 @@ func TestSearcherSemanticSectionsKeepTheBestChunkAcrossPages(t *testing.T) {
 	assert.Equal(t, "guide/setup", report.Results[2].Locator.AnchorID, "sections of different documents never merge")
 	require.Empty(t, backend.semanticPages)
 }
+
+func TestSearcherRevalidationDoesNotReviveAStaleSiblingSection(t *testing.T) {
+	t.Parallel()
+	searcher, backend, _, descriptor := retrievalSearcherFixture(t, true, 1)
+	backend.semantic = nil
+	backend.lexical = []store.ExplainedLexicalCandidate{sectionHit("guide/usage", 5), sectionHit("guide/setup", 3), sectionHit("guide/notes", 1)}
+	query := Query{Text: "query", Mode: ModeHybrid, Limit: 5, Granularity: GranularitySection,
+		ProcessingProfileFingerprint: strings.Repeat("a", 64), BindingID: "required", Authorization: retrievalAuthorization(descriptor)}
+	// The backend vouches for the first and third sections of the shared
+	// document and rejects the middle one (its evidence went stale).
+	backend.survivors = func(requested []store.SearchCandidateIdentity) []store.RevalidatedSearchCandidate {
+		require.Len(t, requested, 3)
+		var kept []store.RevalidatedSearchCandidate
+		for _, index := range []int{0, 2} {
+			kept = append(kept, store.RevalidatedSearchCandidate{SearchCandidateIdentity: requested[index], Path: "/moved.pdf"})
+		}
+		return kept
+	}
+	report, err := searcher.Search(t.Context(), query)
+	require.NoError(t, err)
+	require.Len(t, report.Results, 2)
+	assert.Equal(t, "guide/usage", report.Results[0].Document.AnchorID)
+	assert.Equal(t, "guide/notes", report.Results[1].Document.AnchorID, "the stale middle section stays rejected")
+	assert.Equal(t, "/moved.pdf", report.Results[0].Path)
+	assert.True(t, report.Truncated)
+	assert.Equal(t, []int{1, 2}, []int{report.Results[0].Rank, report.Results[1].Rank})
+
+	// A survivor that names evidence the result does not cite is not that result.
+	backend.survivors = func(requested []store.SearchCandidateIdentity) []store.RevalidatedSearchCandidate {
+		other := requested[0]
+		other.Evidence = []store.SearchEvidenceIdentity{{NodeID: other.NodeID, ContentVersionID: other.ContentVersionID,
+			Kind: "rendition_segment", BuildID: "build", SegmentID: "some-other-segment"}}
+		return []store.RevalidatedSearchCandidate{{SearchCandidateIdentity: other}}
+	}
+	report, err = searcher.Search(t.Context(), query)
+	require.NoError(t, err)
+	assert.Empty(t, report.Results)
+}

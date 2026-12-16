@@ -234,19 +234,28 @@ func (searcher *Searcher) revalidateReport(ctx context.Context, query Query, rep
 			report.Coverage.State = CoverageIncomplete
 		}
 	}
-	type documentKey struct {
-		nodeID         int64
-		version, build string
-	}
-	set := make(map[documentKey]string, len(revalidation.Candidates))
-	for _, candidate := range revalidation.Candidates {
-		set[documentKey{nodeID: candidate.NodeID, version: candidate.ContentVersionID, build: candidate.BuildID}] = candidate.Path
+	// Each survivor answers one request, the first unclaimed one with the same
+	// document, build and evidence. A valid section of a document must not
+	// revive a stale sibling of it.
+	keep := make([]bool, len(report.Results))
+	paths := make([]string, len(report.Results))
+	for _, survivor := range revalidation.Candidates {
+		matched := -1
+		for i := range requested {
+			if !keep[i] && survivesAs(requested[i], survivor.SearchCandidateIdentity) {
+				matched = i
+				break
+			}
+		}
+		if matched < 0 {
+			continue
+		}
+		keep[matched], paths[matched] = true, survivor.Path
 	}
 	results := report.Results[:0]
-	for _, result := range report.Results {
-		if currentPath, ok := set[documentKey{nodeID: result.Document.NodeID,
-			version: result.Document.ContentVersionID, build: result.Document.BuildID}]; ok {
-			result.Path = currentPath
+	for i, result := range report.Results {
+		if keep[i] {
+			result.Path = paths[i]
 			results = append(results, result)
 		}
 	}
@@ -258,6 +267,17 @@ func (searcher *Searcher) revalidateReport(ctx context.Context, query Query, rep
 	}
 	report.Results = results
 	return report, nil
+}
+
+// survivesAs reports whether a revalidated candidate is the requested one: the
+// same document and build and, when the backend echoes its evidence, the same
+// evidence.
+func survivesAs(requested, survivor store.SearchCandidateIdentity) bool {
+	if requested.NodeID != survivor.NodeID || requested.ContentVersionID != survivor.ContentVersionID ||
+		requested.BuildID != survivor.BuildID {
+		return false
+	}
+	return len(survivor.Evidence) == 0 || slices.Equal(requested.Evidence, survivor.Evidence)
 }
 
 func searchCandidateIdentity(result Result) store.SearchCandidateIdentity {

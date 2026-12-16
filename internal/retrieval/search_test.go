@@ -395,6 +395,7 @@ type retrievalBackendStub struct {
 	lexicalCalls         int
 	perSection           bool
 	units                []store.RenditionUnitRecord
+	survivors            func([]store.SearchCandidateIdentity) []store.RevalidatedSearchCandidate
 	lexicalLimit         int
 	vectorLimit          int
 	releaseErr           error
@@ -442,6 +443,9 @@ func (backend *retrievalBackendStub) RevalidateSearchCandidates(_ context.Contex
 	requested []store.SearchCandidateIdentity, scope store.SearchOptions, _, _ string,
 ) (store.SearchCandidateRevalidation, error) {
 	backend.revalidated = requested
+	if backend.survivors != nil {
+		return store.SearchCandidateRevalidation{Candidates: backend.survivors(requested)}, nil
+	}
 	candidates := make([]store.RevalidatedSearchCandidate, 0, len(backend.semantic))
 	for _, candidate := range backend.lexical {
 		buildID := ""
