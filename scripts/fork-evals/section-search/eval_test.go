@@ -142,6 +142,10 @@ type report struct {
 	Code       string `json:"code"`
 	ActualMode string `json:"actual_mode"`
 	Results    []hit  `json:"results"`
+	Coverage   struct {
+		ScopedDocuments   int `json:"scoped_documents"`
+		CompleteDocuments int `json:"complete_documents"`
+	} `json:"coverage"`
 }
 
 type section struct {
@@ -313,7 +317,9 @@ func TestEval(t *testing.T) {
 	// Semantic and hybrid hits need the embedding index of every document.
 	require.NoError(t, evalkit.WaitFor(ctx, "semantic results", func() bool {
 		for _, q := range all {
-			if status, rep, _ := l.search(q.text, "hybrid", ""); status != http.StatusOK || rep.ActualMode != "hybrid" {
+			status, rep, _ := l.search(q.text, "hybrid", "")
+			if status != http.StatusOK || rep.ActualMode != "hybrid" ||
+				rep.Coverage.ScopedDocuments != len(specs) || rep.Coverage.CompleteDocuments != len(specs) {
 				return false
 			}
 		}

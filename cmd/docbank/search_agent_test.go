@@ -223,7 +223,8 @@ func TestSearchOutputNamesTheMatchingSection(t *testing.T) {
 func TestSearchGranularityIsValidatedBeforeTheDaemon(t *testing.T) {
 	command, _ := processingTestCommand()
 	err := runDocumentSearch(command, daemonconn.New("http://127.0.0.1:1", "test-key"), "query",
-		documentSearchCLIOptions{Mode: "lexical", Profile: "private", Limit: 10, Granularity: "paragraph"})
-	require.Error(t, err)
+		documentSearchCLIOptions{Mode: "lexical", Profile: "private", Limit: 10, Granularity: "paragraph",
+			ContentVersionIDs: []string{"33333333-3333-4333-8333-000000000001"}})
+	require.ErrorContains(t, err, "granularity")
 	require.Equal(t, exitUsage, commandExitCode(err, false))
 }

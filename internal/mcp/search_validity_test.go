@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -18,6 +19,7 @@ type validityDocumentClient struct {
 	report        api.DocumentSearchReport
 	searchRequest api.DocumentSearchRequest
 	queryBinding  string // when set, the profile can search by meaning
+	resolved      int    // identities of the last summary resolution
 }
 
 func (c *validityDocumentClient) ListDocumentProcessingProfiles(context.Context) ([]api.ProcessingProfileSummary, error) {
@@ -43,7 +45,14 @@ func (c *validityDocumentClient) ValidateDocumentSearch(context.Context, api.Doc
 
 func (c *validityDocumentClient) ResolveDocumentSummaries(_ context.Context, request api.DocumentSummaryResolveRequest) ([]api.DocumentSummary, error) {
 	result := make([]api.DocumentSummary, len(request.Identities))
+	c.resolved = len(request.Identities)
+	seen := map[api.DocumentIdentity]struct{}{}
 	for index, identity := range request.Identities {
+		// The store fails closed on a repeated identity.
+		if _, duplicate := seen[identity]; duplicate {
+			return nil, errors.New("repeated document identity")
+		}
+		seen[identity] = struct{}{}
 		result[index] = api.DocumentSummary{
 			NodeID: identity.NodeID, ContentVersionID: identity.ContentVersionID,
 			Path: identity.Path, Name: "synthetic.txt", MediaType: "text/plain",
@@ -290,4 +299,25 @@ func TestSearchGranularityAndSectionLocatorOutput(t *testing.T) {
 	second, ok := hits[1].(map[string]any)
 	require.True(t, ok)
 	assert.NotContains(t, second, "locator")
+}
+
+func TestSearchSectionResultsResolveEachDocumentOnce(t *testing.T) {
+	client := validityClient()
+	locator := func(anchor string) *api.DocumentSearchLocator {
+		return &api.DocumentSearchLocator{AnchorID: anchor, HeadingPath: []string{anchor},
+			ContentSHA256: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+			LineStart:     1, LineEnd: 2, RuneStart: 0, RuneEnd: 10}
+	}
+	client.report.Results = []api.DocumentSearchResult{
+		{VaultUID: testVaultID, NodeID: 7, ContentVersionID: testVersionID, Rank: 1, Score: 0.5, Path: "/guide.md",
+			Evidence: []api.DocumentEvidenceReference{}, Locator: locator("setup")},
+		{VaultUID: testVaultID, NodeID: 7, ContentVersionID: testVersionID, Rank: 2, Score: 0.4, Path: "/guide.md",
+			Evidence: []api.DocumentEvidenceReference{}, Locator: locator("usage")},
+	}
+	arguments := validityArgs()
+	arguments["granularity"] = "section"
+	output, err := runValiditySearch(t, client, arguments)
+	require.NoError(t, err)
+	require.Len(t, output.Results, 2, "both sections stay results")
+	assert.Equal(t, 1, client.resolved, "the shared document resolves once")
 }

@@ -1,6 +1,7 @@
 package retrieval
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -45,8 +46,9 @@ func TestSearcherSectionGranularityRanksSectionsOfOneDocumentApart(t *testing.T)
 	searcher, backend, _, _ := retrievalSearcherFixture(t, true, 1)
 	backend.lexical = []store.ExplainedLexicalCandidate{sectionHit("guide/usage", 5), sectionHit("guide/setup", 3)}
 	report, err := searcher.Search(t.Context(), Query{Text: "query", Mode: ModeLexical, Limit: 5,
-		Granularity: GranularitySection, Scope: store.SearchOptions{PerSection: true}})
+		Granularity: GranularitySection})
 	require.NoError(t, err)
+	assert.True(t, backend.perSection, "granularity alone asks the backend for per-section evidence")
 	require.Len(t, report.Results, 2)
 	assert.Equal(t, "guide/usage", report.Results[0].Document.AnchorID)
 	assert.Equal(t, "guide/setup", report.Results[1].Document.AnchorID)
@@ -59,7 +61,6 @@ func TestSearcherHybridSectionFusesLanesByAnchor(t *testing.T) {
 	searcher, backend, _, descriptor := retrievalSearcherFixture(t, true, 1)
 	backend.lexical = []store.ExplainedLexicalCandidate{sectionHit("guide/usage", 5), sectionHit("guide/setup", 3)}
 	query := Query{Text: "query", Mode: ModeHybrid, Limit: 5, Granularity: GranularitySection,
-		Scope:                        store.SearchOptions{PerSection: true},
 		ProcessingProfileFingerprint: strings.Repeat("a", 64), BindingID: "required",
 		Authorization: retrievalAuthorization(descriptor)}
 	report, err := searcher.Search(t.Context(), query)
@@ -145,4 +146,48 @@ func TestMediaEvidenceInputLocatesItsRenditionUnit(t *testing.T) {
 		"pieces that do not match the rendition units name no section")
 	assert.Nil(t, mediaEvidenceInput{evidenceUnitID: "missing"}.locate(units))
 	assert.Nil(t, mediaEvidenceInput{evidenceUnitID: "u1", cuts: cuts}.locate([]store.RenditionUnitRecord{{EvidenceUnitID: "u1", Locator: document.EvidenceLocatorV1{Kind: document.EvidenceLocatorSection}}}[:0]))
+}
+
+func TestSearcherSemanticSectionsKeepTheBestChunkAcrossPages(t *testing.T) {
+	t.Parallel()
+	searcher, backend, _, descriptor := retrievalSearcherFixture(t, true, 1)
+	artifacts := store.SearchMediaEvidence{BuildID: "build", GenerationBlobHash: "generation",
+		GenerationEncodedSize: 100, GenerationChecksum: "checksum", EvidenceFingerprint: "evidence",
+		EvidenceEncodedSize: 100, InputCount: 4}
+	chunk := func(node int64, inputID string) store.SemanticSearchCandidate {
+		candidate := backend.semantic[0]
+		candidate.NodeID, candidate.ContentVersionID, candidate.Path = node, "version-"+strconv.FormatInt(node, 10), "/n"+strconv.FormatInt(node, 10)+".md"
+		candidate.InputKind, candidate.InputID, candidate.MediaEvidence = document.EmbeddingInputRenditionChunk, inputID, artifacts
+		candidate.Score = 100 - float64(len(inputID))
+		return candidate
+	}
+	best, worse, usage, other := chunk(8, "c1"), chunk(8, "c22"), chunk(8, "c333"), chunk(9, "c4444")
+	backend.semantic = []store.SemanticSearchCandidate{best, worse, usage, other}
+	input := func(unit string) mediaEvidenceInput {
+		return mediaEvidenceInput{excerpt: unit, evidenceUnitID: unit, cuts: []document.UnitCut{{RuneStart: 0, RuneEnd: 10}}, runeStart: 0, runeEnd: 10}
+	}
+	searcher.mediaEvidence = &MediaEvidenceResolver{blobs: missingMediaBlobs{}, cache: map[store.SearchMediaEvidence]map[string]mediaEvidenceInput{
+		artifacts: {"c1": input("setup"), "c22": input("setup"), "c333": input("usage"), "c4444": input("setup")},
+	}}
+	backend.units = []store.RenditionUnitRecord{
+		{EvidenceUnitID: "setup", Locator: sectionLocator("guide/setup"), HeadingPath: []string{"guide", "setup"}},
+		{EvidenceUnitID: "usage", Locator: sectionLocator("guide/usage"), HeadingPath: []string{"guide", "usage"}},
+	}
+	backend.semanticPages = []store.SemanticSearchResolution{
+		{Candidates: []store.SemanticSearchCandidate{best, worse}, Truncated: true, NextNeighbor: 1},
+		{Candidates: []store.SemanticSearchCandidate{usage, other}},
+	}
+	report, err := searcher.Search(t.Context(), Query{Text: "query", Mode: ModeSemantic, Limit: 3, VectorLimit: 3,
+		Granularity:                  GranularitySection,
+		ProcessingProfileFingerprint: strings.Repeat("a", 64), BindingID: "required",
+		Authorization: retrievalAuthorization(descriptor)})
+	require.NoError(t, err)
+	require.Len(t, report.Results, 3)
+	assert.Equal(t, "guide/setup", report.Results[0].Document.AnchorID)
+	assert.Equal(t, int64(8), report.Results[0].Document.NodeID)
+	assert.Equal(t, best.InputID, report.Results[0].Evidence[0].InputID, "a section keeps its best chunk")
+	assert.Equal(t, "guide/usage", report.Results[1].Document.AnchorID, "another section of the same document ranks apart")
+	assert.Equal(t, int64(9), report.Results[2].Document.NodeID)
+	assert.Equal(t, "guide/setup", report.Results[2].Locator.AnchorID, "sections of different documents never merge")
+	require.Empty(t, backend.semanticPages)
 }

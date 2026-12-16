@@ -211,7 +211,7 @@ func TestBuildRenditionUnitLocatorsNameTheirSection(t *testing.T) {
 		anchors = append(anchors, unit.Locator.AnchorID)
 		slugs = append(slugs, unit.Locator.HeadingSlug)
 	}
-	assert.Equal(t, []string{"line-1", "guide", "guide/setup", "guide/usage", "appendix", "appendix"}, anchors)
+	assert.Equal(t, []string{"", "guide", "guide/setup", "guide/usage", "appendix", "appendix"}, anchors)
 	assert.Equal(t, []string{"", "", "setup", "usage", "", ""}, slugs)
 
 	// Every section locator reproduces the outline entry the retained text
@@ -234,7 +234,7 @@ func TestBuildRenditionUnitLocatorsNameTheirSection(t *testing.T) {
 	assert.Equal(t, EvidenceLocatorSection, rendition.Units[1].Locator.Kind)
 }
 
-func TestBuildRenditionHeadinglessUnitsUsePageAndLineAnchors(t *testing.T) {
+func TestBuildRenditionHeadinglessUnitsKeepPlainLocators(t *testing.T) {
 	t.Parallel()
 	page := func(order int, text string) SourceEvidenceUnitV1 {
 		return SourceEvidenceUnitV1{Order: order, Text: text, Locator: SourceEvidenceLocatorV1{
@@ -248,13 +248,29 @@ func TestBuildRenditionHeadinglessUnitsUsePageAndLineAnchors(t *testing.T) {
 	rendition, err := BuildRenditionV1(evidence, policy)
 	require.NoError(t, err)
 	require.Len(t, rendition.Units, 2)
-	assert.Equal(t, "page-1", rendition.Units[0].Locator.AnchorID)
-	assert.Equal(t, "page-2", rendition.Units[1].Locator.AnchorID)
-	assert.Equal(t, 1, rendition.Units[0].Locator.LineStart)
+	for _, unit := range rendition.Units {
+		// The retained-text outline cannot read back a page or line anchor, so
+		// text outside every heading names no section.
+		assert.Empty(t, unit.Locator.AnchorID)
+		assert.Empty(t, unit.Locator.ContentSHA256)
+		assert.Zero(t, unit.Locator.LineStart)
+	}
 	assert.Equal(t, int64(1), rendition.Units[0].Locator.Start, "the page locator is kept")
 
 	plain := sectionRendition(t, sectionUnit(0, "one\n\ntwo"))
-	assert.Equal(t, "line-1", plain.Units[0].Locator.AnchorID)
+	assert.Empty(t, plain.Units[0].Locator.AnchorID)
+}
+
+func TestSectionLocatorsSkipUnitsThatSpanSiblingSections(t *testing.T) {
+	t.Parallel()
+	markdown := []byte("# A\n\none\n\n# B\n\ntwo\n")
+	units := []NormalizedUnitV1{
+		{Text: "# A\n\none\n\n# B\n\ntwo", Locator: EvidenceLocatorV1{Kind: EvidenceLocatorSection}},
+		{Text: "# B\n\ntwo", Locator: EvidenceLocatorV1{Kind: EvidenceLocatorSection}},
+	}
+	annotateSectionLocators(units, []int{0, strings.Index(string(markdown), "# B")}, markdown)
+	assert.Empty(t, units[0].Locator.AnchorID, "one section cannot stand for a unit that holds two")
+	assert.Equal(t, "b", units[1].Locator.AnchorID)
 }
 
 func TestSectionLocatorsDoNotChangeUnitIdentity(t *testing.T) {

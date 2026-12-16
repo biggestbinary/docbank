@@ -393,6 +393,8 @@ type retrievalBackendStub struct {
 	acquiredAt           time.Time
 	releasedAt           time.Time
 	lexicalCalls         int
+	perSection           bool
+	units                []store.RenditionUnitRecord
 	lexicalLimit         int
 	vectorLimit          int
 	releaseErr           error
@@ -544,11 +546,16 @@ func retrievalVectorFixture(t *testing.T) (document.EmbeddingDescriptor, *vector
 	return descriptor, opened
 }
 
+func (backend *retrievalBackendStub) RenditionUnits(context.Context, string) ([]store.RenditionUnitRecord, error) {
+	return backend.units, nil
+}
+
 func (backend *retrievalBackendStub) VaultID() string { return backend.vaultID }
 
 func (backend *retrievalBackendStub) SearchExplainedLexicalCandidates(_ context.Context, _ string, limit int,
-	_ store.SearchOptions, _ bool,
+	scope store.SearchOptions, _ bool,
 ) ([]store.ExplainedLexicalCandidate, bool, error) {
+	backend.perSection = scope.PerSection
 	backend.lexicalCalls++
 	backend.lexicalLimit = limit
 	return append([]store.ExplainedLexicalCandidate(nil), backend.lexical...), backend.lexicalTruncated, nil

@@ -120,7 +120,7 @@ func buildRenditionV1(evidence NormalizedEvidenceV1, policy RenditionPolicy, uni
 				starts[index] = blockStart[unitMarkdown[index]] + pieceOffset[index]
 			}
 		}
-		annotateSectionLocators(result.Units, starts, result.Markdown, evidence.UnitKind == EvidenceUnitPage)
+		annotateSectionLocators(result.Units, starts, result.Markdown)
 	}
 	result.MarkdownChecksum = checksumBytes(result.Markdown)
 	result.Checksum = renditionChecksum(result)

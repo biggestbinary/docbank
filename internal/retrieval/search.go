@@ -650,6 +650,9 @@ func normalizeQuery(query Query) (Query, error) {
 	if err := ValidateGranularity(query.Granularity); err != nil {
 		return Query{}, err
 	}
+	if query.Granularity == GranularitySection {
+		query.Scope.PerSection = true
+	}
 	if query.LexicalLimit == 0 {
 		query.LexicalLimit = query.Limit
 	}

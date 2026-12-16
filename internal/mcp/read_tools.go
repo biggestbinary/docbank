@@ -1132,9 +1132,16 @@ func resolveSearchSummaries(ctx context.Context, c documentClient, results []api
 	if len(results) == 0 {
 		return []api.DocumentSummary{}, nil
 	}
-	identities := make([]api.DocumentIdentity, len(results))
-	for i, item := range results {
-		identities[i] = api.DocumentIdentity{NodeID: item.NodeID, ContentVersionID: item.ContentVersionID, Path: item.Path}
+	identities := make([]api.DocumentIdentity, 0, len(results))
+	seen := make(map[api.DocumentIdentity]struct{}, len(results))
+	for _, item := range results {
+		// Section results can name one document several times; it resolves once.
+		identity := api.DocumentIdentity{NodeID: item.NodeID, ContentVersionID: item.ContentVersionID, Path: item.Path}
+		if _, duplicate := seen[identity]; duplicate {
+			continue
+		}
+		seen[identity] = struct{}{}
+		identities = append(identities, identity)
 	}
 	return c.ResolveDocumentSummaries(ctx, api.DocumentSummaryResolveRequest{Identities: identities})
 }

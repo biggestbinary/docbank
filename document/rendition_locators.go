@@ -13,11 +13,12 @@ import (
 // section's anchor, hash, 1-based line span and half-open rune span. starts[i]
 // is the byte offset of unit i in markdown, or negative when it has no text.
 //
-// Text outside every heading takes the fallback anchor of FallbackAnchorID and
-// the span of the unit's own text, since no heading section holds it. A
-// rendition too large to navigate keeps plain locators. The rune spans do not
+// A unit outside every heading, or one that spans several sibling sections,
+// keeps its plain locator, so a section locator always reads back through the
+// outline. A rendition too large to navigate keeps plain locators. The rune
+// spans do not
 // count the Docbank frontmatter envelope yet; EnvelopeRenditionV1 adds it.
-func annotateSectionLocators(units []NormalizedUnitV1, starts []int, markdown []byte, pagedEvidence bool) {
+func annotateSectionLocators(units []NormalizedUnitV1, starts []int, markdown []byte) {
 	if len(markdown) == 0 || len(markdown) > MaxTextNavigationBytes ||
 		bytes.Count(markdown, []byte{'\n'}) > MaxTextNavigationLineBreaks {
 		return
@@ -32,28 +33,13 @@ func annotateSectionLocators(units []NormalizedUnitV1, starts []int, markdown []
 			continue
 		}
 		offset := starts[i] + len(units[i].Text) - len(strings.TrimLeft(units[i].Text, " \t\r\n"))
-		if section := spans.innermost(offset); section != nil {
+		end := starts[i] + len(strings.TrimRight(units[i].Text, " \t\r\n"))
+		// A unit names a section only when one section holds all of its text.
+		// Text before the first heading, and a unit that runs across sibling
+		// headings, names none: no outline entry could be read back for it.
+		if section := spans.innermost(offset); section != nil && end <= section.byteEnd {
 			units[i].Locator.setSection(*section)
-			continue
 		}
-		page := 0
-		if pagedEvidence && units[i].Locator.Kind == EvidenceLocatorPage {
-			switch units[i].Locator.IndexOrigin {
-			case EvidenceIndexOriginOne:
-				page = int(units[i].Locator.Start)
-			case EvidenceIndexOriginZero:
-				page = int(units[i].Locator.Start) + 1
-			}
-		}
-		text := []byte(units[i].Text)
-		line := 1 + bytes.Count(markdown[:starts[i]], []byte{'\n'})
-		first := 1 + bytes.Count(markdown[:offset], []byte{'\n'})
-		runeStart := utf8.RuneCount(markdown[:starts[i]])
-		units[i].Locator.setSection(sectionSpan{
-			anchorID: FallbackAnchorID(page, first), contentSHA256: SectionContentSHA256(text),
-			lineStart: line, lineEnd: line + bytes.Count(TrimSectionText(text), []byte{'\n'}),
-			runeStart: runeStart, runeEnd: runeStart + utf8.RuneCount(text),
-		})
 	}
 }
 
