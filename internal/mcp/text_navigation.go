@@ -20,6 +20,7 @@ var textSectionTool = toolDefinition{
 	name: "read_text_section", title: "Read retained text section",
 	description: "Read an exact Markdown section, including subsections, " +
 		"using bounds or an anchor_id (or unambiguous heading_slug) from get_text_outline. " +
+		"Send a saved content_sha256 as expected_content_sha256 to fail section_stale instead of reading changed text. " +
 		"Offsets are code points relative to the section; " +
 		"advance to next_offset until complete is true. " +
 		"Partial text stays partial if a later read fails. Each page rechecks retained evidence. " +
