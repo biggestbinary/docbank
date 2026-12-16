@@ -278,6 +278,9 @@ func validProblemCode(code string) bool {
 }
 
 var (
+	// ErrIntakeDisabled marks a request that [intake] api_only refuses because
+	// Docbank's own intake is switched off.
+	ErrIntakeDisabled = errors.New("built-in intake is disabled by [intake] api_only")
 	// ErrIntegrity marks content that failed terminal size, hash, or digest proof.
 	ErrIntegrity = errors.New("content integrity verification failed")
 	// ErrMaintenanceBusy marks a mutation rejected while exclusive maintenance
@@ -419,6 +422,7 @@ var codeToTypedErr = map[string]error{
 	"not_found":                       store.ErrNotFound,
 	"exists":                          store.ErrExists,
 	"push_source_trashed":             store.ErrPushSourceTrashed,
+	"intake_disabled":                 ErrIntakeDisabled,
 	"cycle":                           store.ErrCycle,
 	"stale_revision":                  store.ErrStaleRevision,
 	"redaction_selection_changed":     store.ErrStaleRevision,

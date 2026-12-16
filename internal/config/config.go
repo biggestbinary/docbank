@@ -180,6 +180,10 @@ func validASCIIHostname(hostname string) bool {
 // MCPConfig controls the optional local MCP transports.
 type MCPConfig struct {
 	HTTP MCPHTTPConfig `toml:"http"`
+	// Tools names the only MCP tools the daemon and `docbank mcp` offer. Nil
+	// (unset) offers every tool; an empty list offers none. It only narrows
+	// what the `docbank mcp --allow-*` flags enable.
+	Tools []string `toml:"tools"`
 }
 
 // MCPHTTPConfig controls daemon-hosted MCP HTTP and names the machine-local
@@ -548,6 +552,7 @@ type Config struct {
 	Server             ServerConfig                       `toml:"server"`
 	Web                WebConfig                          `toml:"web"`
 	MCP                MCPConfig                          `toml:"mcp"`
+	Intake             IntakeConfig                       `toml:"intake"`
 	Backup             BackupConfig                       `toml:"backup"`
 	MissLog            MissLogConfig                      `toml:"miss_log"`
 	Storage            StorageConfig                      `toml:"storage"`
@@ -928,6 +933,9 @@ func (c Config) Validate() error {
 	if err := validateMCPConfig(c); err != nil {
 		return err
 	}
+	if err := validateIntake(c); err != nil {
+		return err
+	}
 	if err := validateMediaOrigins(c); err != nil {
 		return err
 	}
@@ -976,6 +984,9 @@ func (c Config) Validate() error {
 }
 
 func validateMCPConfig(c Config) error {
+	if err := validateMCPTools(c.MCP.Tools); err != nil {
+		return err
+	}
 	if c.MCP.HTTP.PublicOrigin != "" {
 		if _, err := CanonicalWebOrigin(c.MCP.HTTP.PublicOrigin); err != nil {
 			return fmt.Errorf("[mcp.http] public_origin: %w", err)

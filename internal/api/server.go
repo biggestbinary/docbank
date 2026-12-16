@@ -291,6 +291,7 @@ func NewServer(d Deps) *Server {
 	cursorService := newDocumentQueryService(d)
 	registerDocumentQueryRoute(humaAPI, cursorService)
 	registerInfoRoute(humaAPI, d)
+	registerRestrictionsRoute(humaAPI, d)
 	registerKataRoutes(humaAPI, d, g)
 	registerFormatRoutes(humaAPI, d)
 	registerMutateRoutes(humaAPI, d, g) // Task 6
@@ -374,7 +375,7 @@ func NewServer(d Deps) *Server {
 	registerOriginalDownload(humaAPI, d, s.webDownloads)
 	registerWebDownload(mux, d.Cfg.Web.Enabled, d, s.webDownloads, s.hostedStaging, s.webSessions, s.termReports)
 
-	queryHandler := photoHiddenMiddleware(http.Handler(mux))
+	queryHandler := photoHiddenMiddleware(intakeMiddleware(mux, d.Cfg.Intake.APIOnly))
 	var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, zone := d.Settings.values(d.Cfg)
 		queryHandler.ServeHTTP(w, r.WithContext(store.WithQueryDefaultTimezone(r.Context(), zone)))

@@ -14287,6 +14287,51 @@ func (c *Client) GetDocumentRendition(ctx context.Context, options *GetDocumentR
 	return responseParser(ctx, resp)
 }
 
+// GetRestrictions Report whether intake is API-only and which MCP tools are offered
+func (c *Client) GetRestrictions(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*GetRestrictionsResponse, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL: c.apiClient.GetBaseURL() + "/api/v1/restrictions",
+		Method:     "GET",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	responseParser := func(_ context.Context, resp *runtime.Response) (*GetRestrictionsResponse, error) {
+		switch resp.StatusCode {
+
+		case 200:
+
+			target := new(GetRestrictionsResponse)
+			if err := json.Unmarshal(resp.Content, target); err != nil {
+				return nil, &runtime.ResponseDecodeError{
+					StatusCode: resp.StatusCode, ContentType: resp.Headers.Get("Content-Type"),
+					ContentLength: len(resp.Content), TargetType: "GetRestrictionsResponse", Body: resp.Content, Err: err,
+				}
+			}
+
+			return target, nil
+
+		default:
+
+			return nil, decodeAPIError[GetRestrictionsErrorResponse](resp, "GetRestrictionsErrorResponse")
+
+		}
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/restrictions")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+	if resp.Streaming {
+		return nil, c.acceptStream(resp, 200)
+	}
+	return responseParser(ctx, resp)
+}
+
 // ListSavedQueries List saved query and highlight definitions by name
 func (c *Client) ListSavedQueries(ctx context.Context, options *ListSavedQueriesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListSavedQueriesResponse, error) {
 	var err error
@@ -32672,6 +32717,10 @@ type GetDocumentRenditionResponse = []byte
 
 type GetDocumentRenditionResponse206 = []byte
 
+type GetRestrictionsResponse = api.RestrictionsStatus
+
+type GetRestrictionsErrorResponse = Error
+
 type ListSavedQueriesResponse = api.SavedQueryPage
 
 type ListSavedQueriesErrorResponse = Error
@@ -34521,6 +34570,8 @@ type RestartForSettingsRequest struct {
 	Schema     *string `json:"$schema,omitempty"`
 	OpenWindow *bool   `json:"open_window,omitempty"`
 }
+
+type RestrictionsStatus = api.RestrictionsStatus
 
 type RetentionDisclosurePolicyV1 = document.RetentionDisclosurePolicyV1
 

@@ -8631,6 +8631,14 @@ export interface RestartForSettingsRequest {
   open_window?: boolean | null;
 }
 
+export interface RestrictionsStatus {
+  /** A URL to the JSON Schema for this object. */
+  readonly $schema?: string;
+  intake_api_only: boolean;
+  mcp_tools?: string[];
+  mcp_tools_limited: boolean;
+}
+
 export interface RevertNodeContentRequest {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
@@ -21754,6 +21762,30 @@ return sessionResponse<Blob>(getGetDocumentRenditionUrl(attachmentId,params),
     ...options,
     method: 'GET',
     headers: { ...headers, ...getHeaders(options?.headers) }
+
+  }
+);}
+
+
+
+export const getGetRestrictionsUrl = () => {
+
+
+
+
+  return `/api/v1/restrictions`
+}
+
+/**
+ * @summary Report whether intake is API-only and which MCP tools are offered
+ */
+export const getRestrictions = async ( options?: Parameters<typeof sessionJSON>[1]): Promise<RestrictionsStatus> => {
+
+  return sessionJSON<RestrictionsStatus>(getGetRestrictionsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
 
   }
 );}

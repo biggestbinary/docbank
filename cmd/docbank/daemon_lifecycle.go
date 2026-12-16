@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	kitdaemon "go.kenn.io/kit/daemon"
 
+	"go.kenn.io/docbank/internal/apiclient"
 	"go.kenn.io/docbank/internal/daemonconn"
 	"go.kenn.io/docbank/internal/home"
 )
@@ -84,6 +86,14 @@ var daemonStatusCmd = &cobra.Command{
 		}
 		rec, info, ok, err := daemonconn.Find(cmd.Context(), layout.Root)
 		out := map[string]any{"running": ok}
+		// One proven connection serves every status read; nil means unreadable.
+		var api *apiclient.Client
+		if ok {
+			if connection, found, connErr := daemonconn.Running(cmd.Context()); connErr == nil && found {
+				defer func() { _ = connection.Close() }()
+				api = connection.API()
+			}
+		}
 		if daemonStatusJSON {
 			var unreachable *kitdaemon.UnreachableError
 			live := rec.PID != 0 || (errors.As(err, &unreachable) && unreachable.Record.PID != 0)
@@ -92,7 +102,8 @@ var daemonStatusCmd = &cobra.Command{
 				err = nil
 			}
 			if ok || live {
-				out["search_by_meaning"] = readMeaningStatus(cmd.Context(), ok)
+				out["search_by_meaning"] = readMeaningStatus(cmd.Context(), api)
+				out["restrictions"] = readRestrictions(cmd.Context(), api)
 			}
 		}
 		switch {
@@ -105,6 +116,13 @@ var daemonStatusCmd = &cobra.Command{
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "running: pid %d at %s (%s), up %s\n", rec.PID, rec.Address, info.Version, time.Since(rec.StartedAt).Round(time.Second))
 			if lifetime := daemonLifetime(rec); lifetime != "" {
 				_, _ = fmt.Fprintln(cmd.OutOrStdout(), lifetime)
+			}
+			status := readRestrictions(cmd.Context(), api)
+			if status.IntakeAPIOnly {
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "intake: API only; built-in intake disabled")
+			}
+			if status.MCPToolsLimited {
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "MCP tools: %s\n", mcpToolSummary(status.MCPTools))
 			}
 			return nil
 		case ok:
@@ -129,17 +147,36 @@ type meaningStatus struct {
 	RestartRequired bool   `json:"restart_required,omitempty"`
 }
 
-func readMeaningStatus(ctx context.Context, discovered bool) meaningStatus {
+// restrictions is the `daemon status --json` view of the intake and MCP
+// limits. Readable is false when no daemon connection could be proven.
+type restrictions struct {
+	Readable        bool     `json:"readable"`
+	IntakeAPIOnly   bool     `json:"intake_api_only"`
+	MCPToolsLimited bool     `json:"mcp_tools_limited"`
+	MCPTools        []string `json:"mcp_tools,omitempty"`
+}
+
+// readRestrictions reads the limits through api, which is nil when no daemon
+// connection could be proven.
+func readRestrictions(ctx context.Context, api *apiclient.Client) restrictions {
+	if api == nil {
+		return restrictions{}
+	}
+	status, err := api.GetRestrictions(ctx)
+	if err != nil || status == nil {
+		return restrictions{}
+	}
+	return restrictions{Readable: true, IntakeAPIOnly: status.IntakeAPIOnly, MCPToolsLimited: status.MCPToolsLimited, MCPTools: status.MCPTools}
+}
+
+// readMeaningStatus reads search-by-meaning state through api, which is nil
+// when no daemon connection could be proven.
+func readMeaningStatus(ctx context.Context, api *apiclient.Client) meaningStatus {
 	unreadable := meaningStatus{State: "unreadable"}
-	if !discovered {
+	if api == nil {
 		return unreadable
 	}
-	connection, found, err := daemonconn.Running(ctx)
-	if err != nil || !found {
-		return unreadable
-	}
-	defer func() { _ = connection.Close() }()
-	status, err := connection.API().GetLocalTextStatus(ctx)
+	status, err := api.GetLocalTextStatus(ctx)
 	if err != nil || status == nil || !slices.Contains([]string{"on", "off", "awaiting_restart", "starting", "failed", "unreadable"}, status.State) || !slices.Contains([]string{"", "local", "ollama", "configured"}, status.Provider) {
 		return unreadable
 	}
@@ -232,4 +269,11 @@ func init() {
 	daemonStatusCmd.Flags().BoolVar(&daemonStatusJSON, "json", false, "print JSON to stdout")
 	daemonCmd.AddCommand(daemonRunCmd, daemonStartCmd, daemonStatusCmd, daemonStopCmd, daemonRestartCmd)
 	rootCmd.AddCommand(daemonCmd)
+}
+
+func mcpToolSummary(tools []string) string {
+	if len(tools) == 0 {
+		return "none"
+	}
+	return strings.Join(tools, ", ")
 }

@@ -68,7 +68,19 @@ func runMCP(cmd *cobra.Command) (retErr error) {
 	ctx, cancel := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
+	layout, err := home.Resolve()
+	if err != nil {
+		return err
+	}
+	tools, err := config.LoadMCPTools(layout.Root)
+	if err == nil {
+		err = docmcp.ValidateToolAllowlist(tools)
+	}
+	if err != nil {
+		return err
+	}
 	serverOptions := docmcp.ServerOptions{
+		ToolAllowlist:   tools,
 		AllowProcessing: mcpAllowProcessing, AllowPackageWrites: mcpAllowPackageWrites,
 		AllowPhotoEdits: mcpAllowPhotoEdits, AllowExportWrites: mcpAllowExportWrites,
 		AllowReportWrites: mcpAllowReportWrites, AllowKataWrites: mcpAllowKataWrites, Logger: logger,
@@ -98,10 +110,6 @@ func runMCP(cmd *cobra.Command) (retErr error) {
 		defer func() { _ = ownedOutput.Close() }()
 		return docmcp.ServeStdio(ctx, server, ownedInput, ownedOutput, logger)
 	case "http":
-		layout, err := home.Resolve()
-		if err != nil {
-			return err
-		}
 		cfg, token, err := loadMCPHTTPConfig(layout.Root)
 		if err != nil {
 			return err
