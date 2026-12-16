@@ -126,7 +126,9 @@ func TestDocumentInspectionLimitsAndStaleSelection(t *testing.T) {
 	require.NoError(t, err)
 	var stale processingCoverageOutput
 	require.NoError(t, json.Unmarshal([]byte(output), &stale))
-	require.Equal(t, 1, stale.Coverage.Renditions.Stale)
+	// The replaced version is retained on a live file, so a fence still reads it.
+	require.Zero(t, stale.Coverage.Renditions.Stale)
+	require.Equal(t, "complete", stale.Coverage.Renditions.State)
 	_, err = runCLI(t, "rm", formatNodeSelector(long.ID))
 	require.NoError(t, err)
 	_, err = runCLI(t, "rendition", "window", formatNodeSelector(long.ID),

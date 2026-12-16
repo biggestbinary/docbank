@@ -1274,7 +1274,9 @@ func TestEmbeddedProcessingPreservesTimedEvidenceAcrossSearchLanes(t *testing.T)
 		Fence: docbank.DocumentSourceFence{VaultUID: vault.ID(), ContentVersionIDs: []string{stale.Version.ID}},
 	})
 	require.NoError(t, err)
-	require.Empty(t, staleReport.Results)
+	// A fence reaches the retained version after the replacement.
+	require.Len(t, staleReport.Results, 1)
+	require.Equal(t, stale.Version.ID, staleReport.Results[0].ContentVersionID)
 }
 
 type syntheticTranscriptSource struct{}
@@ -2986,7 +2988,9 @@ func TestEmbeddedCoverageTracksCurrentSourceVersions(t *testing.T) {
 					coverage, err := vault.DocumentCoverage(ctx, docbank.CoverageRequest{Profile: "test", Fence: fence})
 					require.NoError(t, err)
 					stale, state := 0, "complete"
-					if mutation != "unchanged" {
+					// A replaced version stays readable through a fence; a trashed
+					// or deleted file does not.
+					if mutation == "trash" || mutation == "delete" {
 						stale, state = 1, "partial"
 					}
 					require.Equal(t, state, coverage.State)

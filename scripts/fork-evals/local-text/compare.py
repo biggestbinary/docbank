@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Print the before/after table for two scripts/local-text-eval result files.
+"""Print the before/after table for two scripts/fork-evals/local-text result files.
 
   compare.py before.json after.json
 """
