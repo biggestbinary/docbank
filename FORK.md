@@ -52,8 +52,10 @@ contract and its integration test are owned by `the_collector`
 | Liveness | `/health`; `/api/ping` for `version` during an upgrade (see "API stability for consumers" in `docs/internal/development.md`) | same |
 
 Raise the protocol revision whenever an older running daemon could misread a new
-request. Three open or just-merged PRs each claim `148`; whichever merges first
-keeps it and the others renumber.
+request. #26 landed `148` on fork `main`; the open PRs are numbered in merge
+order: #27 takes `149` and #28 takes `150`. A PR that merges out of that order
+renumbers. Revisions in the upstream-candidate series are independent of the
+fork's numbers (see [Curated series](#curated-series)).
 
 ### Endpoints and headers
 
@@ -91,6 +93,32 @@ MCP tools used: `search_documents`, `get_document`, `read_rendition_text`,
 `get_text_outline`, `read_text_section`, `resolve_text_citation`. Adapter
 identities: `docbank-local-text-rendition/v1`, `docbank-mhtml-rendition/v1`,
 `docbank-section-anchor/v1`.
+
+## CI on fork PRs
+
+Fork PR checks run `kenn-io/docbank/.github/workflows/ci.yml@main`
+(`.github/workflows/ci-pr.yml`), that is upstream's current workflow, against
+the fork's tree. A fork PR can therefore fail for reasons its diff did not
+cause. Triage a red PR against fork `main` before changing code: check out
+`origin/main` in a scratch worktree and reproduce the failure there. Known
+baseline failures as of PR #29 (all reproduce on `origin/main` `827cb938`, none
+touch files in that PR):
+
+| Check | Cause | Where it starts |
+| --- | --- | --- |
+| Public documentation | `docs/llms.txt` lacks the "Read retained versions" entry that `docs/zensical.toml` lists; `python3 docs/scripts/check_markdown_sources.py` fails on `main` too. | #17 |
+| Web application | `frontend/src/uploadMediaType.test.ts` expects `multipart/related` for the MHTML extensions that `document/format_metadata.json` now lists; `npm test -- src/uploadMediaType.test.ts` fails on `main`. | #7 |
+| golangci-lint | 66 findings, the same set with the same messages on `main` (`custom-gcl run ./...`); none is in a file #29 changes. | #1 to #28 (the series branches fix their own copies) |
+| Windows shards 1, 3, 4 (amd64, arm64) | `document` golden tests read `testdata/anchors/golden-v1/*.md` through Windows CRLF checkout (reproduced on `main` by converting to CRLF); `TestOfficeRuntimeSharedOnlyForSamePin` and `TestOfficeRenditionProfileBindsDescriptorAndLimits` pass the POSIX path `/opt/synthetic/...`, which is not absolute on Windows. | #22, #23, #21 |
+| Browser reports and original exports | The upstream workflow runs `make email-search-browser-test`; the fork's `Makefile` has no such target because the fork is behind `upstream/main`. | infrastructure |
+| Resolve Render PDF image | The workflow looks for `ghcr.io/kenn-io/docbank-render-pdf` at the hash of the fork's changed `.github/docker/render-pdf/Dockerfile` (#6); no such image exists, and the fork must not publish to that namespace. | infrastructure (#6) |
+| macOS tests | Job conclusion `cancelled` with no step run and no runner assigned (`runner_name` empty; 21:47 to 22:18); no test failure was reported. | infrastructure |
+
+The upstream-candidate series carry fixes for their own lint findings. The
+Windows items above are also open in series 2b and 3 (golden CRLF, POSIX test
+path); fix them there before sending those series, with a `.gitattributes`
+`eol=lf` entry for the golden files and `filepath.Join`/`t.TempDir()` for the
+Office pin.
 
 ## Patch table
 
@@ -162,7 +190,8 @@ series because #22 to #24 depend on #1, #3, #14 and #16; and the
 "deployment controls" series is the redesigned #26 state, not the original #2.
 
 Land them in this order: 1, 2a, 3, 2b, then 4. Series 3 and series 4 both
-move the protocol revision from 143 to 144 and series 2b stacks on 3, so the
+move the protocol revision from 143 to 144 (the fork's `148` to `150` are
+fork-history numbers and do not carry over) and series 2b stacks on 3, so the
 later of 3 and 4 must renumber when both are sent; verify every revision
 against `upstream/main` before sending. Series 3 adds one SQLite index and one
 PostgreSQL migration (`000009_ingest_source_lookup`) with its schema contract
