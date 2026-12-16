@@ -107,7 +107,7 @@ var (
 	}()
 )
 
-func TestGetDocumentReportsStaleVersion(t *testing.T) {
+func TestGetDocumentReadsRetainedVersionAndReportsTrashAsStale(t *testing.T) {
 	for _, change := range []string{"replacement", "trash"} {
 		t.Run(change, func(t *testing.T) {
 			f := newNativeExportFixture(t)
@@ -133,6 +133,11 @@ func TestGetDocumentReportsStaleVersion(t *testing.T) {
 			}
 			raw := call()
 			result := decodeResult(t, raw)
+			if change == "replacement" {
+				require.NotEqual(t, true, result["isError"], "a retained version of a live file stays readable")
+				require.Equal(t, file.VersionID, objectField(t, result, "structuredContent")["content_version_id"])
+				return
+			}
 			require.Equal(t, true, result["isError"])
 			require.Equal(t, "stale_version", objectField(t, result, "structuredContent")["code"])
 			require.NotContains(t, string(raw), "synthetic-private-name.txt")
@@ -918,18 +923,30 @@ func newReadToolDaemon(t *testing.T) *httptest.Server {
 			if !assert.Len(t, input.Identities, 1) {
 				return
 			}
-			if !assert.Equal(t, api.DocumentIdentity{NodeID: 7, ContentVersionID: testVersionID,
-				Path: "/synthetic.md"}, input.Identities[0]) {
+			identity := input.Identities[0]
+			if !assert.Equal(t, api.DocumentIdentity{NodeID: 7, ContentVersionID: testVersionID, Path: identity.Path}, identity) ||
+				!assert.Contains(t, []string{"/synthetic.md", "/synthetic.pdf"}, identity.Path) {
 				return
 			}
+			name, mediaType := identity.Path[1:], "text/markdown"
+			if identity.Path == "/synthetic.pdf" {
+				mediaType = "application/pdf"
+			}
 			writeDaemonJSON(t, response, api.DocumentSummaryResolveResponse{Items: []api.DocumentSummary{{
-				NodeID: 7, ContentVersionID: testVersionID, Path: "/synthetic.md", Name: "synthetic.md",
-				MediaType: "text/markdown", Size: 12, ModifiedAt: "2026-08-28T00:00:00Z",
+				NodeID: 7, ContentVersionID: testVersionID, Path: identity.Path, Name: name,
+				MediaType: mediaType, Size: 12, ModifiedAt: "2026-08-28T00:00:00Z",
 				ActiveRenditions: []api.DocumentRenditionIdentity{{ProfileFingerprint: testProfileID,
 					AttachmentID: testAttachmentID, BuildID: testBuildID}},
 			}}})
 		case "/api/v1/nodes/7":
 			writeDaemonJSON(t, response, api.Node{ID: 7, Name: "synthetic.pdf", Kind: "file",
+				CurrentVersionID: testVersionID, Size: 12, MimeType: "application/pdf",
+				ModifiedAt: "2026-08-28T00:00:00Z", Path: "/synthetic.pdf"})
+		case "/api/v1/versions/" + testVersionID:
+			// The node carries no metadata, so facts must come from the requested version.
+			writeDaemonJSON(t, response, api.ContentVersion{ID: testVersionID, NodeID: 7,
+				BlobHash: strings.Repeat("a", 64), Size: 12, MimeType: "application/pdf",
+				RecordedAt: "2026-08-28T00:00:00Z",
 				SourceMetadata: &api.SourceMetadata{Fields: []document.SourceMetadataFieldV1{
 					{Key: "pdf.info.encrypted", Namespace: "pdf.info", Value: document.SourceMetadataValueV1{Kind: document.SourceMetadataBoolean, Boolean: new(true)}},
 					{Key: "pdf.info.signature_field_count", Namespace: "pdf.info", Value: document.SourceMetadataValueV1{Kind: document.SourceMetadataInteger, Integer: new(int64(2))}},
@@ -939,9 +956,7 @@ func newReadToolDaemon(t *testing.T) *httptest.Server {
 					{Key: "pdf.info.has_javascript", Namespace: "pdf.info", Value: document.SourceMetadataValueV1{Kind: document.SourceMetadataBoolean, Boolean: new(true)}},
 					{Key: "pdf.info.has_launch_actions", Namespace: "pdf.info", Value: document.SourceMetadataValueV1{Kind: document.SourceMetadataBoolean, Boolean: new(true)}},
 					{Key: "title", Namespace: "pdf.info", Value: document.SourceMetadataValueV1{Kind: document.SourceMetadataString, String: new("Synthetic PDF")}},
-				}},
-				CurrentVersionID: testVersionID, Size: 12, MimeType: "application/pdf",
-				ModifiedAt: "2026-08-28T00:00:00Z", Path: "/synthetic.pdf"})
+				}}})
 		case "/api/v1/nodes/7/versions":
 			writeDaemonJSON(t, response, api.ContentVersionPage{Items: []api.ContentVersion{{ID: testVersionID,
 				NodeID: 7, BlobHash: strings.Repeat("a", 64), Size: 12,

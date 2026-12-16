@@ -235,6 +235,15 @@ func TestRenditionTextWindowRejectsInactiveAndSupersededAuthority(t *testing.T) 
 			VaultUID: fixture.catalog.VaultID(), NodeID: node.ID,
 			ContentVersionID: fixture.versionID, AttachmentID: attachmentID, MaxChars: 1,
 		})
+		require.NoError(t, err, "a retained version of a live file keeps its window")
+		pruned, err := fixture.catalog.PruneContentVersions(t.Context(), node.ID, store.UnconditionalRev,
+			store.VersionPruneSelector{VersionIDs: []string{fixture.versionID}}, true)
+		require.NoError(t, err)
+		require.NotEmpty(t, pruned)
+		_, err = service.RenditionTextWindow(t.Context(), RenditionWindowRequest{
+			VaultUID: fixture.catalog.VaultID(), NodeID: node.ID,
+			ContentVersionID: fixture.versionID, AttachmentID: attachmentID, MaxChars: 1,
+		})
 		require.ErrorIs(t, err, store.ErrNotFound)
 	})
 }

@@ -535,9 +535,9 @@ UTF-8 byte count in `ResponseBytes`. Reading from EOF returns empty text with
 `EOF: true`, while an offset beyond EOF matches `ErrInvalidRenditionWindow` and
 malformed references match `ErrInvalidEvidenceRequest`.
 
-You can only read the current, live content version and its active rendition.
-Renaming a file preserves the reference, but replacing the content or
-rendition, trashing, pruning, or retiring it makes the old reference match
+You can only read a retained content version of a live file and its active
+rendition. Renaming a file or replacing its content preserves the reference, but
+replacing the rendition, trashing, pruning, or retiring it makes the old reference match
 `ErrEvidenceUnavailable`. `ReadEvidenceWindow` never runs processing, selects a
 newer rendition, or pins retention. Docbank holds the vault lifecycle lease
 during the internal blob read and cleanup and releases it before the function

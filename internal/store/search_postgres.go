@@ -90,7 +90,7 @@ func postgresNameSearch(query string, opts SearchOptions, limit int, filesOnly b
 	}
 	filter, args := searchFilterSQL(opts, true, len(names.Args))
 	names.Args = append(names.Args, args...)
-	statement := `SELECT ` + nodeCols + `,names.score FROM ` + nodeFrom + ` JOIN (` + names.SQL + `) names ON names.doc_key=n.id
+	statement := `SELECT ` + searchNodeCols + `,names.score FROM ` + searchNodeFrom(opts) + ` JOIN (` + names.SQL + `) names ON names.doc_key=n.id
  WHERE n.trashed_at IS NULL ` + filter + `
  ORDER BY names.score DESC,n.name,n.id LIMIT $` + strconv.Itoa(len(names.Args)+1)
 	return sqlquery.Query{SQL: statement, Args: append(names.Args, limit+1)}, nil
@@ -100,7 +100,7 @@ func postgresContentSearch(query, generation string, opts SearchOptions) (sqlque
 	expression := postgresSearchExpression(query, anonymousSearchParameters)
 	table, key := "extracted_text", "id"
 	relation := `content_versions cv
- JOIN nodes n ON n.id=cv.node_id AND n.current_version_id=cv.version_id
+ JOIN nodes n ON n.id=cv.node_id` + headJoin(opts, "n.current_version_id=cv.version_id") + `
  JOIN text_searchable_versions tsv ON tsv.version_id=cv.version_id`
 	binding, column := "cv.blob_hash", "blob_hash"
 	condition := "d.status='ok'"
@@ -111,7 +111,7 @@ func postgresContentSearch(query, generation string, opts SearchOptions) (sqlque
  JOIN rendition_heads rh ON rh.content_version_id=a.content_version_id
   AND rh.profile_fingerprint=a.profile_fingerprint AND rh.attachment_id=a.attachment_id
  JOIN content_versions cv ON cv.version_id=a.content_version_id
- JOIN nodes n ON n.id=cv.node_id AND n.current_version_id=cv.version_id`
+ JOIN nodes n ON n.id=cv.node_id` + headJoin(opts, "n.current_version_id=cv.version_id")
 		binding, column = "gb.build_id", "build_id"
 		condition = "TRUE"
 	}
@@ -154,7 +154,7 @@ func postgresContentSearch(query, generation string, opts SearchOptions) (sqlque
  coalesce(rb.provider_receipt_json::json->>'provider_id','')`
 		order = ",text_index.build_id,text_index.segment_id"
 	}
-	statement := `SELECT ` + nodeCols + `,` + evidence + `,matches.score,text_index.` + key + ` FROM (` + hits.SQL + `) matches
+	statement := `SELECT ` + searchNodeCols + `,` + evidence + `,matches.score,text_index.` + key + ` FROM (` + hits.SQL + `) matches
  JOIN ` + table + ` text_index ON text_index.` + key + `=matches.doc_key ` + outputJoin + `
  WHERE ` + outputCondition + ` AND n.trashed_at IS NULL ` + filter + `
  ORDER BY matches.score DESC,n.name,n.id` + order
