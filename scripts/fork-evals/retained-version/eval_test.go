@@ -7,7 +7,8 @@
 // replaced by version 2 (unreviewed). The eval reads version 1 through every
 // fenced operation and counts the reads that fail: fence resolution, fenced
 // search, coverage, as_of validity, rendition select, window and text,
-// document summary, and the MCP search_documents, answer_question and
+// document summary, plan then start of processing (which must list and run no
+// embedding stage), and the MCP search_documents, answer_question and
 // get_document tools. It also counts unfenced (all_live) results that name
 // version 1, which must stay 0, and records fenced search latency p50 and p95.
 // All words are made-up syllables from this file. A stand-in embedding server
@@ -50,7 +51,7 @@ const (
 
 var operations = []string{"fence_resolve", "search", "coverage", "as_of_validity", "rendition_select",
 	"rendition_window", "rendition_text", "document_summary", "mcp_search_documents",
-	"mcp_answer_question", "mcp_get_document"}
+	"mcp_answer_question", "mcp_get_document", "processing_plan", "processing_start"}
 
 var syllables = []string{"bar", "dol", "fen", "gar", "hul", "jin", "kep", "lom", "nar", "pel", "qui", "ros", "sul", "tam", "vor", "wex"}
 
@@ -244,7 +245,41 @@ func (e *env) read(m *evalkit.MCP, d *doc) (map[string]bool, float64) {
 	got["mcp_answer_question"] = answer != nil && len(passages) > 0
 	document := e.tool(m, "get_document", map[string]any{"node_id": d.id, "content_version_id": d.v1})
 	got["mcp_get_document"] = document != nil && str(document, "content_version_id") == d.v1
+	e.process(d, got)
 	return got, elapsed
+}
+
+// process plans and starts processing of version 1. A retained version has no
+// embedding stage, so the plan lists none and the job starts none.
+func (e *env) process(d *doc, got map[string]bool) {
+	selector := map[string]any{"node_id": d.id, "content_version_id": d.v1, "profile": profile}
+	status, plan, _ := e.call(http.MethodPost, "/api/v1/processing/plans", map[string]any{"selector": selector}, nil)
+	flow, _ := plan["flow"].([]any)
+	embedding := false
+	for _, hop := range flow {
+		if m, isMap := hop.(map[string]any); isMap && str(m, "capability") == "embedding" {
+			embedding = true
+		}
+	}
+	got["processing_plan"] = ok(status) && str(plan, "fingerprint") != "" && !embedding
+	if !got["processing_plan"] {
+		return
+	}
+	status, _, raw := e.call(http.MethodPost, "/api/v1/processing/jobs", map[string]any{
+		"selector": selector, "plan_fingerprint": str(plan, "fingerprint"), "consent": true}, nil)
+	// The stream is one job event, then one terminal status event.
+	lines := strings.Split(strings.TrimSpace(raw), "\n")
+	var last struct {
+		Type   string `json:"type"`
+		Status struct {
+			State           string   `json:"state"`
+			EmbeddingJobIDs []string `json:"embedding_job_ids"`
+		} `json:"status"`
+	}
+	if len(lines) > 0 {
+		_ = json.Unmarshal([]byte(lines[len(lines)-1]), &last)
+	}
+	got["processing_start"] = ok(status) && last.Type == "status" && last.Status.State == "completed" && len(last.Status.EmbeddingJobIDs) == 0
 }
 
 func TestEval(t *testing.T) {

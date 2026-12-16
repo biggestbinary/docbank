@@ -2,6 +2,7 @@ package store
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -156,6 +157,23 @@ func checkRetainedVersionFences(t *testing.T, open func(*testing.T) *Store) {
 		_, err = s.ResolveDocumentSummaries(ctx, []DocumentCatalogIdentity{{
 			NodeID: f.node.ID, ContentVersionID: f.v1, Path: "/moved.pdf"}})
 		require.ErrorIs(t, err, ErrProcessingSourceFenceStaleVersion)
+	})
+	t.Run("rendition job on a retained version", func(t *testing.T) {
+		// Plan and start agree: a retained version of a live file can be queued
+		// and authorized, so reviewed text is processable after a replacement.
+		request := renditionJobTestRequest(f.v1, f.profile)
+		grantRenditionJobConsent(t, s, request)
+		_, _, err := s.EnqueueRenditionJob(ctx, request)
+		require.ErrorIs(t, err, ErrRenditionJobStaleAuthority, "a superseded source needs an explicit retained-version request")
+		request.AllowRetainedVersion = true
+		job, waiter, err := s.EnqueueRenditionJob(ctx, request)
+		require.NoError(t, err)
+		assert.Equal(t, f.v1, waiter.ContentVersionID)
+		now := time.Now().UTC().Add(time.Second)
+		claim, err := s.ClaimRenditionJob(ctx, job.ID, "retained-version-test", now, time.Minute)
+		require.NoError(t, err)
+		_, err = s.RenditionJobWorkByClaim(ctx, claim, now)
+		require.NoError(t, err, "waiter authority holds for a retained version")
 	})
 	t.Run("trash ends every read", func(t *testing.T) {
 		current, err := s.NodeByID(ctx, f.node.ID)

@@ -810,7 +810,7 @@ func (service *Service) Profiles() []ProfileSummary {
 // source, and its inspection reads every byte, so it can outlast an ordinary
 // request deadline. Unresolvable selectors report false; Plan reports their error.
 func (service *Service) PlanStreamsLargeSource(ctx context.Context, selector Selector) bool {
-	node, version, profile, err := service.resolve(ctx, selector)
+	node, version, profile, err := service.resolveRetained(ctx, selector)
 	if err != nil || profile.portable.Rendition == nil {
 		return false
 	}
@@ -871,9 +871,15 @@ func (service *Service) Plan(ctx context.Context, selector Selector) (Plan, erro
 func (service *Service) planForSource(ctx context.Context, selector Selector, node store.Node,
 	version store.ContentVersion, profile configuredProfile,
 ) (Plan, error) {
+	// Embeddings and semantic retrieval read current versions only, so a plan
+	// for a retained version has no embedding stage and Start runs none.
+	embeddings := profile.portable.Embeddings
+	if node.CurrentVersionID != version.ID {
+		embeddings = nil
+	}
 	plan := Plan{VaultUID: service.catalog.VaultID(), Selector: selector,
 		ProfileFingerprint: profile.record.Fingerprint, ConsentRequired: true,
-		Estimate:          Estimate{SourceBytes: version.Size, VectorSpaces: len(profile.portable.Embeddings), Scope: photoDiscoveryScope(profile)},
+		Estimate:          Estimate{SourceBytes: version.Size, VectorSpaces: len(embeddings), Scope: photoDiscoveryScope(profile)},
 		BackupConsequence: "retained derivatives are included in catalog-authorized backups"}
 	if profile.portable.Rendition != nil {
 		hop := FlowHop{Capability: "rendition",
@@ -920,7 +926,7 @@ func (service *Service) planForSource(ctx context.Context, selector Selector, no
 		}
 	}
 	hasAutomaticVideo := false
-	for _, binding := range profile.portable.Embeddings {
+	for _, binding := range embeddings {
 		disclosure := profile.embedDisclosures[binding.Name]
 		plan.Flow = append(plan.Flow, FlowHop{Capability: "embedding", ProviderID: binding.Descriptor.ID,
 			TrustBoundary: binding.TrustBoundary, InputClasses: []string{string(binding.InputKind)},
@@ -1014,7 +1020,7 @@ func (service *Service) StartWithProgress(ctx context.Context, request StartRequ
 			return Job{}, fmt.Errorf("%w: %s", ErrSourceIneligible, capability.Reason)
 		}
 	}
-	if profile.portable.Rendition == nil && len(profile.portable.Embeddings) != 0 &&
+	if node.CurrentVersionID == version.ID && profile.portable.Rendition == nil && len(profile.portable.Embeddings) != 0 &&
 		!slices.ContainsFunc(profile.portable.Embeddings, func(binding document.EmbeddingBindingV1) bool {
 			return binding.InputKind != document.EmbeddingInputImage
 		}) {
@@ -1041,7 +1047,8 @@ func (service *Service) StartWithProgress(ctx context.Context, request StartRequ
 	principal, scope := service.principal, service.scope
 	processingJobID, renditionJobID, attachmentID, consentSetGrantID := "", "", "", ""
 	announced := Job{}
-	heldAtStart := slices.ContainsFunc(profile.portable.Embeddings, func(binding document.EmbeddingBindingV1) bool {
+	retained := node.CurrentVersionID != version.ID
+	heldAtStart := !retained && slices.ContainsFunc(profile.portable.Embeddings, func(binding document.EmbeddingBindingV1) bool {
 		return binding.Activation == document.EmbeddingRequired && service.embeddings.holds.held(service.embeddings.holds.credentialForBinding(binding), service.clock())
 	})
 	if onEnqueued != nil && heldAtStart {
@@ -1099,7 +1106,12 @@ func (service *Service) StartWithProgress(ctx context.Context, request StartRequ
 				ProfileFingerprint: profile.record.Fingerprint, ContentVersionID: version.ID})
 		}
 	}
-	embeddingJobIDs, err := service.runEmbeddings(ctx, version, profile, principal, scope, consentSetGrantID, embeddingProgress, request.runOptions)
+	embeddingJobIDs := []string{}
+	if retained {
+		err = nil // the plan has no embedding stage for a retained version
+	} else {
+		embeddingJobIDs, err = service.runEmbeddings(ctx, version, profile, principal, scope, consentSetGrantID, embeddingProgress, request.runOptions)
+	}
 	if processingJobID == "" && len(embeddingJobIDs) != 0 {
 		processingJobID = embeddingJobIDs[0]
 	}

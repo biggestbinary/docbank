@@ -39,6 +39,9 @@ fence names.
   version ID.
 - A fence may name only one version of each file. Two versions of the same file
   in one fence are a `validation` error.
+- Processing a retained version plans and starts like any other. The plan lists
+  no embedding stage and the job starts none, because embeddings serve current
+  versions only. The job publishes the rendition for that version.
 - Semantic retrieval still reads only current versions. A fence that names a
   retained version returns lexical matches for it, and a semantic or hybrid
   search finds no semantic matches for it, because the vector index holds
