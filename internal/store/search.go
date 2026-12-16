@@ -98,6 +98,32 @@ const currentRenditionChunkAuthoritySQL = `EXISTS (
 	 AND current_rb.evidence_checksum=eig.evidence_fingerprint
 )`
 
+// searchNodeFrom and searchNodeCols read a search population. An explicit
+// version fence names retained versions, so each version row joins its live
+// file regardless of the node's current head; unfenced scopes stay on the head.
+// searchNodeCols reports the version the row belongs to, which for an unfenced
+// scope is the current one.
+const fencedNodeFrom = `nodes AS n
+	JOIN content_versions AS cv ON cv.node_id = n.id`
+
+var searchNodeCols = strings.Replace(nodeCols, "COALESCE(n.current_version_id, '')", "COALESCE(cv.version_id, '')", 1)
+
+func searchNodeFrom(opts SearchOptions) string {
+	if len(opts.ContentVersionIDs) != 0 {
+		return fencedNodeFrom
+	}
+	return nodeFrom
+}
+
+// headJoin keeps a version-keyed join on the node's current head unless the
+// scope fences explicit versions.
+func headJoin(opts SearchOptions, cond string) string {
+	if len(opts.ContentVersionIDs) != 0 {
+		return ""
+	}
+	return " AND " + cond
+}
+
 // SearchExplainedLexicalCandidates prefers filenames unless contentFirst is set.
 // Content selection and evidence resolution share one lexical-generation read.
 func (s *Store) SearchExplainedLexicalCandidates(ctx context.Context, query string, limit int,
@@ -167,8 +193,8 @@ func (s *Store) searchExplainedLexicalCandidates(ctx context.Context, query stri
 		if err != nil {
 			return nil, false, err
 		}
-		nameQuery := sqlquery.Query{SQL: nameSearchPageSQL(names.SQL,
-			"AND n.kind='file' AND cv.version_id IS NOT NULL "+nameFilterSQL),
+		nameQuery := sqlquery.Query{SQL: nameSearchPageSQLFrom(names.SQL,
+			"AND n.kind='file' AND cv.version_id IS NOT NULL "+nameFilterSQL, opts),
 			Args: append(append(names.Args, filterArgs...), limit+1)}
 		if s.postgresSchema != "" {
 			nameQuery = names
@@ -207,17 +233,17 @@ func (s *Store) searchExplainedLexicalCandidates(ctx context.Context, query stri
 			return errors.New("selected media builds have no lexical generation")
 		}
 		args := []any{fq}
-		contentQuery := `SELECT ` + nodeCols + `,'' AS build_id,'' AS segment_id,
+		contentQuery := `SELECT ` + searchNodeCols + `,'' AS build_id,'' AS segment_id,
 			 snippet(content_fts,2,char(1),char(2),' … ',24) AS excerpt,'' AS locator_json,'' AS headings_json,'' AS provider_id,
 			 -content_fts.rank AS lexical_score
 			FROM content_fts CROSS JOIN content_versions matched_cv ON matched_cv.blob_hash=content_fts.blob_hash
-			CROSS JOIN nodes n ON n.id=matched_cv.node_id AND n.current_version_id=matched_cv.version_id
+			CROSS JOIN nodes n ON n.id=matched_cv.node_id` + headJoin(opts, "n.current_version_id=matched_cv.version_id") + `
 			CROSS JOIN content_versions cv ON cv.version_id=matched_cv.version_id
 			CROSS JOIN text_searchable_versions tsv ON tsv.version_id=matched_cv.version_id
 			WHERE content_fts MATCH ? AND n.trashed_at IS NULL ` + filterSQL + `
 			ORDER BY content_fts.rank,n.name,n.id,content_fts.rowid`
 		if generationID != "" {
-			contentQuery = selectedCTE + `SELECT ` + nodeCols + `,rendition_lexical_fts.build_id,
+			contentQuery = selectedCTE + `SELECT ` + searchNodeCols + `,rendition_lexical_fts.build_id,
 				 rendition_lexical_fts.segment_id,snippet(rendition_lexical_fts,2,char(1),char(2),' … ',24),
 				 ru.locator_json,ru.heading_path_json,coalesce(json_extract(rb.provider_receipt_json,'$.provider_id'),''),
 				 -rendition_lexical_fts.rank
@@ -233,7 +259,7 @@ func (s *Store) searchExplainedLexicalCandidates(ctx context.Context, query stri
 				JOIN rendition_heads rh ON rh.content_version_id=a.content_version_id
 				 AND rh.profile_fingerprint=a.profile_fingerprint AND rh.attachment_id=a.attachment_id
 				JOIN content_versions cv ON cv.version_id=a.content_version_id
-				JOIN nodes n ON n.id=cv.node_id AND n.current_version_id=cv.version_id
+				JOIN nodes n ON n.id=cv.node_id` + headJoin(opts, "n.current_version_id=cv.version_id") + `
 				WHERE rendition_lexical_fts MATCH ? AND gb.generation_id=?
 				 AND n.trashed_at IS NULL ` + renditionFilterSQL + `
 				ORDER BY rendition_lexical_fts.rank,n.name,n.id,
@@ -766,7 +792,7 @@ func searchCandidateRevalidationSQL(filterSQL, renditionEvidenceSQL string, opts
 		), live AS (
 			SELECT n.id AS node_id,cv.version_id,cv.blob_hash,n.name AS current_name
 			FROM identities JOIN nodes n ON n.id=identities.node_id
-			JOIN content_versions cv ON cv.node_id=n.id AND cv.version_id=n.current_version_id
+			JOIN content_versions cv ON cv.node_id=n.id` + headJoin(opts, "cv.version_id=n.current_version_id") + `
 			 AND cv.version_id=identities.version_id
 			WHERE n.kind='file' AND n.trashed_at IS NULL ` + filterSQL + `
 		), scoped AS (
@@ -1040,28 +1066,29 @@ func (s *Store) semanticANNRowsTx(ctx context.Context, tx metadataQuerier, profi
 
 // LiveSearchScopeExists reports whether normalized search filters match a live file.
 func (s *Store) LiveSearchScopeExists(ctx context.Context, opts SearchOptions) (bool, error) {
-	scopeSQL, args := liveSearchScopeSQL(searchFilterSQL(opts, s.postgresSchema != "", 0))
+	scopeSQL, args := liveSearchScopeSQL(opts, s.postgresSchema != "", 0)
 	var exists bool
 	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 `+scopeSQL+` LIMIT 1)`, args...).Scan(&exists)
 	return exists, err
 }
 
 func (s *Store) liveSearchScopeCount(ctx context.Context, q metadataQuerier, opts SearchOptions) (int, error) {
-	scopeSQL, args := liveSearchScopeSQL(searchFilterSQL(opts, s.postgresSchema != "", 0))
+	scopeSQL, args := liveSearchScopeSQL(opts, s.postgresSchema != "", 0)
 	var count int
 	err := q.QueryRowContext(ctx, `SELECT COUNT(*) `+scopeSQL, args...).Scan(&count)
 	return count, err
 }
 
-func liveSearchScopeSQL(filterSQL string, filterArgs []any) (string, []any) {
-	return `FROM ` + nodeFrom + `
+func liveSearchScopeSQL(opts SearchOptions, postgres bool, offset int) (string, []any) {
+	filterSQL, filterArgs := searchFilterSQL(opts, postgres, offset)
+	return `FROM ` + searchNodeFrom(opts) + `
 		WHERE n.kind='file' AND n.trashed_at IS NULL AND cv.version_id IS NOT NULL ` + filterSQL, filterArgs
 }
 
 // currentEmbeddingHeadsSQL keeps coverage and semantic retrieval on the same
 // current-source, binding and rendition authority.
-func currentEmbeddingHeadsSQL() string {
-	return `FROM ` + nodeFrom + `
+func currentEmbeddingHeadsSQL(from string) string {
+	return `FROM ` + from + `
 		JOIN embedding_heads eh ON eh.content_version_id=cv.version_id
 		JOIN embedding_sets es ON es.embedding_set_id=eh.embedding_set_id
 		 AND es.content_version_id=eh.content_version_id AND es.binding_id=eh.binding_id
@@ -1176,9 +1203,11 @@ func (s *Store) semanticSearchCoverageTx(ctx context.Context, tx metadataQuerier
 		return 0, 0, err
 	}
 	filterSQL, filterArgs := searchFilterSQL(opts, s.postgresSchema != "", 4)
+	// Semantic retrieval reads current versions only, so a retained version
+	// never counts as complete here even when it keeps a published embedding.
 	args := []any{profileFingerprint, bindingID, inputKind, vectorSpaceID}
 	args = append(args, filterArgs...)
-	err = tx.QueryRowContext(ctx, `SELECT COUNT(DISTINCT n.id) `+currentEmbeddingHeadsSQL()+`
+	err = tx.QueryRowContext(ctx, `SELECT COUNT(DISTINCT n.id) `+currentEmbeddingHeadsSQL(nodeFrom)+`
 		AND eh.profile_fingerprint=$1 AND eh.binding_id=$2 AND eh.input_kind=$3 AND eh.vector_space_id=$4 `+filterSQL,
 		args...).Scan(&complete)
 	return required, complete, err
@@ -3186,13 +3215,23 @@ func nameSearchCandidates(match string) (sqlquery.Query, error) {
 
 // nameSearchPageSQL appends each hit's raw lexical score to the node columns.
 func nameSearchPageSQL(names, filter string) string {
+	return nameSearchPageSQLFrom(names, filter, SearchOptions{})
+}
+
+// nameSearchPageSQLFrom pages name hits over the current head, or over the
+// fenced versions when the options carry an explicit source fence.
+func nameSearchPageSQLFrom(names, filter string, opts SearchOptions) string {
+	from, sameVersion := searchNodeFrom(opts), ""
+	if len(opts.ContentVersionIDs) != 0 {
+		sameVersion = ` AND cv.version_id=name_page.version_id`
+	}
 	// CROSS JOIN leads from name hits; paging first loads full metadata only for the selected hits.
 	return `WITH name_matches AS (` + names + `), name_page AS (
-		SELECT n.id,name_matches.score,n.name FROM name_matches CROSS JOIN ` + nodeFrom + `
+		SELECT n.id,name_matches.score,n.name,cv.version_id AS version_id FROM name_matches CROSS JOIN ` + from + `
 		WHERE name_matches.doc_key=n.id AND n.trashed_at IS NULL ` + filter + `
 		ORDER BY name_matches.score DESC,n.name,n.id LIMIT ?
-	) SELECT ` + nodeCols + `,name_page.score FROM name_page CROSS JOIN ` + nodeFrom + `
-		WHERE n.id=name_page.id
+	) SELECT ` + searchNodeCols + `,name_page.score FROM name_page CROSS JOIN ` + from + `
+		WHERE n.id=name_page.id` + sameVersion + `
 		ORDER BY name_page.score DESC,name_page.name,name_page.id`
 }
 
@@ -3247,7 +3286,7 @@ func (s *Store) SearchPageWithOptions(
 	nameArgs := names.Args
 	nameArgs = append(nameArgs, filterArgs...)
 	nameArgs = append(nameArgs, limit+1)
-	rows, err := s.db.QueryContext(ctx, nameSearchPageSQL(names.SQL, nameFilterSQL), nameArgs...)
+	rows, err := s.db.QueryContext(ctx, nameSearchPageSQLFrom(names.SQL, nameFilterSQL, opts), nameArgs...)
 	if err != nil {
 		return nil, false, fmt.Errorf("searching %q: %w", query, err)
 	}
@@ -3275,8 +3314,8 @@ func (s *Store) SearchPageWithOptions(
 			return err
 		}
 		// Over-fetch by the name set so overlap cannot conceal truncation.
-		cte, from, rank, contentArgs := contentSearchMatches(fq, generationID, nil)
-		contentQuery := `WITH ` + cte + ` SELECT ` + nodeCols + ` FROM ` + from + ` WHERE n.trashed_at IS NULL ` + filterSQL + ` ORDER BY ` + rank + `,n.name,n.id LIMIT ?`
+		cte, from, rank, contentArgs := contentSearchMatchesFor(opts, fq, generationID, nil)
+		contentQuery := `WITH ` + cte + ` SELECT ` + searchNodeCols + ` FROM ` + from + ` WHERE n.trashed_at IS NULL ` + filterSQL + ` ORDER BY ` + rank + `,n.name,n.id LIMIT ?`
 		contentArgs = append(contentArgs, filterArgs...)
 		contentArgs = append(contentArgs, remaining+len(nameHits)+1)
 		rows, err := queryer.QueryContext(ctx, contentQuery, contentArgs...)
@@ -3430,6 +3469,9 @@ func (s *Store) normalizeSearchOptionsWithQuerier(
 			}
 		}
 		opts.ContentVersionIDs = ids
+		if err := rejectRepeatedFenceNodes(ctx, queryer, ids, s.postgresSchema != ""); err != nil {
+			return SearchOptions{}, err
+		}
 	}
 	if opts.TagID != "" {
 		if err := validateUUIDv4(opts.TagID); err != nil {
@@ -3495,6 +3537,11 @@ func (s *Store) searchFilterPage(
 	ctx context.Context, limit int, opts SearchOptions,
 ) ([]SearchHit, bool, error) {
 	filterSQL, args := searchFilterSQL(opts, s.postgresSchema != "", 0)
+	from, sameVersion := searchNodeFrom(opts), ""
+	if len(opts.ContentVersionIDs) != 0 {
+		// A fence may name a retained version, so the page carries its version.
+		sameVersion = " AND cv.version_id = page.version_id"
+	}
 	args = append(args, limit+1)
 	limitParameter := "?"
 	if s.postgresSchema != "" {
@@ -3502,8 +3549,8 @@ func (s *Store) searchFilterPage(
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		WITH RECURSIVE page AS (
-			SELECT n.id, n.parent_id, n.name, n.modified_at
-			FROM `+nodeFrom+`
+			SELECT n.id, n.parent_id, n.name, n.modified_at, cv.version_id AS version_id
+			FROM `+from+`
 			WHERE n.trashed_at IS NULL AND n.parent_id IS NOT NULL
 			  `+filterSQL+`
 			ORDER BY n.modified_at DESC, n.name, n.id
@@ -3515,9 +3562,9 @@ func (s *Store) searchFilterPage(
 			       CASE WHEN n.name = '' THEN '/' || a.path ELSE n.name || '/' || a.path END
 			FROM nodes n JOIN ancestry a ON n.id = a.parent_id
 		)
-		SELECT `+nodeCols+`, paths.path
-		FROM `+nodeFrom+`
-		JOIN page ON page.id = n.id
+		SELECT `+searchNodeCols+`, paths.path
+		FROM `+from+`
+		JOIN page ON page.id = n.id`+sameVersion+`
 		JOIN ancestry paths ON paths.node_id = n.id AND paths.parent_id IS NULL
 		ORDER BY page.modified_at DESC, page.name, page.id`, args...)
 	if err != nil {
@@ -3791,14 +3838,18 @@ func contentSearchSource(match, generation string, profile *string, join string)
 
 // contentSearchMatches shares retained-text ranking and publication bindings with Photos.
 func contentSearchMatches(match, generation string, profile *string) (cte, from, rank string, args []any) {
+	return contentSearchMatchesFor(SearchOptions{}, match, generation, profile)
+}
+
+func contentSearchMatchesFor(opts SearchOptions, match, generation string, profile *string) (cte, from, rank string, args []any) {
 	source, where, args := contentSearchSource(match, generation, profile, "JOIN")
 	if generation == "" {
 		return `matched_blobs AS (SELECT blob_hash,MIN(rank) best_rank FROM ` + source + ` WHERE ` + where + ` GROUP BY blob_hash)`,
-			`matched_blobs mb CROSS JOIN content_versions cv ON cv.blob_hash=mb.blob_hash CROSS JOIN nodes n ON n.id=cv.node_id AND n.current_version_id=cv.version_id JOIN text_searchable_versions tsv ON tsv.version_id=cv.version_id`, `mb.best_rank`, args
+			`matched_blobs mb CROSS JOIN content_versions cv ON cv.blob_hash=mb.blob_hash CROSS JOIN nodes n ON n.id=cv.node_id` + headJoin(opts, "n.current_version_id=cv.version_id") + ` JOIN text_searchable_versions tsv ON tsv.version_id=cv.version_id`, `mb.best_rank`, args
 	}
 	return `matched_versions AS (SELECT a.content_version_id version_id,MIN(rendition_lexical_fts.rank) best_rank FROM ` + source + `
   WHERE ` + where + ` GROUP BY a.content_version_id)`,
-		`matched_versions mv CROSS JOIN content_versions cv ON cv.version_id=mv.version_id CROSS JOIN nodes n ON n.id=cv.node_id AND n.current_version_id=cv.version_id`, `mv.best_rank`, args
+		`matched_versions mv CROSS JOIN content_versions cv ON cv.version_id=mv.version_id CROSS JOIN nodes n ON n.id=cv.node_id` + headJoin(opts, "n.current_version_id=cv.version_id"), `mv.best_rank`, args
 }
 
 type contentHitKey struct {
@@ -3941,4 +3992,24 @@ func photoSearchCandidates(namesMatch, textMatch, generation string, profile *st
 	result.SQL += ` UNION ALL SELECT node_id,1 tier,score FROM (WITH ` + cte + ` SELECT n.id node_id,-` + rank + ` score FROM ` + from + `)`
 	result.Args = append(result.Args, args...)
 	return result
+}
+
+// rejectRepeatedFenceNodes keeps retrieval fusion at one result per file: a
+// fence may name a retained version, but never two versions of one node.
+func rejectRepeatedFenceNodes(ctx context.Context, queryer rowQuerier, ids []string, postgres bool) error {
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	var repeated bool
+	err = queryer.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM content_versions cv
+		WHERE cv.version_id IN (SELECT value FROM `+(metadataJSONDialect{postgres}).arrayValues("$1")+`)
+		GROUP BY cv.node_id HAVING COUNT(*)>1)`, string(encoded)).Scan(&repeated)
+	if err != nil {
+		return fmt.Errorf("checking search source fence: %w", err)
+	}
+	if repeated {
+		return fmt.Errorf("%w: a fence names at most one version of a file", ErrInvalidProcessingSourceFence)
+	}
+	return nil
 }

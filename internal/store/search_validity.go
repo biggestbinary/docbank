@@ -32,7 +32,7 @@ func (s *Store) SearchResultValidity(ctx context.Context, scope SearchOptions, n
 		return nil, err
 	}
 	postgres := s.postgresSchema != ""
-	scopeSQL, args := liveSearchScopeSQL(searchFilterSQL(scope, postgres, 1))
+	scopeSQL, args := liveSearchScopeSQL(scope, postgres, 1)
 	// Inline scope probes so an all-live request reads candidates and direct
 	// successors rather than materializing every live file.
 	query := `WITH requested AS (SELECT value FROM ` + metadataJSONDialect{postgres: postgres}.arrayValues("$1") + `), eligible AS NOT MATERIALIZED (SELECT n.id ` + scopeSQL + `)

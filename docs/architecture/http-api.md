@@ -186,7 +186,7 @@ through `docbank openapi`, or at `GET /openapi.json`, `/openapi.yaml`, and
 | `POST /processing/jobs` · `GET /processing/jobs/{id}` | run a reviewed plan with streamed job identity / read aggregate status | Implemented |
 | `POST /processing/consent/grants` · `POST /processing/consent/revocations` | grant reviewed profile consent / revoke this operator's processing consent | Implemented |
 | `GET /renditions/{attachment_id}` · `POST /renditions/select` | stream retained sanitized Markdown by attachment or source selector | Implemented |
-| `POST /evidence/windows` | read bounded text from an exact current/live file and active rendition | Implemented |
+| `POST /evidence/windows` | read bounded text from an exact retained version of a live file and its active rendition | Implemented |
 | `POST /text-citations/resolve` | reopen an exact quote from retained rendition text | Implemented |
 | `POST /text-citations/outline` | read headings and whole-section bounds from retained text | Implemented |
 | `POST /text-citations/section` | read an exact page of a retained text section | Implemented |
@@ -1050,7 +1050,7 @@ to `semantic` and `hybrid` requests, on cosine or dot-product vector spaces.
 Hybrid keeps its lexical matches. Any other mode, a non-finite value, or an L2
 vector space returns `422 validation`. `POST /search/validate` accepts the
 same option. The CLI flag is `--min-similarity`, and the MCP argument is
-`min_similarity`. This contract uses daemon protocol revision 144.
+`min_similarity`. This contract uses daemon protocol revision 146.
 
 To prefer retained content matches, including transcripts, over filename-only
 matches, set optional `content_first: true`. Selection applies the source fence

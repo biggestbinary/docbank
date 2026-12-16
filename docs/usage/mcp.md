@@ -454,7 +454,7 @@ file without a 4,096-file cap. Filters can select a tag UUID, a MIME type of at
 most 255 characters, an absolute folder `under_path` of at most 16,384 UTF-8
 bytes or a positive ancestor `under_node_id`, and RFC 3339 `modified_since` or
 `modified_before` bounds of at most 64 characters each. Explicit version lists
-resolve to an exact source fence of up to 4,096 current, live versions.
+resolve to an exact source fence of up to 4,096 retained versions of live files.
 `under_path` also scopes `answer_question` and `find_conflicts`, and the daemon
 resolves it with the same Unicode normalization and case-exact lookup as
 document paths. Passing a file returns `not_dir`, passing a missing or trashed

@@ -811,7 +811,7 @@ func (service *Service) Profiles() []ProfileSummary {
 // source, and its inspection reads every byte, so it can outlast an ordinary
 // request deadline. Unresolvable selectors report false; Plan reports their error.
 func (service *Service) PlanStreamsLargeSource(ctx context.Context, selector Selector) bool {
-	node, version, profile, err := service.resolve(ctx, selector)
+	node, version, profile, err := service.resolveRetained(ctx, selector)
 	if err != nil || profile.portable.Rendition == nil {
 		return false
 	}
@@ -820,7 +820,7 @@ func (service *Service) PlanStreamsLargeSource(ctx context.Context, selector Sel
 }
 
 func (service *Service) Plan(ctx context.Context, selector Selector) (Plan, error) {
-	node, version, profile, err := service.resolve(ctx, selector)
+	node, version, profile, err := service.resolveRetained(ctx, selector)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -872,9 +872,15 @@ func (service *Service) Plan(ctx context.Context, selector Selector) (Plan, erro
 func (service *Service) planForSource(ctx context.Context, selector Selector, node store.Node,
 	version store.ContentVersion, profile configuredProfile,
 ) (Plan, error) {
+	// Embeddings and semantic retrieval read current versions only, so a plan
+	// for a retained version has no embedding stage and Start runs none.
+	embeddings := profile.portable.Embeddings
+	if node.CurrentVersionID != version.ID {
+		embeddings = nil
+	}
 	plan := Plan{VaultUID: service.catalog.VaultID(), Selector: selector,
 		ProfileFingerprint: profile.record.Fingerprint, ConsentRequired: true,
-		Estimate:          Estimate{SourceBytes: version.Size, VectorSpaces: len(profile.portable.Embeddings), Scope: photoDiscoveryScope(profile)},
+		Estimate:          Estimate{SourceBytes: version.Size, VectorSpaces: len(embeddings), Scope: photoDiscoveryScope(profile)},
 		BackupConsequence: "retained derivatives are included in catalog-authorized backups"}
 	if profile.portable.Rendition != nil {
 		hop := FlowHop{Capability: "rendition",
@@ -921,7 +927,7 @@ func (service *Service) planForSource(ctx context.Context, selector Selector, no
 		}
 	}
 	hasAutomaticVideo := false
-	for _, binding := range profile.portable.Embeddings {
+	for _, binding := range embeddings {
 		disclosure := profile.embedDisclosures[binding.Name]
 		plan.Flow = append(plan.Flow, FlowHop{Capability: "embedding", ProviderID: binding.Descriptor.ID,
 			TrustBoundary: binding.TrustBoundary, InputClasses: []string{string(binding.InputKind)},
@@ -982,7 +988,7 @@ func (service *Service) StartWithProgress(ctx context.Context, request StartRequ
 	defer finish()
 	ctx = context.WithValue(ctx, processingRunActivityKey{}, true)
 
-	node, version, profile, err := service.resolve(ctx, request.Selector)
+	node, version, profile, err := service.resolveRetained(ctx, request.Selector)
 	if err != nil {
 		return Job{}, err
 	}
@@ -1015,7 +1021,7 @@ func (service *Service) StartWithProgress(ctx context.Context, request StartRequ
 			return Job{}, fmt.Errorf("%w: %s", ErrSourceIneligible, capability.Reason)
 		}
 	}
-	if profile.portable.Rendition == nil && len(profile.portable.Embeddings) != 0 &&
+	if node.CurrentVersionID == version.ID && profile.portable.Rendition == nil && len(profile.portable.Embeddings) != 0 &&
 		!slices.ContainsFunc(profile.portable.Embeddings, func(binding document.EmbeddingBindingV1) bool {
 			return binding.InputKind != document.EmbeddingInputImage
 		}) {
@@ -1042,7 +1048,8 @@ func (service *Service) StartWithProgress(ctx context.Context, request StartRequ
 	principal, scope := service.principal, service.scope
 	processingJobID, renditionJobID, attachmentID, consentSetGrantID := "", "", "", ""
 	announced := Job{}
-	heldAtStart := slices.ContainsFunc(profile.portable.Embeddings, func(binding document.EmbeddingBindingV1) bool {
+	retained := node.CurrentVersionID != version.ID
+	heldAtStart := !retained && slices.ContainsFunc(profile.portable.Embeddings, func(binding document.EmbeddingBindingV1) bool {
 		return binding.Activation == document.EmbeddingRequired && service.embeddings.holds.held(service.embeddings.holds.credentialForBinding(binding), service.clock())
 	})
 	if onEnqueued != nil && heldAtStart {
@@ -1100,7 +1107,12 @@ func (service *Service) StartWithProgress(ctx context.Context, request StartRequ
 				ProfileFingerprint: profile.record.Fingerprint, ContentVersionID: version.ID})
 		}
 	}
-	embeddingJobIDs, err := service.runEmbeddings(ctx, version, profile, principal, scope, consentSetGrantID, embeddingProgress, request.runOptions)
+	embeddingJobIDs := []string{}
+	if retained {
+		err = nil // the plan has no embedding stage for a retained version
+	} else {
+		embeddingJobIDs, err = service.runEmbeddings(ctx, version, profile, principal, scope, consentSetGrantID, embeddingProgress, request.runOptions)
+	}
 	if processingJobID == "" && len(embeddingJobIDs) != 0 {
 		processingJobID = embeddingJobIDs[0]
 	}
@@ -1153,7 +1165,7 @@ func processingConsentBoundaryError(err error) error {
 }
 
 func (service *Service) GrantConsent(ctx context.Context, request ConsentGrantRequest) (ConsentGrant, error) {
-	node, version, profile, err := service.resolve(ctx, request.Selector)
+	node, version, profile, err := service.resolveRetained(ctx, request.Selector)
 	if err != nil {
 		return ConsentGrant{}, err
 	}
@@ -1718,7 +1730,7 @@ func aggregateStatus(jobID string, rendition *store.RenditionJob,
 }
 
 func (service *Service) Rendition(ctx context.Context, selector Selector, limit int64) (Rendition, error) {
-	node, _, profile, err := service.resolve(ctx, selector)
+	node, _, profile, err := service.resolveRetained(ctx, selector)
 	if err != nil {
 		return Rendition{}, err
 	}
@@ -2573,6 +2585,19 @@ func (service *Service) profileFence(name string, fence SourceFence) (configured
 }
 
 func (service *Service) resolve(ctx context.Context, selector Selector) (store.Node, store.ContentVersion, configuredProfile, error) {
+	node, version, profile, err := service.resolveRetained(ctx, selector)
+	if err != nil {
+		return store.Node{}, store.ContentVersion{}, configuredProfile{}, err
+	}
+	if node.CurrentVersionID != version.ID {
+		return store.Node{}, store.ContentVersion{}, configuredProfile{}, store.ErrNotFound
+	}
+	return node, version, profile, nil
+}
+
+// resolveRetained accepts any retained version of a live file, so reviewed
+// text stays readable and plannable after a newer version arrives.
+func (service *Service) resolveRetained(ctx context.Context, selector Selector) (store.Node, store.ContentVersion, configuredProfile, error) {
 	profile, ok := service.profiles[selector.Profile]
 	if !ok || profile.hasFaces() {
 		return store.Node{}, store.ContentVersion{}, configuredProfile{}, ErrProfileNotConfigured
@@ -2588,7 +2613,7 @@ func (service *Service) resolve(ctx context.Context, selector Selector) (store.N
 	if err != nil {
 		return store.Node{}, store.ContentVersion{}, configuredProfile{}, err
 	}
-	if version.NodeID != node.ID || node.CurrentVersionID != version.ID || node.TrashedAt != nil {
+	if version.NodeID != node.ID || node.IsDir() || node.TrashedAt != nil {
 		return store.Node{}, store.ContentVersion{}, configuredProfile{}, store.ErrNotFound
 	}
 	return node, version, profile, nil

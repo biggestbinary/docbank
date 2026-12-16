@@ -197,11 +197,12 @@ func TestHybridSearchRevalidatesUnembeddedMatchesAfterQueryEmbedding(t *testing.
 					foundSemantic = true
 				}
 			}
-			assert.Equal(t, change == "ancestor moved" || indexedChange, foundChanging)
+			// A fenced retained version of a live file survives replacement.
+			assert.Equal(t, change == "ancestor moved" || change == "replaced" || indexedChange, foundChanging)
 			assert.True(t, foundKept, "unchanged unembedded lexical match must survive")
 			assert.Equal(t, change != "indexed renamed", foundSemantic,
 				"a tag edit keeps the both-lane match; a rename invalidates its name evidence")
-			assert.Equal(t, change != "ancestor moved" && change != "indexed tagged", result.report.Truncated)
+			assert.Equal(t, change != "ancestor moved" && change != "indexed tagged" && change != "replaced", result.report.Truncated)
 		})
 	}
 }

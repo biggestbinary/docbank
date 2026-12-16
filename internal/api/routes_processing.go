@@ -879,7 +879,7 @@ func fromProcessingError(err error) error {
 		{store.ErrVectorIndexUnavailable, http.StatusConflict, "index_unavailable", "The search index needs building."},
 		{store.ErrInvalidSupersession, http.StatusUnprocessableEntity, "invalid_supersession", "document validity input or authority is invalid"},
 		{store.ErrInvalidProcessingSourceFence, http.StatusUnprocessableEntity, "validation", "source fence request is invalid"},
-		{store.ErrProcessingSourceFenceStaleVersion, http.StatusConflict, "stale_version", "content version is not current and live"},
+		{store.ErrProcessingSourceFenceStaleVersion, http.StatusConflict, "stale_version", "content version is not retained on a live file"},
 		{store.ErrProcessingConsentRequired, http.StatusPreconditionRequired, "processing_consent_required", "processing consent is required"},
 		{store.ErrProcessingConsentExpired, http.StatusPreconditionFailed, "processing_consent_expired", "processing consent has expired"},
 		{store.ErrProcessingConsentRevoked, http.StatusPreconditionFailed, "processing_consent_revoked", "processing consent has been revoked"},

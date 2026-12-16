@@ -267,7 +267,12 @@ func newLocalTextMoveSetup(t *testing.T, source *Service, saved *string) *LocalT
 
 func newLocalTextBackfillFixture(tb testing.TB, renderer document.RenditionProvider, providers ...document.EmbeddingProvider) (publicationFixture, *LocalTextSetup) {
 	tb.Helper()
-	fixture := newPublicationFixture(tb)
+	return newLocalTextBackfillFixtureOn(tb, newPublicationFixture, renderer, providers...)
+}
+
+func newLocalTextBackfillFixtureOn(tb testing.TB, makeFixture publicationFixtureFactory, renderer document.RenditionProvider, providers ...document.EmbeddingProvider) (publicationFixture, *LocalTextSetup) {
+	tb.Helper()
+	fixture := makeFixture(tb)
 	stored := workerProcessingProfile(tb, renderer.Descriptor())
 	var portable, embeddings document.ProcessingProfileV1
 	require.NoError(tb, json.Unmarshal(stored.CanonicalProfile, &portable))
