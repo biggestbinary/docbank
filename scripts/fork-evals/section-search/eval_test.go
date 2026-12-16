@@ -353,6 +353,13 @@ func TestEval(t *testing.T) {
 				_, _, elapsed := l.search(q.text, sys.mode, sys.granularity)
 				latencies = append(latencies, float64(elapsed.Microseconds())/1000)
 			}
+			if os.Getenv("EVAL_DEBUG") != "" && sys.mode == "lexical" && sys.granularity == "section" && q.id == "body-0-0" {
+				for _, h := range rep.Results {
+					t.Logf("DBG %s %+v", h.Path, h.Locator)
+				}
+				_, raw, _ := d.HTTP(ctx, http.MethodPost, "/api/v1/search", map[string]any{"query": q.text, "mode": "lexical", "profile": profile, "limit": limit, "scope": map[string]any{"kind": "all_live"}, "granularity": "section"}, nil)
+				t.Logf("RAW %s", raw)
+			}
 			paths := make([]string, len(rep.Results))
 			for i, h := range rep.Results {
 				paths[i] = path.Base(h.Path)

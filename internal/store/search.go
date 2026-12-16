@@ -127,6 +127,26 @@ func headJoin(opts SearchOptions, cond string) string {
 	return " AND " + cond
 }
 
+// legacyShadowSQL hides, at section granularity, the plain-text build the
+// legacy migration publishes for a version whose real rendition is also in the
+// lexical generation. That build holds the same words with no sections, so it
+// would only add a second, unanchored result for the document. A version with
+// no other build keeps it as its fallback. It names the aliases of the
+// rendition content query: rb (build), a (attachment) and gb (generation).
+func legacyShadowSQL(opts SearchOptions, postgres bool) string {
+	if !opts.PerSection || len(opts.SelectedBuilds) != 0 {
+		return ""
+	}
+	legacy := storedStringSQL(postgres, "'"+legacyPlainTextProvider+"'")
+	return ` AND (rb.provider_operation_id<>` + legacy + ` OR NOT EXISTS (
+		SELECT 1 FROM rendition_heads rh2
+		JOIN rendition_attachments a2 ON a2.attachment_id=rh2.attachment_id
+		 AND a2.content_version_id=rh2.content_version_id AND a2.profile_fingerprint=rh2.profile_fingerprint
+		JOIN rendition_builds rb2 ON rb2.build_id=a2.build_id
+		JOIN rendition_lexical_generation_builds gb2 ON gb2.build_id=rb2.build_id AND gb2.generation_id=gb.generation_id
+		WHERE rh2.content_version_id=a.content_version_id AND rb2.provider_operation_id<>` + legacy + `))`
+}
+
 // SearchExplainedLexicalCandidates prefers filenames unless contentFirst is set.
 // Content selection and evidence resolution share one lexical-generation read.
 func (s *Store) SearchExplainedLexicalCandidates(ctx context.Context, query string, limit int,
@@ -264,7 +284,7 @@ func (s *Store) searchExplainedLexicalCandidates(ctx context.Context, query stri
 				JOIN content_versions cv ON cv.version_id=a.content_version_id
 				JOIN nodes n ON n.id=cv.node_id` + headJoin(opts, "n.current_version_id=cv.version_id") + `
 				WHERE rendition_lexical_fts MATCH ? AND gb.generation_id=?
-				 AND n.trashed_at IS NULL ` + renditionFilterSQL + `
+				 AND n.trashed_at IS NULL ` + renditionFilterSQL + legacyShadowSQL(opts, false) + `
 				ORDER BY rendition_lexical_fts.rank,n.name,n.id,
 				 rendition_lexical_fts.build_id,rendition_lexical_fts.segment_id`
 			args = slices.Concat(selectedArgs, []any{fq, generationID})
@@ -300,7 +320,10 @@ func (s *Store) searchExplainedLexicalCandidates(ctx context.Context, query stri
 				return err
 			}
 			candidate.Node, candidate.Match = node, SearchMatchContent
-			if _, duplicate := nameSeen[node.ID]; duplicate && !contentFirst && !opts.PerSection {
+			if _, duplicate := nameSeen[node.ID]; duplicate && !contentFirst &&
+				(!opts.PerSection || candidate.Locator.AnchorID == "") {
+				// A filename hit already stands for this document. At section
+				// granularity only content that names a section is a separate result.
 				continue
 			}
 			key := candidateKey{nodeID: node.ID}
@@ -369,7 +392,7 @@ func (s *Store) searchExplainedLexicalCandidates(ctx context.Context, query stri
 		content = content[:remaining]
 	}
 	if contentFirst {
-		result, namesTruncated := appendNameTail(content, nameHits, limit)
+		result, namesTruncated := appendNameTail(content, nameHits, limit, opts.PerSection)
 		return result, truncated || namesTruncated, nil
 	}
 	result := explainedNameCandidates(nameHits)
@@ -377,9 +400,14 @@ func (s *Store) searchExplainedLexicalCandidates(ctx context.Context, query stri
 	return result, truncated, nil
 }
 
-func appendNameTail(content []ExplainedLexicalCandidate, nameHits []SearchHit, limit int) ([]ExplainedLexicalCandidate, bool) {
+func appendNameTail(content []ExplainedLexicalCandidate, nameHits []SearchHit, limit int, perSection bool) ([]ExplainedLexicalCandidate, bool) {
 	selected := make(map[int64]struct{}, len(content))
 	for _, candidate := range content {
+		// A filename hit has no section, so at section granularity only
+		// content with no section stands for the same result.
+		if perSection && candidate.Locator.AnchorID != "" {
+			continue
+		}
 		selected[candidate.Node.ID] = struct{}{}
 	}
 	for _, candidate := range explainedNameCandidates(nameHits) {

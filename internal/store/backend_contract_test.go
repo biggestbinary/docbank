@@ -316,6 +316,27 @@ var backendSuites = []backendSuite{
 			t.Helper()
 			checkSearchSectionGranularity(t, newPostgresQueryStore)
 		}},
+		{"SectionSearchSuppressesLegacyShadow", func(t *testing.T) {
+			t.Helper()
+			checkSectionSearchSuppressesLegacyShadow(t, newTestStore)
+		}, func(t *testing.T) {
+			t.Helper()
+			checkSectionSearchSuppressesLegacyShadow(t, newPostgresQueryStore)
+		}},
+		{"SectionSearchKeepsLegacyFallback", func(t *testing.T) {
+			t.Helper()
+			checkSectionSearchKeepsLegacyFallback(t, newTestStore)
+		}, func(t *testing.T) {
+			t.Helper()
+			checkSectionSearchKeepsLegacyFallback(t, newPostgresQueryStore)
+		}},
+		{"SectionSearchFilenameAndUnanchoredContent", func(t *testing.T) {
+			t.Helper()
+			checkSectionSearchFilenameAndUnanchoredContent(t, newTestStore)
+		}, func(t *testing.T) {
+			t.Helper()
+			checkSectionSearchFilenameAndUnanchoredContent(t, newPostgresQueryStore)
+		}},
 	}},
 	{name: "semantic-results", postgres: "native operations", scope: "Current original/chunk/image candidate resolution, scoped coverage, evidence revalidation and similar-document grouping; excludes lexical queries and face capture.", scenarios: []backendScenario{
 		{"SemanticResultsUseCurrentDerivedEvidence", func(t *testing.T) {

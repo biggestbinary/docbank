@@ -110,3 +110,97 @@ func TestRenditionCatalogAcceptsSectionLocators(t *testing.T) {
 		})
 	}
 }
+
+// legacyShadowFixture publishes one version with a real sectioned rendition and,
+// under a second profile, the unsectioned plain-text build the legacy migration
+// leaves behind. Both hold the query word.
+func legacyShadowFixture(t *testing.T, s *Store, withReal bool) (versions []string, real RenditionBuildRecord) {
+	t.Helper()
+	versions = seedRenditionCatalogVersions(t, s)
+	realProfile := catalogProcessingProfile(t, false)
+	legacyProfile, err := legacyPlainTextProfile()
+	require.NoError(t, err)
+	legacy := legacyShadowBuild(t, s, legacyProfile, "synthetic mercury plain text of the whole guide")
+	require.NoError(t, s.StageRenditionBuild(t.Context(), legacy))
+	require.NoError(t, publishRenditionForTest(t, s, RenditionAttachmentRecord{ID: catalogAttachmentSecond, VaultID: s.VaultID(),
+		ContentVersionID: versions[0], BuildID: legacy.ID, Profile: legacyProfile, AttachedAt: embeddingCatalogTime},
+		embeddingCatalogTime, fakeHash("d2")))
+	if !withReal {
+		return versions, RenditionBuildRecord{}
+	}
+	real = sectionSearchBuild(s, realProfile)
+	require.NoError(t, s.StageRenditionBuild(t.Context(), real))
+	generation, err := s.StageLexicalGeneration(t.Context(), fakeHash("d3"))
+	require.NoError(t, err)
+	require.NoError(t, s.PublishRenditionAndLexicalHeads(t.Context(), RenditionAttachmentRecord{ID: catalogAttachmentFirst,
+		VaultID: s.VaultID(), ContentVersionID: versions[0], BuildID: real.ID, Profile: realProfile, AttachedAt: embeddingCatalogTime},
+		RenditionHeadRecord{ContentVersionID: versions[0], ProcessingProfileFingerprint: realProfile.Fingerprint,
+			AttachmentID: catalogAttachmentFirst, PublishedAt: embeddingCatalogTime}, generation.ID))
+	return versions, real
+}
+
+func checkSectionSearchSuppressesLegacyShadow(t *testing.T, open func(*testing.T) *Store) {
+	t.Helper()
+	t.Parallel()
+	s := open(t)
+	_, _ = legacyShadowFixture(t, s, true)
+	for _, contentFirst := range []bool{false, true} {
+		hits, _, err := s.SearchExplainedLexicalCandidates(t.Context(), "mercury", 10, SearchOptions{PerSection: true}, contentFirst)
+		require.NoError(t, err)
+		require.Len(t, hits, 2, "only the two real sections match; the legacy plain-text build is a shadow of them")
+		for _, hit := range hits {
+			require.NotEmpty(t, hit.Locator.AnchorID, "every section result names its section")
+			require.NotEqual(t, "legacy:0", hit.SegmentID)
+		}
+	}
+	// Document granularity still reads every build, as before.
+	hits, _, err := s.SearchExplainedLexicalCandidates(t.Context(), "mercury", 10, SearchOptions{}, true)
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+}
+
+func checkSectionSearchKeepsLegacyFallback(t *testing.T, open func(*testing.T) *Store) {
+	t.Helper()
+	t.Parallel()
+	s := open(t)
+	_, _ = legacyShadowFixture(t, s, false)
+	hits, _, err := s.SearchExplainedLexicalCandidates(t.Context(), "mercury", 10, SearchOptions{PerSection: true}, true)
+	require.NoError(t, err)
+	require.Len(t, hits, 1, "a version with no real rendition keeps its plain-text hit as the fallback")
+	require.Empty(t, hits[0].Locator.AnchorID)
+}
+
+func checkSectionSearchFilenameAndUnanchoredContent(t *testing.T, open func(*testing.T) *Store) {
+	t.Helper()
+	t.Parallel()
+	s := open(t)
+	_, _ = legacyShadowFixture(t, s, false)
+	// The file name matches too ("synthetic-source-a.pdf"), and so does the
+	// legacy text once the query is the shared word.
+	for _, contentFirst := range []bool{false, true} {
+		hits, _, err := s.SearchExplainedLexicalCandidates(t.Context(), "synthetic", 10, SearchOptions{PerSection: true}, contentFirst)
+		require.NoError(t, err)
+		seen := map[string]int{}
+		for _, hit := range hits {
+			seen[fmt.Sprintf("%d/%s", hit.Node.ID, hit.Locator.AnchorID)]++
+		}
+		for identity, count := range seen {
+			require.Equal(t, 1, count, "contentFirst=%v: %s appears once", contentFirst, identity)
+		}
+	}
+}
+
+// legacyShadowBuild is the plain-text build the legacy migration publishes for
+// a version, with the text as one unsectioned segment.
+func legacyShadowBuild(t *testing.T, s *Store, profile ProcessingProfileRecord, text string) RenditionBuildRecord {
+	t.Helper()
+	build := lexicalSearchBuild(s, profile, fakeHash("1e"), text)
+	policy := legacyPlainTextCapturedPolicy
+	build.CapturedArtifactPolicy = append(policy[:0:0], policy...)
+	build.CapturedArtifactPolicyFingerprint = testSHA256(policy)
+	build.ProviderOperationID = legacyPlainTextProvider
+	build.Artifacts, build.DeclaredArtifactCount = nil, 0
+	build.Units[0].Locator = document.EvidenceLocatorV1{Kind: document.EvidenceLocatorGeneric, IndexOrigin: document.EvidenceIndexOriginNone}
+	build.Units[0].HeadingPath = []string{}
+	return build
+}
