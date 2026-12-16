@@ -325,3 +325,63 @@ func TestPlaceTextCitationInSection(t *testing.T) {
 	require.Equal(t, 6, result.LineEnd)
 	require.Equal(t, index.sections[2].ContentSHA256, result.ContentSHA256)
 }
+
+func placeAt(t *testing.T, source, quote string, extraStart, extraEnd int) document.ResolvedTextCitation {
+	t.Helper()
+	index := sectionIndex(t, source)
+	start := utf8.RuneCountInString(source[:strings.Index(source, quote)]) + extraStart
+	result := document.ResolvedTextCitation{Citation: document.TextCitation{
+		Start: start, End: start + utf8.RuneCountInString(quote) + extraEnd}}
+	index.place([]byte(source), &result)
+	return result
+}
+
+func TestPlaceTextCitationInEnvelope(t *testing.T) {
+	t.Parallel()
+	envelope := "---\ndocbank:\n  contract: \"docbank-sanitized-markdown/v1\"\n---\n"
+	source := envelope + "first line\nsecond line\n\n# Top\nbody\n"
+	envelopeChars := utf8.RuneCountInString(envelope)
+	// Wholly inside the envelope: metadata, so nothing is placed.
+	metadata := placeAt(t, source, "contract", 0, 0)
+	require.Empty(t, metadata.AnchorID)
+	require.Empty(t, metadata.ContentSHA256)
+	require.Zero(t, metadata.LineStart)
+	require.Zero(t, metadata.LineEnd)
+	// Starting in the envelope and ending in the body: placed from the first
+	// character of the body.
+	spanning := document.ResolvedTextCitation{Citation: document.TextCitation{
+		Start: envelopeChars - 8, End: envelopeChars + utf8.RuneCountInString("first line\nsecond")}}
+	sectionIndex(t, source).place([]byte(source), &spanning)
+	require.Equal(t, "line-1", spanning.AnchorID)
+	require.Equal(t, 1, spanning.LineStart)
+	require.Equal(t, 2, spanning.LineEnd)
+	require.Len(t, spanning.ContentSHA256, 64)
+	// The same quotation, wholly in the body, is placed identically.
+	body := placeAt(t, source, "first line\nsecond", 0, 0)
+	require.Equal(t, body.AnchorID, spanning.AnchorID)
+	require.Equal(t, body.LineStart, spanning.LineStart)
+	require.Equal(t, body.LineEnd, spanning.LineEnd)
+}
+
+func TestPlaceTextCitationInPagedRendition(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile("../../document/testdata/anchors/golden-v1/paged-preamble.md")
+	require.NoError(t, err)
+	source := string(data)
+	// A page before the first heading is cited by its page number.
+	cover := placeAt(t, source, "Cover page", 0, 0)
+	require.Equal(t, "page-1", cover.AnchorID)
+	require.Equal(t, 1, cover.LineStart)
+	// A heading section keeps its heading anchor, including a headingless page
+	// that follows the heading.
+	chapter := placeAt(t, source, "Continues the chapter", 0, 0)
+	require.Equal(t, "chapter", chapter.AnchorID)
+	// Text with no envelope (or no page navigation) falls back to the line.
+	plain := placeAt(t, "no heading\nhere\n", "here", 0, 0)
+	require.Equal(t, "line-2", plain.AnchorID)
+	headingless, err := os.ReadFile("../../document/testdata/anchors/golden-v1/paged-headingless.md")
+	require.NoError(t, err)
+	for quote, anchor := range map[string]string{"Second page": "page-2", "Third page": "page-3", "First page": "page-1"} {
+		require.Equal(t, anchor, placeAt(t, string(headingless), quote, 0, 0).AnchorID, quote)
+	}
+}

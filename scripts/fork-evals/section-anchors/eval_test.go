@@ -82,6 +82,8 @@ func corpus() []document {
 	}
 	docs = append(docs, document{"handbook.md", handbook.String()})
 	docs = append(docs, document{"preamble.md", paragraph(2) + "\n\n" + paragraph(4) + "\n\n# First\n\n" + paragraph(6) + "\n\n# Second\n\n" + paragraph(8) + "\n"})
+	// Setext H2 sections whose only content is the underline must keep it.
+	docs = append(docs, document{"setext-empty.md", "Overview\n---\n\n## Next\n\n" + paragraph(14) + "\n\nEmpty one\n---\n\n---\n\nEmpty two\n---\n"})
 	docs = append(docs, document{"setext.md", "Alpha title\n===========\n\n" + paragraph(9) + "\n\nBeta sub\n--------\n\n" + paragraph(10) + "\n"})
 	docs = append(docs, document{"code.md", "# Real\n\n" + paragraph(1) + "\n\n```\n# not a heading\n```\n\n- # not a heading\n\n## Child\n\n" + paragraph(3) + "\n"})
 	docs = append(docs, document{"plain.md", paragraph(12) + "\n" + paragraph(13) + "\n" + paragraph(14) + "\n"})
@@ -254,13 +256,22 @@ func lineText(markdown []rune, start, end int) string {
 	return strings.Join(lines[start-1:end], "\n")
 }
 
+// trimmed is the expected side of a line-span check: trailing whitespace goes,
+// and so does a "---" unit separator, which stands on a line of its own after a
+// blank line. A "---" straight under a text line is a Setext underline and
+// stays. It is written out here and does not call the code under test.
 func trimmed(text string) string {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
-	text = strings.TrimRight(text, " \t\r\n")
-	for strings.HasSuffix(text, "\n---") || text == "---" {
-		text = strings.TrimRight(strings.TrimSuffix(text, "---"), " \t\r\n")
+	for {
+		text = strings.TrimRight(text, " \t\r\n")
+		if text == "---" {
+			return ""
+		}
+		if !strings.HasSuffix(text, "\n\n---") {
+			return text
+		}
+		text = strings.TrimSuffix(text, "---")
 	}
-	return text
 }
 
 func anchors(doc *imported) map[string]section {
