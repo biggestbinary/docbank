@@ -147,14 +147,15 @@ provider, err := pdftext.New(pdftext.Profile{
 `Renderer` is any `pdftext.PageRenderer`; `*pagerender.Runtime` implements it
 with `RenderPages`, which renders chosen one-based page numbers at 300 DPI. The
 processor must implement `ocr.LocalProcessor`. `LocalOnly` says that every
-request stays on the local host, `PolicyFingerprint` covers the settings that
-change its output, and `InternalRetries` must be zero so the page budget below
-is exact. Build the GLM-OCR client with
-`glmocr.NewClient(policy, glmocr.ClientConfig{DisableRetries: true})`.
+request stays on the local host, and `PolicyFingerprint` covers the settings
+that change its output. Build the GLM-OCR client with
+`glmocr.NewClient(policy, glmocr.ClientConfig{MaxRetries: glmocr.SingleAttempt})`
+so each call is one request and the page budget below is exact; docbank does
+not check a processor's own retries.
 `glmocr.NewPolicy` rejects any endpoint that is not an explicit loopback HTTP
 URL, and the client reports `LocalOnly` only when it built its own loopback-only
 transport; a client given its own `HTTPClient` is refused. `pdftext.New` rejects
-a processor that is not local-only or retries on its own. The renderer, the
+a processor that is not local-only. The renderer, the
 processor identity and policy, DPI, page timeout, retry delay, and attempt count
 become part of the provider's policy fingerprint, so changing any of them
 creates a new rendition identity.
@@ -263,7 +264,11 @@ the descriptor.
 
 The provider reads the archive in memory and never opens a network connection.
 It decodes base64 and quoted-printable parts and converts the declared
-character set to UTF-8. It keeps the visible text of each `text/html` part, with
+character set to UTF-8 once, for preflight inspection and extraction alike. A
+byte order mark wins, then the `Content-Type` charset; a `<meta charset>` in the
+page is ignored. An HTML part with an unknown or replacement charset, an odd-length
+UTF-16 body, or text that is not valid UTF-8 refuses the whole archive at
+inspection. It keeps the visible text of each `text/html` part, with
 the archive's root page first, and emits one `section` unit for each part named
 `part-<n>`. Scripts, styles, frames, forms, SVG, and other active elements add
 no text. Images add only their `alt` text.

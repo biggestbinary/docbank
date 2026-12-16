@@ -159,3 +159,30 @@ func TestInspectRefusesAnHTMLPartThatCannotBeDecoded(t *testing.T) {
 	assert.False(t, record.Eligible)
 	assert.Equal(t, media.CapabilityReasonMalformed, record.Reason)
 }
+
+func TestInspectCountsHTMLCharactersAfterCharsetDecoding(t *testing.T) {
+	text := "<p>" + strings.Repeat("a", 100) + "</p>"
+	var utf16 []byte
+	for _, r := range text {
+		utf16 = append(utf16, byte(r), 0)
+	}
+	data := syntheticArchive("Content-Type: text/html; charset=utf-16le\r\nContent-Transfer-Encoding: base64\r\n\r\n" +
+		base64.StdEncoding.EncodeToString(utf16))
+	record := inspectBytes(t, data, "pages.mht", "multipart/related", nil)
+	require.True(t, record.Eligible, record.Reason)
+	assert.Equal(t, int64(len([]rune(text))), record.Measurements.Characters)
+}
+
+func TestInspectRefusesHTMLThatTheRendererCouldNotDecode(t *testing.T) {
+	for name, part := range map[string]string{
+		"unknown charset":     "Content-Type: text/html; charset=x-synthetic-unknown\r\n\r\n<p>text</p>",
+		"invalid, no charset": "Content-Type: text/html\r\nContent-Transfer-Encoding: 8bit\r\n\r\n<p>\xc3\x28</p>",
+		"meta charset only":   "Content-Type: text/html\r\nContent-Transfer-Encoding: 8bit\r\n\r\n<meta charset=\"iso-8859-1\"><p>caf\xe9</p>",
+	} {
+		t.Run(name, func(t *testing.T) {
+			record := inspectBytes(t, syntheticArchive(part), "pages.mht", "multipart/related", nil)
+			assert.False(t, record.Eligible)
+			assert.Equal(t, media.CapabilityReasonMalformed, record.Reason)
+		})
+	}
+}

@@ -41,9 +41,6 @@ type LocalProcessor interface {
 	// PolicyFingerprint identifies every setting that changes the processor's
 	// output, beyond the model identity (bounds, normalization, endpoint).
 	PolicyFingerprint() string
-	// InternalRetries is how many times one Process call retries on its own.
-	// Callers that own the retry budget require zero.
-	InternalRetries() int
 }
 
 // Source describes one authoritative document stream. NewSource validates the

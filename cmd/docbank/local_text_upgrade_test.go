@@ -66,7 +66,7 @@ func (v *upgradeVault) builtin(cfg config.Config, model string) *processing.Serv
 	require.NoError(v.t, err)
 	bundle, err := configureEmbeddingRuntimeBundle(candidate)
 	require.NoError(v.t, err)
-	profiles, err := executableProcessingProfiles(candidate, bundle)
+	profiles, err := executableProcessingProfiles(candidate, bundle, nil)
 	require.NoError(v.t, err)
 	return v.service(profiles)
 }
@@ -77,7 +77,7 @@ func (v *upgradeVault) server(cfg config.Config, target processing.LocalTextTarg
 	require.NoError(v.t, err)
 	bundle, err := configureEmbeddingRuntimeBundle(candidate)
 	require.NoError(v.t, err)
-	profiles, err := executableProcessingProfiles(candidate, bundle)
+	profiles, err := executableProcessingProfiles(candidate, bundle, nil)
 	require.NoError(v.t, err)
 	return v.service(profiles)
 }

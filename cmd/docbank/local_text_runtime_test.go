@@ -361,7 +361,7 @@ func TestLocalTextBackfillHoldsDaemonUntilDrained(t *testing.T) {
 				require.NoError(t, err)
 				bundle, err := configureEmbeddingRuntimeBundle(cfg)
 				require.NoError(t, err)
-				profiles, err := executableProcessingProfiles(cfg, bundle)
+				profiles, err := executableProcessingProfiles(cfg, bundle, nil)
 				require.NoError(t, err)
 				service, err := processing.NewService(t.Context(), processing.ServiceConfig{Catalog: catalog, Blobs: blobs, Gate: api.NewOperationGate(), Profiles: profiles, Principal: "daemon:operator", Scope: "document-processing", SpoolDirectory: layout.BlobTmpDir()})
 				require.NoError(t, err)
@@ -626,14 +626,14 @@ func TestLocalTextStatusProvider(t *testing.T) {
 			}
 			bundle, err := configureEmbeddingRuntimeBundle(cfg)
 			require.NoError(t, err)
-			profiles, err := executableProcessingProfiles(cfg, bundle)
+			profiles, err := executableProcessingProfiles(cfg, bundle, nil)
 			require.NoError(t, err)
 			if tc.moveFirst {
 				candidate, err := localTextCandidate(cfg, "local", "archive", "")
 				require.NoError(t, err)
 				selectedBundle, err := configureEmbeddingRuntimeBundle(candidate)
 				require.NoError(t, err)
-				selectedProfiles, err := executableProcessingProfiles(candidate, selectedBundle)
+				selectedProfiles, err := executableProcessingProfiles(candidate, selectedBundle, nil)
 				require.NoError(t, err)
 				_, err = projectLocalTextProfile(cfg, profiles, candidate, "archive", selectedProfiles["archive"])
 				require.NoError(t, err)
@@ -816,7 +816,7 @@ func TestInheritedLocalText(t *testing.T) {
 	cfg := localTextSourceConfig(t, "http://127.0.0.1:12345", "synthetic-revision", "prefix-free", "DOCBANK_TEST_STATUS_KEY")
 	bundle, err := configureEmbeddingRuntimeBundle(cfg)
 	require.NoError(t, err)
-	profiles, err := executableProcessingProfiles(cfg, bundle)
+	profiles, err := executableProcessingProfiles(cfg, bundle, nil)
 	require.NoError(t, err)
 	require.NoError(t, embedlocal.RecordChoice())
 	choice, err = inheritedLocalText(profiles)
@@ -966,7 +966,7 @@ func TestLocalTextSavedNomicGraniteBuild(t *testing.T) {
 	require.NoError(t, err)
 	bundle, err := configureEmbeddingRuntimeBundle(cfg)
 	require.NoError(t, err)
-	configured, err := executableProcessingProfiles(cfg, bundle)
+	configured, err := executableProcessingProfiles(cfg, bundle, nil)
 	require.NoError(t, err)
 	oldService, err := processing.NewService(t.Context(), processing.ServiceConfig{Catalog: catalog, Blobs: blobs, Gate: api.NewOperationGate(), Profiles: configured, Principal: "daemon:operator", Scope: "document-processing", SpoolDirectory: layout.BlobTmpDir()})
 	require.NoError(t, err)
@@ -1104,7 +1104,7 @@ func TestLocalTextStatusSavedApproval(t *testing.T) {
 			}
 			bundle, err := configureEmbeddingRuntimeBundle(cfg)
 			require.NoError(t, err)
-			profiles, err := executableProcessingProfiles(cfg, bundle)
+			profiles, err := executableProcessingProfiles(cfg, bundle, nil)
 			require.NoError(t, err)
 			gate := api.NewOperationGate()
 			makeService := func(p map[string]processing.ProfileConfig) (*processing.Service, error) {
@@ -1117,7 +1117,7 @@ func TestLocalTextStatusSavedApproval(t *testing.T) {
 			require.NoError(t, err)
 			candidateBundle, err := configureEmbeddingRuntimeBundle(candidateCfg)
 			require.NoError(t, err)
-			candidateProfiles, err := executableProcessingProfiles(candidateCfg, candidateBundle)
+			candidateProfiles, err := executableProcessingProfiles(candidateCfg, candidateBundle, nil)
 			require.NoError(t, err)
 			setup := &processing.LocalTextSetup{Service: service, Candidate: func(string, string) (*processing.Service, error) { return makeService(candidateProfiles) }, Startup: func(context.Context, bool, string) error { return nil }, Save: func(name, mode string) error {
 				return saveLocalText(layout.Root, config.LocalTextConfig{Profile: name, Server: mode})
@@ -1194,7 +1194,7 @@ func TestTrialLocalTextConsentTargets(t *testing.T) {
 	makeService := func(cfg config.Config) *processing.Service {
 		bundle, err := configureEmbeddingRuntimeBundle(cfg)
 		require.NoError(t, err)
-		profiles, err := executableProcessingProfiles(cfg, bundle)
+		profiles, err := executableProcessingProfiles(cfg, bundle, nil)
 		require.NoError(t, err)
 		service, err := processing.NewService(t.Context(), processing.ServiceConfig{Catalog: catalog, Blobs: blobs, Profiles: profiles, Gate: gate, Principal: "daemon:operator", Scope: "document-processing", SpoolDirectory: layout.BlobTmpDir()})
 		require.NoError(t, err)
@@ -1256,7 +1256,7 @@ func TestRunLocalTextPhase(t *testing.T) {
 			require.NoError(t, err)
 			bundle, err := configureEmbeddingRuntimeBundle(cfg)
 			require.NoError(t, err)
-			profiles, err := executableProcessingProfiles(cfg, bundle)
+			profiles, err := executableProcessingProfiles(cfg, bundle, nil)
 			require.NoError(t, err)
 			service, err := processing.NewService(t.Context(), processing.ServiceConfig{Catalog: catalog, Blobs: blobs, Profiles: profiles, Gate: api.NewOperationGate(), Principal: "daemon:operator", Scope: "document-processing", SpoolDirectory: layout.BlobTmpDir()})
 			require.NoError(t, err)
@@ -1425,7 +1425,7 @@ func TestLocalTextStatusQueryConsent(t *testing.T) {
 		cfg := localTextSourceConfig(t, "http://127.0.0.1:12345", "synthetic", "prefix-free", "DOCBANK_TEST_STATUS_KEY")
 		bundle, err := configureEmbeddingRuntimeBundle(cfg)
 		require.NoError(t, err)
-		profiles, err := executableProcessingProfiles(cfg, bundle)
+		profiles, err := executableProcessingProfiles(cfg, bundle, nil)
 		require.NoError(t, err)
 		approved := newService(profiles)
 		setup := &processing.LocalTextSetup{Service: approved, Selected: "archive", Startup: func(context.Context, bool, string) error { return nil }}
@@ -1439,7 +1439,7 @@ func TestLocalTextStatusQueryConsent(t *testing.T) {
 		recipe := cfg.ProcessingProfiles["archive"]
 		recipe.Reranking = &ranking
 		cfg.ProcessingProfiles["archive"] = recipe
-		profiles, err = executableProcessingProfiles(cfg, bundle)
+		profiles, err = executableProcessingProfiles(cfg, bundle, nil)
 		require.NoError(t, err)
 		service := newService(profiles)
 		defer service.Stop()
@@ -1460,7 +1460,7 @@ func TestLocalTextStatusQueryConsent(t *testing.T) {
 		cfg.ProcessingProfiles["archive"] = recipe
 		bundle, err := configureEmbeddingRuntimeBundle(cfg)
 		require.NoError(t, err)
-		profiles, err := executableProcessingProfiles(cfg, bundle)
+		profiles, err := executableProcessingProfiles(cfg, bundle, nil)
 		require.NoError(t, err)
 		service := newService(profiles)
 		defer service.Stop()

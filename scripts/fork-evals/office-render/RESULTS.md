@@ -189,3 +189,15 @@ Before = before, After = after.
 | synthetic.vsdx | first_error | render PDF source rejected: render PDF source format is invalid | - |
 | synthetic.vsdx | reason_office_provider | unbounded_media_family | eligible |
 | synthetic.xls | reason_office_provider | unbounded_media_family | eligible |
+
+## Refactor eval: one Office runtime built at startup
+
+`TestRefactorEval` (synthetic fixtures) run with this file copied into a checkout of `origin/main` (`e0b2972e`, before; its daemon and conversion code) and in the refactor branch (after), so both the daemon logs and the conversions come from the matching source, in the `docbank-lo-test` image (LibreOffice 26.2). Compare with `compare_refactor.py`; it exits 1 on any difference.
+
+| Measure | Before | After | Same |
+| --- | --- | --- | --- |
+| startup log (qualified) | `INFO office renderer qualified status=qualified` | same | yes |
+| startup log (unconfigured) | `WARN office renderer unavailable; Office rendition jobs will retry status=unconfigured` | same | yes |
+| conversions (pages + text digest) | 11 fixtures (1 error) | 11 fixtures (1 error) | yes |
+
+The one error is `.vsd` (`sandbox child failed`) on both sides: that image lacks Visio support. It is identical, so it does not affect the comparison.

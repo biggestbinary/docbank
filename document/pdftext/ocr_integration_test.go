@@ -81,7 +81,7 @@ func TestOCRMixedPDFWithRealRendererAndLoopbackService(t *testing.T) {
 	require.NoError(t, err)
 	policy, err := glmocr.NewPolicy(glmocr.PolicyConfig{Endpoint: server.URL + "/glmocr/parse", MaxDocumentBytes: 8 << 20, MaxResponseBytes: 1 << 20, MaxUnits: 1, NormalizePolicy: normalize})
 	require.NoError(t, err)
-	client, err := glmocr.NewClient(policy, glmocr.ClientConfig{Timeout: 10 * time.Second, DisableRetries: true})
+	client, err := glmocr.NewClient(policy, glmocr.ClientConfig{Timeout: 10 * time.Second, MaxRetries: glmocr.SingleAttempt})
 	require.NoError(t, err)
 	p, err := New(Profile{MaxDocumentBytes: 4 << 20, MaxPages: 10, OCR: &OCRProfile{Renderer: pages, Processor: client, DPI: 72, RetryDelay: time.Millisecond}})
 	require.NoError(t, err)

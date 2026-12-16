@@ -32,6 +32,7 @@ type processor struct {
 	mu       sync.Mutex
 	calls    map[int]int
 	requests int // requests that reached the stand-in service
+	retries  int // requests for a page the service already saw, success or not
 	latency  time.Duration
 }
 
@@ -61,6 +62,9 @@ func (p *processor) Process(ctx context.Context, source ocr.Source) (ocr.Result,
 	p.requests++
 	call := p.calls[page]
 	p.calls[page]++
+	if call > 0 {
+		p.retries++
+	}
 	p.mu.Unlock()
 	if call < p.failures[page] {
 		return ocr.Result{}, &ocr.ProviderError{Kind: ocr.ErrorTransient, Metrics: ocr.RequestMetrics{Requests: 1}, Cause: errEval}

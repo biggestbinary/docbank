@@ -21,7 +21,7 @@ func TestExecutableProcessingProfilesRegistersImageUnderstanding(t *testing.T) {
 	profile := cfg.ProcessingProfiles["vision"]
 	profile.RetainSanitizedMarkdown = true
 	cfg.ProcessingProfiles["vision"] = profile
-	profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+	profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 	require.NoError(t, err)
 	require.Equal(t, vision.UnderstandingProviderID, profiles["vision"].RenditionProvider.Descriptor().ID)
 }

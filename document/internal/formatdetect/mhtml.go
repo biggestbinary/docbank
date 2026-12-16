@@ -10,7 +10,7 @@ import (
 
 const (
 	mhtmlFormatID  = "mhtml"
-	mhtmlMediaType = "multipart/related"
+	mhtmlMediaType = mhtmlparse.MediaType
 	maxMHTMLParts  = 10_000
 	maxMHTMLDepth  = 16
 	maxMHTMLPart   = int64(100 << 20)
