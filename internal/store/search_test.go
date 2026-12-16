@@ -3852,3 +3852,26 @@ func checkSearchPageNameHitsAlwaysCarryTheirScore(t *testing.T, open func(*testi
 	require.Equal(t, SearchMatchContent, hits[1].Match)
 	require.Nil(t, hits[1].score, "content hits carry no name score")
 }
+
+func TestReduceSemanticCandidatesByKeepsEveryChunkPerSection(t *testing.T) {
+	t.Parallel()
+	spaceID := fakeHash("space")
+	var neighbors []vectorindex.Neighbor
+	eligible := map[semanticEligibilityKey][]SemanticSearchCandidate{}
+	for i, input := range []string{"chunk-1", "chunk-2", "chunk-3"} {
+		key := semanticEligibilityKey{VectorSetID: "set", InputID: input, InputChecksum: fakeHash(input)}
+		eligible[key] = []SemanticSearchCandidate{{NodeID: 42, ContentVersionID: "version-42", InputKind: document.EmbeddingInputRenditionChunk}}
+		neighbors = append(neighbors, vectorindex.Neighbor{SetID: "set", InputKey: input, InputChecksum: key.InputChecksum, Score: 0.9 - float64(i)/10})
+	}
+	whole, _, _ := reduceSemanticCandidatesBy("vault", spaceID, neighbors, 10, eligible, nil, false)
+	require.Len(t, whole, 1, "a document keeps its best chunk")
+	sections, truncated, next := reduceSemanticCandidatesBy("vault", spaceID, neighbors, 10, eligible, nil, true)
+	require.Len(t, sections, 3, "per section, every chunk of the document is a candidate")
+	require.False(t, truncated)
+	require.Equal(t, len(neighbors), next)
+	require.Equal(t, "chunk-1", sections[0].InputID)
+	limited, truncated, next := reduceSemanticCandidatesBy("vault", spaceID, neighbors, 2, eligible, nil, true)
+	require.Len(t, limited, 2)
+	require.True(t, truncated)
+	require.Equal(t, 2, next)
+}

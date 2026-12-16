@@ -309,6 +309,13 @@ var backendSuites = []backendSuite{
 			t.Helper()
 			checkSearchContentFirstPriority(t, newPostgresQueryStore)
 		}},
+		{"SearchSectionGranularity", func(t *testing.T) {
+			t.Helper()
+			checkSearchSectionGranularity(t, newTestStore)
+		}, func(t *testing.T) {
+			t.Helper()
+			checkSearchSectionGranularity(t, newPostgresQueryStore)
+		}},
 	}},
 	{name: "semantic-results", postgres: "native operations", scope: "Current original/chunk/image candidate resolution, scoped coverage, evidence revalidation and similar-document grouping; excludes lexical queries and face capture.", scenarios: []backendScenario{
 		{"SemanticResultsUseCurrentDerivedEvidence", func(t *testing.T) {
