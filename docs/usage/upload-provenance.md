@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-15
+last_edited: 2026-12-16
 title: Record where an upload came from
 description: Send an origin fact with an upload, bind it to the exact content version, and find versions by receipt ID.
 ---
@@ -22,7 +22,7 @@ Add the `X-Docbank-Provenance` header to `POST /api/v1/uploads` or to
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `source_kind` | yes | The kind of source, such as `collector.receipt/v1`. |
+| `source_kind` | yes | The kind of source, such as `example.receipt/v1`. |
 | `source_description` | yes | Your identifier for this origin, such as a receipt ID. |
 | `original_path` | yes | Where the document came from. Docbank stores it and never opens it. |
 | `supersedes` | no | The identity of an earlier fact on the same node that this fact replaces. |
@@ -33,7 +33,7 @@ curl -sS -X POST \
   -H "X-Api-Key: $DOCBANK_API_KEY" \
   -H "X-Docbank-Blob-Hash: $(sha256sum report.txt | cut -d' ' -f1)" \
   -H "X-Docbank-Blob-Size: $(wc -c < report.txt)" \
-  -H 'X-Docbank-Provenance: {"source_kind":"collector.receipt/v1","source_description":"rcpt-0001","original_path":"origin://example/reports/report.txt"}' \
+  -H 'X-Docbank-Provenance: {"source_kind":"example.receipt/v1","source_description":"rcpt-0001","original_path":"origin://example/reports/report.txt"}' \
   -F "file=@report.txt;type=text/plain"
 ```
 
@@ -62,7 +62,7 @@ version, the blob hash, the origin, and whether the fact is still active.
 
 ```bash
 curl -sS -H "X-Api-Key: $DOCBANK_API_KEY" \
-  "http://127.0.0.1:7777/api/v1/provenance/versions?source_kind=collector.receipt/v1&source_description=rcpt-0001"
+  "http://127.0.0.1:7777/api/v1/provenance/versions?source_kind=example.receipt/v1&source_description=rcpt-0001"
 ```
 
 Only an origin sent with an upload or a content replacement is tied to a version.
@@ -70,12 +70,46 @@ Only an origin sent with an upload or a content replacement is tied to a version
 the lookup does not return it. Bytes that two origins sent produce one version
 with two facts, so each receipt returns that version.
 
-## Map a `collector.receipt/v1` receipt
+## Map your own receipt
 
-| Receipt value | Provenance field |
+| Your receipt value | Provenance field |
 | --- | --- |
-| The schema name `collector.receipt/v1` | `source_kind` |
+| The schema ID, such as `example.receipt/v1` | `source_kind` |
 | The receipt ID, such as `rcpt-0001` | `source_description` |
 | The origin locator, such as `origin://example/reports/report.txt` | `original_path` |
+| The identity of the earlier fact this one replaces | `supersedes` |
 
 Docbank keeps the receipt ID as an opaque string. It does not read the receipt.
+
+## Publish a new revision
+
+`supersedes` must name an active fact on the same node. Docbank refuses a fact
+that names a missing fact, a fact on another node, or a fact that a later fact
+already replaced, with `409` and the code `provenance_mismatch`. A fact that
+Docbank recorded for its own ingest cannot be replaced.
+
+To publish a new revision of a document you already sent:
+
+1. Call `GET /api/v1/provenance/versions` with the old receipt. The item holds
+   `node_id` and `provenance_identity`.
+2. Call `PUT /api/v1/nodes/{id}/content` with the new bytes, an `If-Match`
+   header holding the node revision, and an `X-Docbank-Provenance` header whose
+   `supersedes` is that `provenance_identity`.
+
+The old receipt then still returns the old version, now with `active` set to
+`false`. The new receipt returns the new version with `active` set to `true`.
+
+## Retries and refused requests
+
+- A retry changes nothing only when the fact is identical (same origin, same
+  `supersedes`) and the content version is the same. A different fact on the
+  same version is added as a new fact.
+- In [substrate mode](../configuration.md), a `POST /api/v1/uploads` request
+  that carries `X-Docbank-URL-Fetch` is refused with `403` before the upload is
+  validated. Uploads without that header work normally.
+
+## Trashed nodes
+
+`GET /api/v1/provenance/versions` does not look at trash. A version on a trashed
+node is still returned, with `active` unchanged. The item carries no trash
+state, so read the node when you need to know whether it is trashed.
