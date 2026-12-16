@@ -848,3 +848,180 @@ func TestSearcherWholeSpaceReportsTruncationWhenOneDocumentFillsFirstWindow(t *t
 		assert.False(t, report.Truncated, "exhausting all rows for the only document must report complete")
 	})
 }
+
+func TestSearcherReportsRawLaneScoresAlongsideFusedScore(t *testing.T) {
+	t.Parallel()
+	searcher, backend, _, descriptor := retrievalSearcherFixture(t, true, 1)
+	backend.lexical = []store.ExplainedLexicalCandidate{{Node: store.Node{ID: 8,
+		CurrentVersionID: "version-semantic", Name: "semantic.pdf"}, Path: "/semantic.pdf",
+		Match: store.SearchMatchContent, EvidenceKind: "content_blob", Excerpt: "semantic", Score: new(4.25)},
+		{Node: store.Node{ID: 5, CurrentVersionID: "version-lexical", Name: "lexical.pdf"}, Path: "/lexical.pdf",
+			Match: store.SearchMatchContent, EvidenceKind: "content_blob", Excerpt: "lexical", Score: new(0.5)}}
+	hybrid, err := searcher.Search(t.Context(), Query{Text: "query", Mode: ModeHybrid, Limit: 5,
+		ProcessingProfileFingerprint: strings.Repeat("a", 64), BindingID: "required",
+		Authorization: retrievalAuthorization(descriptor)})
+	require.NoError(t, err)
+	require.Len(t, hybrid.Results, 2)
+	both, lexicalOnly := hybrid.Results[0], hybrid.Results[1]
+	require.Equal(t, int64(8), both.Document.NodeID)
+	require.NotNil(t, both.LexicalScore)
+	assert.InDelta(t, 4.25, *both.LexicalScore, 1e-12)
+	require.NotNil(t, both.SemanticScore)
+	assert.InDelta(t, 999, *both.SemanticScore, 1e-12)
+	assert.InDelta(t, 2.0/61.0, both.Score, 1e-12, "the fused score stays reciprocal-rank")
+	require.NotNil(t, lexicalOnly.LexicalScore)
+	assert.InDelta(t, 0.5, *lexicalOnly.LexicalScore, 1e-12)
+	assert.Nil(t, lexicalOnly.SemanticScore)
+
+	lexical, err := searcher.Search(t.Context(), Query{Text: "query", Mode: ModeLexical, Limit: 5})
+	require.NoError(t, err)
+	require.Len(t, lexical.Results, 2)
+	require.NotNil(t, lexical.Results[0].LexicalScore)
+	assert.InDelta(t, 4.25, *lexical.Results[0].LexicalScore, 1e-12)
+	assert.Nil(t, lexical.Results[0].SemanticScore)
+
+	semantic, err := searcher.Search(t.Context(), Query{Text: "query", Mode: ModeSemantic, Limit: 5,
+		ProcessingProfileFingerprint: strings.Repeat("a", 64), BindingID: "required",
+		Authorization: retrievalAuthorization(descriptor)})
+	require.NoError(t, err)
+	require.Len(t, semantic.Results, 1)
+	assert.Nil(t, semantic.Results[0].LexicalScore)
+	require.NotNil(t, semantic.Results[0].SemanticScore)
+	assert.InDelta(t, 999, *semantic.Results[0].SemanticScore, 1e-12)
+}
+
+func TestSearcherLexicalScoreIsAbsentWhenTheStoreHasNoRank(t *testing.T) {
+	t.Parallel()
+	searcher, backend, _, _ := retrievalSearcherFixture(t, true, 1)
+	backend.lexical = []store.ExplainedLexicalCandidate{{Node: store.Node{ID: 5, CurrentVersionID: "version-lexical"},
+		Path: "/lexical.pdf", EvidenceKind: "node_name"}}
+	report, err := searcher.Search(t.Context(), Query{Text: "query", Mode: ModeLexical})
+	require.NoError(t, err)
+	require.Len(t, report.Results, 1)
+	assert.Equal(t, 1, report.Results[0].LexicalRank)
+	assert.Nil(t, report.Results[0].LexicalScore)
+}
+
+func TestSearcherMinVectorScoreDropsLowSimilarityNeighborsBeforeResolution(t *testing.T) {
+	t.Parallel()
+	// The fixture index holds unit vectors (1,0), (0,1), (-1,0); the query is (1,0).
+	for _, test := range []struct {
+		name  string
+		floor *float64
+		kept  int
+	}{
+		{"no floor", nil, 3},
+		{"floor below every cosine", new(-1.0), 3},
+		{"floor at zero keeps the orthogonal neighbor", new(0.0), 2},
+		{"floor above orthogonal", new(0.5), 1},
+		{"floor above every cosine", new(1.5), 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			searcher, backend, _, descriptor := retrievalSearcherFixture(t, true, 1)
+			_, err := searcher.Search(t.Context(), Query{Text: "query", Mode: ModeSemantic, Limit: 5,
+				MinVectorScore: test.floor, ProcessingProfileFingerprint: strings.Repeat("a", 64),
+				BindingID: "required", Authorization: retrievalAuthorization(descriptor)})
+			require.NoError(t, err)
+			assert.Equal(t, test.kept, backend.neighborCount)
+		})
+	}
+}
+
+func TestSearcherMinVectorScoreAppliesOnlyToTheVectorLaneInHybridMode(t *testing.T) {
+	t.Parallel()
+	searcher, backend, _, descriptor := retrievalSearcherFixture(t, true, 1)
+	backend.lexical = []store.ExplainedLexicalCandidate{{Node: store.Node{ID: 5, CurrentVersionID: "version-lexical"},
+		Path: "/lexical.pdf", EvidenceKind: "node_name", Score: new(2.0)}}
+	backend.semantic = nil // the floor removed every vector candidate
+	report, err := searcher.Search(t.Context(), Query{Text: "query", Mode: ModeHybrid, Limit: 5,
+		MinVectorScore: new(1.5), ProcessingProfileFingerprint: strings.Repeat("a", 64),
+		BindingID: "required", Authorization: retrievalAuthorization(descriptor)})
+	require.NoError(t, err)
+	assert.Zero(t, backend.neighborCount)
+	assert.Equal(t, ModeHybrid, report.ActualMode)
+	require.Len(t, report.Results, 1)
+	assert.Equal(t, 1, report.Results[0].LexicalRank)
+	assert.Zero(t, report.Results[0].SemanticRank)
+	assert.Nil(t, report.Results[0].SemanticScore)
+}
+
+func TestMergeVariantReportsKeepsTheBestRawScorePerLane(t *testing.T) {
+	t.Parallel()
+	identity := DocumentIdentity{VaultID: "vault", NodeID: 3, ContentVersionID: "version"}
+	report := func(lexical, semantic *float64) Report {
+		return Report{RequestedMode: ModeHybrid, ActualMode: ModeHybrid, Results: []Result{{
+			Document: identity, Rank: 1, Score: 1.0 / 61, LexicalRank: 1, SemanticRank: 1,
+			LexicalScore: lexical, SemanticScore: semantic}}}
+	}
+	merged, err := mergeVariantReports([]Report{report(new(1.5), nil), report(new(3.0), new(0.4)), report(new(2.0), new(0.3))}, 5)
+	require.NoError(t, err)
+	require.Len(t, merged.Results, 1)
+	require.NotNil(t, merged.Results[0].LexicalScore)
+	assert.InDelta(t, 3.0, *merged.Results[0].LexicalScore, 1e-12)
+	require.NotNil(t, merged.Results[0].SemanticScore)
+	assert.InDelta(t, 0.4, *merged.Results[0].SemanticScore, 1e-12)
+}
+
+func TestValidateMinSimilarity(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name  string
+		mode  Mode
+		floor *float64
+		want  string
+	}{
+		{"no floor in any mode", ModeLexical, nil, ""},
+		{"semantic floor", ModeSemantic, new(0.4), ""},
+		{"hybrid floor", ModeHybrid, new(-1.0), ""},
+		{"lexical floor", ModeLexical, new(0.4), "min_similarity requires semantic or hybrid mode"},
+		{"auto floor", ModeAuto, new(0.4), "min_similarity requires semantic or hybrid mode"},
+		{"empty mode floor", "", new(0.4), "min_similarity requires semantic or hybrid mode"},
+		{"NaN floor", ModeHybrid, new(math.NaN()), "min_similarity must be a finite number"},
+		{"infinite floor", ModeSemantic, new(math.Inf(1)), "min_similarity must be a finite number"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := ValidateMinSimilarity(test.mode, test.floor)
+			if test.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, ErrInvalidSearchRequest)
+			require.ErrorContains(t, err, test.want)
+		})
+	}
+}
+
+func TestSearcherRejectsMinVectorScoreOutsideVectorModes(t *testing.T) {
+	t.Parallel()
+	searcher, _, _, _ := retrievalSearcherFixture(t, true, 1)
+	for _, mode := range []Mode{ModeLexical, ModeAuto, ""} {
+		_, err := searcher.Search(t.Context(), Query{Text: "query", Mode: mode, Limit: 5, MinVectorScore: new(0.4)})
+		require.ErrorIs(t, err, ErrInvalidSearchRequest, "mode %q", mode)
+	}
+	_, err := searcher.Search(t.Context(), Query{Text: "query", Mode: ModeHybrid, Limit: 5, MinVectorScore: new(math.NaN())})
+	require.ErrorIs(t, err, ErrInvalidSearchRequest)
+}
+
+func TestDegradationFor(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name              string
+		requested, actual Mode
+		building          bool
+		want              Degradation
+	}{
+		{"hybrid ran as asked", ModeHybrid, ModeHybrid, false, DegradationNone},
+		{"hybrid ran as asked while building", ModeHybrid, ModeHybrid, true, DegradationNone},
+		{"semantic ran as asked", ModeSemantic, ModeSemantic, false, DegradationNone},
+		{"hybrid without a binding", ModeHybrid, ModeLexical, false, DegradationSemanticUnavailable},
+		{"semantic without a binding", ModeSemantic, ModeLexical, false, DegradationSemanticUnavailable},
+		{"hybrid while the index builds", ModeHybrid, ModeLexical, true, DegradationSemanticIndexBuilding},
+		{"semantic while the index builds", ModeSemantic, ModeLexical, true, DegradationSemanticUnavailable},
+		{"auto is keyword by definition", ModeAuto, ModeLexical, true, DegradationNone},
+		{"lexical is keyword by definition", ModeLexical, ModeLexical, false, DegradationNone},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			require.Equal(t, test.want, DegradationFor(test.requested, test.actual, test.building))
+		})
+	}
+}

@@ -725,6 +725,7 @@ func searchDocumentsSchemas() (schema, schema) {
 	properties["explain"] = booleanSchema()
 	properties["as_of"] = calendarDateSchema()
 	properties["rerank"] = booleanSchema()
+	properties["min_similarity"] = schema{"type": jsonSchemaNumber}
 	input := rootObjectSchema(properties, "query")
 	// Keep the exactly-one-scope rule without a root oneOf, which Anthropic rejects.
 	input["if"] = schema{"required": []string{"content_version_ids"}}
@@ -737,6 +738,8 @@ func searchDocumentsSchemas() (schema, schema) {
 		"rank":               integerSchema(1, 100),
 		"score":              schema{"type": jsonSchemaNumber},
 		"rerank_relevance":   schema{"type": jsonSchemaNumber},
+		"lexical_score":      schema{"type": jsonSchemaNumber},
+		"semantic_score":     schema{"type": jsonSchemaNumber},
 		"path":               schema{"type": "string", "minLength": 1, "maxLength": maxPathCharacters, "pattern": "^/"},
 		"excerpt":            stringSchema(512),
 		"evidence_ids":       arraySchema(stringSchema(1024), 64),

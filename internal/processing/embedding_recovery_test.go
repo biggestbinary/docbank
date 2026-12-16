@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -688,4 +689,57 @@ func TestSearchAllLiveBeyondExplicitFenceLimit(t *testing.T) {
 	assert.Equal(t, 2, report.Coverage.ScopedDocuments)
 	assert.Equal(t, 2, report.Coverage.CompleteDocuments)
 	assert.Equal(t, retrieval.CoverageState("complete"), report.Coverage.State)
+}
+
+func TestSearchMinSimilarityFiltersTheVectorLane(t *testing.T) {
+	t.Parallel()
+	f := newEmbeddingRecoveryFixture(t)
+	provider := newRecoveryProvider(t, f.request.Descriptor)
+	service := f.service(t, provider.Descriptor(), provider)
+	for _, id := range f.versions {
+		version, err := f.catalog.ContentVersionByID(t.Context(), id)
+		require.NoError(t, err)
+		selector := Selector{Profile: "current", NodeID: version.NodeID, ContentVersionID: version.ID}
+		plan, err := service.Plan(t.Context(), selector)
+		require.NoError(t, err)
+		_, err = service.Start(t.Context(), StartRequest{Selector: selector, PlanFingerprint: plan.Fingerprint, Consent: true})
+		require.NoError(t, err)
+	}
+	f.grant(t, service, true)
+	// Every synthetic document and query embeds to the same vector, so each cosine is 1.
+	fence := SourceFence{VaultUID: f.catalog.VaultID(), ContentVersionIDs: f.versions}
+	search := func(mode string, floor *float64) (SearchReport, error) {
+		return service.Search(t.Context(), SearchRequest{Profile: "current", Fence: fence,
+			Query: "synthetic", Mode: mode, Limit: 5, MinSimilarity: floor})
+	}
+	for _, mode := range []string{"semantic", "hybrid"} {
+		t.Run(mode, func(t *testing.T) {
+			all, err := search(mode, nil)
+			require.NoError(t, err)
+			require.NotEmpty(t, all.Results)
+			for _, result := range all.Results {
+				require.NotNil(t, result.SemanticScore)
+				require.InDelta(t, 1, *result.SemanticScore, 1e-5)
+			}
+			kept, err := search(mode, new(0.99))
+			require.NoError(t, err)
+			require.Len(t, kept.Results, len(all.Results))
+			dropped, err := search(mode, new(1.5))
+			require.NoError(t, err)
+			for _, result := range dropped.Results {
+				require.Zero(t, result.SemanticRank, "the floor removes the vector candidate, not the lexical one")
+				require.Nil(t, result.SemanticScore)
+			}
+			if mode == "semantic" {
+				require.Empty(t, dropped.Results)
+			}
+		})
+	}
+	for _, mode := range []string{"lexical", "auto"} {
+		_, err := search(mode, new(0.5))
+		require.ErrorIs(t, err, retrieval.ErrInvalidSearchRequest, mode)
+		require.ErrorIs(t, service.ValidateSearch(t.Context(), SearchRequest{Profile: "current", Query: "synthetic", Mode: mode, MinSimilarity: new(0.5)}), retrieval.ErrInvalidSearchRequest, mode)
+	}
+	_, err := search("hybrid", new(math.NaN()))
+	require.ErrorIs(t, err, retrieval.ErrInvalidSearchRequest)
 }

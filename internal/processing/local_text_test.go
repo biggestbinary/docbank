@@ -1353,6 +1353,8 @@ func TestLocalTextBuildingGatesNamedSearch(t *testing.T) {
 		prepared, err := service.prepareSearch(request, profile)
 		require.NoError(t, err)
 		require.Equal(t, retrieval.ModeLexical, prepared.mode)
+		require.Equal(t, mode == "hybrid", prepared.degradationOf(prepared.mode) == retrieval.DegradationSemanticIndexBuilding,
+			"only a hybrid request reports that the semantic index is building: %s", mode)
 	}
 	request := SearchRequest{Profile: config.LocalTextProfile, Query: "synthetic", Mode: "semantic", AllLive: &store.SearchOptions{}}
 	require.ErrorIs(t, service.ValidateSearch(t.Context(), request), ErrSemanticUnavailable)

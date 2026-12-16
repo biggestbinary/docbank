@@ -2308,6 +2308,8 @@ export interface DocumentSearchResult {
   /** @maxLength 512 */
   excerpt?: string;
   lexical_rank?: number;
+  /** @nullable */
+  lexical_score?: number | null;
   /** @minimum 1 */
   node_id: number;
   /**
@@ -2322,6 +2324,8 @@ export interface DocumentSearchResult {
   rerank_relevance?: number | null;
   score: number;
   semantic_rank?: number;
+  /** @nullable */
+  semantic_score?: number | null;
   validity?: DocumentResultValidity;
   vault_uid: string;
 }
@@ -2416,6 +2420,8 @@ export interface DocumentSearchRequest {
      * @maxItems 4096
      */
   media_sources?: DocumentMediaSourceSelector[];
+  /** @nullable */
+  min_similarity?: number | null;
   mode: DocumentSearchRequestMode;
   /**
      * @minLength 1
@@ -2460,6 +2466,8 @@ export interface DocumentSearchValidationRequest {
      * @maximum 100
      */
   limit?: number;
+  /** @nullable */
+  min_similarity?: number | null;
   mode: DocumentSearchValidationRequestMode;
   /**
      * @minLength 1

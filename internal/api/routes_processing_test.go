@@ -2063,3 +2063,34 @@ func TestProcessingPasswordValidationDoesNotEchoSecret(t *testing.T) {
 	assert.Contains(t, body, "validation")
 	assert.NotContains(t, body, secret)
 }
+
+func TestDocumentSearchReportsRawLexicalScoreAndRejectsMisplacedSimilarityFloor(t *testing.T) {
+	t.Parallel()
+	ts, catalog := newTestServer(t, configureProcessingTestService(t))
+	node := createFileWithContent(t, ts, catalog, "/current.txt", "synthetic current text")
+	fence := map[string]any{"vault_uid": catalog.VaultID(), "content_version_ids": []string{node.CurrentVersionID}}
+	response, body := do(t, ts, http.MethodPost, "/api/v1/search", nil, map[string]any{
+		"query": "current", "mode": "lexical", "profile": "private", "fence": fence,
+	})
+	require.Equal(t, http.StatusOK, response.StatusCode, body)
+	var report api.DocumentSearchReport
+	require.NoError(t, json.Unmarshal([]byte(body), &report))
+	require.Len(t, report.Results, 1)
+	require.NotNil(t, report.Results[0].LexicalScore, body)
+	assert.Positive(t, *report.Results[0].LexicalScore)
+	assert.Nil(t, report.Results[0].SemanticScore)
+	assert.InDelta(t, 1.0/61.0, report.Results[0].Score, 1e-12, "the fused score stays reciprocal-rank")
+
+	for _, mode := range []string{"lexical", "auto"} {
+		for _, path := range []string{"/api/v1/search", "/api/v1/search/validate"} {
+			payload := map[string]any{"query": "current", "mode": mode, "profile": "private", "min_similarity": 0.5}
+			if path == "/api/v1/search" {
+				payload["fence"] = fence
+			}
+			response, body = do(t, ts, http.MethodPost, path, nil, payload)
+			require.Equal(t, http.StatusUnprocessableEntity, response.StatusCode, mode+" "+path+" "+body)
+			require.Contains(t, body, `"code":"validation"`)
+			require.Contains(t, body, "min_similarity")
+		}
+	}
+}

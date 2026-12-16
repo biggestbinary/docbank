@@ -474,6 +474,12 @@ validity declaration omit `validity`. Validity ordering keeps in-force hits
 ahead of out-of-force hits while leaving each result's scores and
 `rerank_relevance` attached to it.
 
+Each hit reports `lexical_score` (keyword BM25) and `semantic_score` (vector
+similarity) for every lane that returned it, next to the fused `score`. Set
+`min_similarity` to drop vector matches below a similarity; it needs `semantic`
+or `hybrid`, or an `auto` search without a profile, and other modes return
+invalid arguments. A lexical fallback ignores it.
+
 Without a profile, `auto` tries hybrid search through the same query bindings as
 `answer_question`, including retries after provider failures, and preserves
 `requested_mode: auto` in the result. It can send query text to a query-capable

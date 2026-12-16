@@ -1026,6 +1026,15 @@ selected rows exist but the vector index lacks an active generation or goes
 stale during search, the route still returns `409 index_unavailable` or
 `409 stale_index` so clients can retry.
 
+Optional `min_similarity` (a finite number) drops vector candidates whose raw
+similarity is below it before fusion, so a semantic lane can return nothing
+for a topic the vault lacks instead of its nearest neighbors. It applies only
+to `semantic` and `hybrid` requests, on cosine or dot-product vector spaces.
+Hybrid keeps its lexical matches. Any other mode, a non-finite value, or an L2
+vector space returns `422 validation`. `POST /search/validate` accepts the
+same option. The CLI flag is `--min-similarity`, and the MCP argument is
+`min_similarity`. This contract uses daemon protocol revision 144.
+
 To prefer retained content matches, including transcripts, over filename-only
 matches, set optional `content_first: true`. Selection applies the source fence
 before cutoff and keeps content evidence when a filename also matches, whereas
@@ -1037,12 +1046,29 @@ accepts the same option.
 
 The response returns `requested_mode`, `actual_mode`, `coverage`,
 `degradations`, `results`, `truncated`, and `trace` (populated when
-`explain: true`). When you opt into reranking, the response also returns a
+`explain: true`). When `actual_mode` differs from `requested_mode`,
+`degradations` says why: `semantic_unavailable` when no embedding binding can
+serve a hybrid request, and `semantic_index_building` while the built-in
+search-by-meaning index rebuilds. `auto` asks for keyword search, so it never
+reports a degradation for that. A `409 stale_index` still means the vector
+index changed during the search; retry it. When you opt into reranking, the response also returns a
 `reranking` receipt with `applied`, `degraded`, or `skipped`, a bounded
 candidate count, and a degradation cause if applicable. Applied receipts also
 include `profile_id`, the identity of the reranker that produced the scores;
 skipped and degraded receipts omit it. Each result carries its
-vault, node, and content-version identity with bounded evidence references. The
+vault, node, and content-version identity with bounded evidence references.
+Each result also carries the raw score of every lane that returned it:
+`lexical_score` is the keyword relevance (BM25; higher is better) and
+`semantic_score` is the vector similarity. A lane that did not return the
+result omits its score, and `lexical_rank` and `semantic_rank` give its
+position in each lane. `score` stays the fused reciprocal-rank value
+(`1/(60+rank)` summed over lanes) and is not a relevance estimate. Raw BM25
+scores depend on the query and the index, so compare them only within one
+response; vector similarities are comparable across queries in one vector
+space. Filename and content matches use separate indexes, so compare
+`lexical_score` only between results with the same evidence kind. When
+reranking is applied, `score` becomes the reranker's value but the lane scores
+keep their raw values. The
 source fence runs before retrieval, and vector scoring uses only eligible rows
 from current, live attachments. When reranking is applied, each reranked result
 includes `rerank_relevance`, equal to its `score` even when zero; other results

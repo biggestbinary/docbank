@@ -79,13 +79,21 @@ type searchAgentHit struct {
 	match, path string
 	ranked      bool
 	score       float64
-	excerpt     string
+	// lexicalScore and semanticScore are raw lane scores; nil means the lane missed.
+	lexicalScore, semanticScore *float64
+	excerpt                     string
 }
 
 func writeSearchAgentHit(cmd *cobra.Command, hit searchAgentHit) error {
 	line := fmt.Sprintf("- selector=%s match=%s", formatNodeSelector(hit.nodeID), searchAgentValue(hit.match))
 	if hit.ranked {
 		line += fmt.Sprintf(" score=%g", hit.score)
+		if hit.lexicalScore != nil {
+			line += fmt.Sprintf(" lexical_score=%g", *hit.lexicalScore)
+		}
+		if hit.semanticScore != nil {
+			line += fmt.Sprintf(" semantic_score=%g", *hit.semanticScore)
+		}
 	}
 	line += " path=" + searchAgentValue(hit.path)
 	if hit.ranked {
@@ -139,6 +147,9 @@ func writeDocumentSearchAgent(cmd *cobra.Command, query string, report api.Docum
 ) error {
 	header := searchAgentHeader{query: query, mode: report.ActualMode, degraded: strings.Join(report.Degradations, ","),
 		count: len(report.Results) + len(folders), truncated: report.Truncated, coverage: &report.Coverage}
+	if report.RequestedMode != "" && report.RequestedMode != report.ActualMode {
+		header.details = append(header.details, "requested="+searchAgentValue(report.RequestedMode))
+	}
 	if len(report.Trace) > 0 {
 		stages := make([]string, len(report.Trace))
 		for i, event := range report.Trace {
@@ -165,7 +176,8 @@ func writeDocumentSearchAgent(cmd *cobra.Command, query string, report api.Docum
 			}
 		}
 		if err := writeSearchAgentHit(cmd, searchAgentHit{nodeID: hit.NodeID, match: match, path: hit.Path,
-			ranked: true, score: hit.Score, excerpt: hit.Excerpt, validity: hit.Validity}); err != nil {
+			ranked: true, score: hit.Score, excerpt: hit.Excerpt, validity: hit.Validity,
+			lexicalScore: hit.LexicalScore, semanticScore: hit.SemanticScore}); err != nil {
 			return err
 		}
 	}
