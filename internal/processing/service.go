@@ -150,6 +150,7 @@ func (profile configuredProfile) hasFaces() bool {
 type Service struct {
 	building            atomic.Bool
 	navigationSlots     *semaphore.Weighted
+	placementSlots      *semaphore.Weighted
 	textParser          func() parser.Parser
 	catalog             *store.Store
 	blobs               *blob.Store
@@ -476,7 +477,7 @@ func NewService(ctx context.Context, config ServiceConfig) (*Service, error) {
 	maps.Copy(mediaOrigins, config.MediaOrigins)
 	mediaOriginProbes := make(map[string]MediaOriginProbe, len(config.MediaOriginProbes))
 	maps.Copy(mediaOriginProbes, config.MediaOriginProbes)
-	service := &Service{navigationSlots: semaphore.NewWeighted(2), textParser: newTextSectionParser,
+	service := &Service{navigationSlots: semaphore.NewWeighted(2), placementSlots: semaphore.NewWeighted(2), textParser: newTextSectionParser,
 		catalog: config.Catalog, blobs: config.Blobs, gate: config.Gate,
 		profiles:       make(map[string]configuredProfile, len(config.Profiles)),
 		principal:      config.Principal,

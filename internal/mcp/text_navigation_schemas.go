@@ -16,12 +16,26 @@ func textSectionRangeSchema() schema {
 		"end": integerSchema(1, math.MaxInt32)}, "start", "end")
 }
 
+// sectionIdentityProperties are the anchor and verification fields of a
+// section on the wire. The heading slug is present only when unambiguous.
+func sectionIdentityProperties(into schema) (schema, []string) {
+	into["anchor_id"] = stringSchema(document.MaxTextAnchorChars)
+	into["heading_slug"] = stringSchema(document.MaxTextAnchorChars)
+	into["heading_path"] = arraySchema(stringSchema(document.MaxTextOutlineTitleChars), document.MaxTextHeadingDepth)
+	into["content_sha256"] = sha256Schema()
+	into["line_start"] = integerSchema(1, math.MaxInt32)
+	into["line_end"] = integerSchema(1, math.MaxInt32)
+	return into, []string{"anchor_id", "heading_path", "content_sha256", "line_start", "line_end"}
+}
+
 func textOutlineSchemas() (schema, schema) {
-	entry := objectSchema(schema{
+	entryProperties, identity := sectionIdentityProperties(schema{
 		"start": integerSchema(0, math.MaxInt32), "end": integerSchema(1, math.MaxInt32),
 		"level": integerSchema(0, 6), "title_markdown": stringSchema(document.MaxTextOutlineTitleChars),
 		"title_truncated": booleanSchema(),
-	}, "start", "end", "level", "title_markdown", "title_truncated")
+	})
+	entry := objectSchema(entryProperties, append([]string{"start", "end", "level",
+		"title_markdown", "title_truncated"}, identity...)...)
 	return rootObjectSchema(schema{
 			"citation":        textCitationObjectSchema(),
 			schemaOffsetField: integerSchema(0, document.MaxTextNavigationHeadings+1),
@@ -37,16 +51,21 @@ func textOutlineSchemas() (schema, schema) {
 }
 
 func textSectionSchemas() (schema, schema) {
+	// A section is named by its range or by its anchor: the schema cannot say
+	// "one of", so the daemon refuses a request with both or neither.
+	pageProperties, identity := sectionIdentityProperties(schema{
+		"citation": textCitationObjectSchema(), "section": textSectionRangeSchema(),
+		schemaOffsetField: integerSchema(0, math.MaxInt32), "actual_start": integerSchema(0, math.MaxInt32),
+		"actual_end": integerSchema(0, math.MaxInt32), "next_offset": integerSchema(0, math.MaxInt32),
+		"complete": booleanSchema(), "text": stringSchema(document.MaxTextSectionChars),
+		"text_sha256": sha256Schema(), "text_bytes": integerSchema(0, 4*document.MaxTextSectionChars),
+	})
 	return rootObjectSchema(schema{
 			"citation": textCitationObjectSchema(), "section": textSectionRangeSchema(),
+			"anchor_id":       stringSchema(document.MaxTextAnchorChars),
 			schemaOffsetField: integerSchema(0, math.MaxInt32),
 			"max_chars":       integerSchema(1, document.MaxTextSectionChars),
-		}, "citation", "section", schemaOffsetField, "max_chars"), rootObjectSchema(withPrivateCache(schema{
-			"citation": textCitationObjectSchema(), "section": textSectionRangeSchema(),
-			schemaOffsetField: integerSchema(0, math.MaxInt32), "actual_start": integerSchema(0, math.MaxInt32),
-			"actual_end": integerSchema(0, math.MaxInt32), "next_offset": integerSchema(0, math.MaxInt32),
-			"complete": booleanSchema(), "text": stringSchema(document.MaxTextSectionChars),
-			"text_sha256": sha256Schema(), "text_bytes": integerSchema(0, 4*document.MaxTextSectionChars),
-		}), cacheRequired("citation", "section", schemaOffsetField, "actual_start", "actual_end",
-			"next_offset", "complete", "text", "text_sha256", "text_bytes")...)
+		}, "citation", schemaOffsetField, "max_chars"), rootObjectSchema(withPrivateCache(pageProperties),
+			cacheRequired(append([]string{"citation", "section", schemaOffsetField, "actual_start", "actual_end",
+				"next_offset", "complete", "text", "text_sha256", "text_bytes"}, identity...)...)...)
 }
