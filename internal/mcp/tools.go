@@ -677,7 +677,7 @@ func stableDomainError(err error) (string, int) {
 		return facts.Code, 0
 	case "reranking_unavailable", "reranking_failed", "vector_backend_unavailable":
 		return facts.Code, 0
-	case "invalid_text_navigation", "text_navigation_limit",
+	case "invalid_text_navigation", "text_navigation_limit", "section_missing", "section_stale",
 		"invalid_text_citation", "citation_unavailable", "citation_limit", "invalid_citation_range",
 		"citation_timeout", "citation_canceled", "citation_integrity", "citation_failed":
 		return facts.Code, 0
@@ -797,6 +797,12 @@ func domainErrorMessage(code string) string {
 		return "Answer card discovery or response exceeds its limit; narrow the card root."
 	case "invalid_text_navigation":
 		return "Fetch the outline for this rendition and correct the section bounds or offset."
+	case "section_missing":
+		return "No section of this rendition has that anchor, or the leaf alias is ambiguous. " +
+			"Fetch the outline; the cited section may have been renamed or removed."
+	case "section_stale":
+		return "The section exists but its text changed since it was cited. " +
+			"Read it without expected_content_sha256 to inspect the new text."
 	case "text_navigation_limit":
 		return "The rendition exceeds navigation limits; use short citations within their limits. " +
 			"Whole-rendition download requires an attachment still active for its version."

@@ -955,7 +955,10 @@ cannot be interrupted mid-call. Results use private cache scope and zero TTL.
 Malformed arguments, including negative offsets and reversed bounds, return
 MCP's generic invalid-arguments error before contacting the daemon. Once the
 daemon reads the rendition, `invalid_text_navigation` means you need to correct
-whole-section bounds or offsets using that rendition's outline, and
+whole-section bounds or offsets using that rendition's outline,
+`section_missing` and `section_stale` mean a saved anchor names no single
+section or its text changed (see
+[section citations](../architecture/section-citations.md)), and
 `text_navigation_limit` means the artifact exceeds a navigation cap. Short
 citations still support artifacts up to 64 MiB. `rendition get` can download an
 attachment still active for its version; a superseded attachment has no general

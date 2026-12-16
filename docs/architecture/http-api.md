@@ -845,6 +845,8 @@ its I/O cause. Existing deadline and cancellation precedence stays unchanged.
 | 422 / `invalid_text_citation` | Correct the citation's identities or cross-field range |
 | 416 / `invalid_citation_range` | Choose an anchor inside this rendition |
 | 422 / `invalid_text_navigation` | Fetch the outline and correct whole-section bounds or offset |
+| 404 / `section_missing` | No section has that `anchor_id`, or its `heading_slug` alias is ambiguous; fetch the outline |
+| 409 / `section_stale` | The section's text no longer matches `expected_content_sha256`; see [section citations](section-citations.md) |
 | 422 / `text_navigation_limit` | Use short citations within their limits; bulk download requires an attachment still active for its version |
 | 404 / `citation_unavailable` | Check retained authority and bytes; the read does not regenerate evidence |
 | 500 / `citation_integrity` | Investigate stored evidence; no text or outline is returned |

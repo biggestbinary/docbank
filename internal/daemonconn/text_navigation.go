@@ -134,6 +134,8 @@ func validateTextSectionPage(
 	end := start + min(request.MaxChars, section.End-start)
 	digest := sha256.Sum256([]byte(page.Text))
 	if page.Citation != request.Citation || page.Offset != request.Offset ||
+		(request.ExpectedContentSHA256 != "" && page.ContentSHA256 != request.ExpectedContentSHA256) ||
+		!validResolvedBy(request, page) ||
 		(request.AnchorID == "" && page.Section != request.Section) ||
 		(request.AnchorID != "" && (page.Section.End <= page.Section.Start ||
 			page.AnchorID != request.AnchorID && page.HeadingSlug != request.AnchorID)) ||
@@ -147,6 +149,21 @@ func validateTextSectionPage(
 		return errors.New("text section response does not match its request or quotation")
 	}
 	return nil
+}
+
+// validResolvedBy checks that the daemon says how it found the section in a
+// way the request allows: a range request resolves by range, an anchor request
+// by the full anchor or by the alias.
+func validResolvedBy(request document.TextSectionRequest, page document.TextSectionPage) bool {
+	switch {
+	case request.AnchorID == "":
+		return page.ResolvedBy == document.SectionResolvedByRange
+	case page.ResolvedBy == document.SectionResolvedByAnchor:
+		return page.AnchorID == request.AnchorID
+	case page.ResolvedBy == document.SectionResolvedByAlias:
+		return page.HeadingSlug == request.AnchorID
+	}
+	return false
 }
 
 // validSectionIdentity checks the anchor fields a section carries on the wire.

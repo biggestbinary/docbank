@@ -337,12 +337,83 @@ func TestTextSectionsPageByAnchor(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "guide/usage", byAlias.AnchorID)
 	_, err = read("setup")
-	require.ErrorIs(t, err, document.ErrInvalidTextNavigation)
+	require.ErrorIs(t, err, document.ErrTextSectionMissing)
 	_, err = read("guide/missing")
-	require.ErrorIs(t, err, document.ErrInvalidTextNavigation)
+	require.ErrorIs(t, err, document.ErrTextSectionMissing)
 	byRange, err := index.page(t.Context(), []byte(source), document.TextSectionRequest{
 		Citation: document.TextCitation{Start: 0, End: 1}, Section: document.TextSectionRange{
 			Start: byAlias.Section.Start, End: byAlias.Section.End}, MaxChars: 16000})
 	require.NoError(t, err)
+	require.Equal(t, document.SectionResolvedByRange, byRange.ResolvedBy)
+	byRange.ResolvedBy = byAlias.ResolvedBy
 	require.Equal(t, byAlias, byRange)
+}
+
+func TestTextSectionsFailClosedOnAnchorAndHash(t *testing.T) {
+	t.Parallel()
+	source := "# Guide\n\n## Setup\none\n\n## Usage\ntwo\n\n### Setup\nthree\n"
+	index := sectionIndex(t, source)
+	read := func(request document.TextSectionRequest) (document.TextSectionPage, error) {
+		request.Citation = document.TextCitation{Start: 0, End: 1}
+		request.MaxChars = 16000
+		return index.page(t.Context(), []byte(source), request)
+	}
+	usage, err := read(document.TextSectionRequest{AnchorID: "guide/usage"})
+	require.NoError(t, err)
+	require.Equal(t, document.SectionResolvedByAnchor, usage.ResolvedBy)
+
+	// The saved hash still matches: the section resolves, by anchor or by alias.
+	page, err := read(document.TextSectionRequest{AnchorID: "guide/usage", ExpectedContentSHA256: usage.ContentSHA256})
+	require.NoError(t, err)
+	require.Equal(t, usage.Text, page.Text)
+	page, err = read(document.TextSectionRequest{AnchorID: "usage", ExpectedContentSHA256: usage.ContentSHA256})
+	require.NoError(t, err)
+	require.Equal(t, "guide/usage", page.AnchorID)
+	require.Equal(t, document.SectionResolvedByAlias, page.ResolvedBy)
+
+	// A different hash is stale, and no text comes back for it.
+	page, err = read(document.TextSectionRequest{AnchorID: "guide/usage", ExpectedContentSHA256: strings.Repeat("0", 64)})
+	require.ErrorIs(t, err, document.ErrTextSectionStale)
+	require.Empty(t, page.Text)
+
+	// An absent or ambiguous anchor is missing; the whole document is never returned.
+	for _, anchor := range []string{"guide/removed", "setup", "guide/usage/"} {
+		page, err = read(document.TextSectionRequest{AnchorID: anchor, ExpectedContentSHA256: usage.ContentSHA256})
+		require.ErrorIs(t, err, document.ErrTextSectionMissing, anchor)
+		require.Empty(t, page.Text, anchor)
+	}
+
+	// The hash also guards a read by range, which carries no anchor to check.
+	byRange := document.TextSectionRequest{Section: document.TextSectionRange{Start: usage.Section.Start, End: usage.Section.End}}
+	byRange.ExpectedContentSHA256 = strings.Repeat("0", 64)
+	_, err = read(byRange)
+	require.ErrorIs(t, err, document.ErrTextSectionStale)
+	byRange.ExpectedContentSHA256 = usage.ContentSHA256
+	page, err = read(byRange)
+	require.NoError(t, err)
+	require.Equal(t, document.SectionResolvedByRange, page.ResolvedBy)
+}
+
+// A re-render that shifts lines and edits another section keeps an unchanged
+// section resolvable by its saved anchor and hash; the edited one goes stale
+// and a removed one goes missing.
+func TestTextSectionsAcrossReRender(t *testing.T) {
+	t.Parallel()
+	old := "# Guide\n\n## A\nalpha\n\n## B\nbravo\n\n## C\ncharlie\n"
+	saved := map[string]string{}
+	for _, entry := range sectionIndex(t, old).sections[1:] {
+		saved[entry.AnchorID] = entry.ContentSHA256
+	}
+	next := "preface line\n\n# Guide\n\n## A\nalpha\n\n## B\nbravo edited\n"
+	index := sectionIndex(t, next)
+	resolve := func(anchor string) error {
+		_, err := index.page(t.Context(), []byte(next), document.TextSectionRequest{
+			Citation: document.TextCitation{Start: 0, End: 1}, AnchorID: anchor,
+			ExpectedContentSHA256: saved[anchor], MaxChars: 16000})
+		return err
+	}
+	require.NoError(t, resolve("guide/a"))
+	require.ErrorIs(t, resolve("guide/b"), document.ErrTextSectionStale)
+	require.ErrorIs(t, resolve("guide/c"), document.ErrTextSectionMissing)
+	require.ErrorIs(t, resolve("guide"), document.ErrTextSectionStale, "a parent holds its edited child")
 }

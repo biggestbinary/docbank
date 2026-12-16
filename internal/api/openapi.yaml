@@ -22907,6 +22907,12 @@ components:
           maximum: 2147483647
           minimum: 0
           type: integer
+        resolved_by:
+          enum:
+            - range
+            - anchor
+            - alias
+          type: string
         section:
           $ref: "#/components/schemas/TextSectionRange"
         text:
@@ -22933,6 +22939,7 @@ components:
         - content_sha256
         - line_start
         - line_end
+        - resolved_by
         - text
         - text_sha256
         - text_bytes
@@ -22977,6 +22984,9 @@ components:
           type: string
         citation:
           $ref: "#/components/schemas/TextCitation"
+        expected_content_sha256:
+          pattern: ^[0-9a-f]{64}$
+          type: string
         max_chars:
           format: int64
           maximum: 16000
@@ -36023,6 +36033,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
           description: Request Timeout
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
         "413":
           content:
             application/problem+json:
