@@ -161,6 +161,36 @@ func checkOriginSupersession(t *testing.T, s *Store) {
 	}
 	require.False(t, active["rcpt-aorigin://a"], "the correction retires the first fact")
 	require.True(t, active["rcpt-borigin://b"])
+
+	// A superseding content replacement keeps the old receipt pointing at the
+	// old version but marks it inactive; the new receipt is active.
+	run, err := s.BeginIngest(ctx, "upload", "t.txt")
+	require.NoError(t, err)
+	other, _, err := s.IngestFileWithOrigin(ctx, run, s.RootID(), nil, "t.txt", fakeHash("d3"), 3,
+		"text/plain", "t.txt", "", originFor("rcpt-d", "origin://d"))
+	require.NoError(t, err)
+	oldLookup, err := s.ProvenanceVersions(ctx, "synthetic.receipt/v1", "rcpt-d", 10, 0)
+	require.NoError(t, err)
+	require.Len(t, oldLookup.Items, 1)
+	require.True(t, oldLookup.Items[0].Active)
+	oldVersion := oldLookup.Items[0].ContentVersionID
+	next := originFor("rcpt-e", "origin://e")
+	next.Supersedes = &oldLookup.Items[0].ProvenanceIdentity
+	replaced, version, err := s.ReplaceContentWithOrigin(ctx, other.ID, UnconditionalRev, fakeHash("d4"), 4,
+		"text/plain", next)
+	require.NoError(t, err)
+	require.Equal(t, version.ID, replaced.CurrentVersionID)
+	require.NotEqual(t, oldVersion, version.ID)
+	oldLookup, err = s.ProvenanceVersions(ctx, "synthetic.receipt/v1", "rcpt-d", 10, 0)
+	require.NoError(t, err)
+	require.Len(t, oldLookup.Items, 1)
+	require.Equal(t, oldVersion, oldLookup.Items[0].ContentVersionID)
+	require.False(t, oldLookup.Items[0].Active, "the superseded receipt is inactive")
+	newLookup, err := s.ProvenanceVersions(ctx, "synthetic.receipt/v1", "rcpt-e", 10, 0)
+	require.NoError(t, err)
+	require.Len(t, newLookup.Items, 1)
+	require.Equal(t, version.ID, newLookup.Items[0].ContentVersionID)
+	require.True(t, newLookup.Items[0].Active)
 }
 
 // checkOriginRejectionWritesNothing proves a refused fact leaves neither the

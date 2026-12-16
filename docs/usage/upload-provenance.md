@@ -91,19 +91,30 @@ Docbank recorded for its own ingest cannot be replaced.
 To publish a new revision of a document you already sent:
 
 1. Call `GET /api/v1/provenance/versions` with the old receipt. The item holds
-   `node_id` and `provenance_identity`.
-2. Call `PUT /api/v1/nodes/{id}/content` with the new bytes, an `If-Match`
-   header holding the node revision, and an `X-Docbank-Provenance` header whose
-   `supersedes` is that `provenance_identity`.
+   `node_id` and `provenance_identity`. It does not hold the node revision.
+2. Call `GET /api/v1/nodes/{id}` for that `node_id`. The response body has the
+   current `revision`, and the `ETag` header holds the same value, quoted.
+3. Call `PUT /api/v1/nodes/{id}/content` with the new bytes, an `If-Match`
+   header holding that revision or `ETag`, and an `X-Docbank-Provenance` header
+   whose `supersedes` is the `provenance_identity` from step 1.
 
 The old receipt then still returns the old version, now with `active` set to
 `false`. The new receipt returns the new version with `active` set to `true`.
 
 ## Retries and refused requests
 
-- A retry changes nothing only when the fact is identical (same origin, same
-  `supersedes`) and the content version is the same. A different fact on the
-  same version is added as a new fact.
+- A retry is a no-op only for `POST /api/v1/uploads`, and only when the fact is
+  identical (same origin, same `supersedes`) and the node's current version is
+  the version it is bound to. A different fact on the same version is added as
+  a new fact.
+- Do not blindly retry a `PUT /api/v1/nodes/{id}/content` whose outcome you
+  do not know, for example after a timeout. If the first write committed,
+  retrying with its original revision returns `412`. Retrying with a fresh
+  revision can write another version, or return `409` when the `supersedes`
+  fact is already replaced. First reconcile: look up the new receipt with
+  `GET /api/v1/provenance/versions`. If it returns a version, the write
+  committed and you are done. If it returns nothing, read the node again, take
+  its current revision, and send the write once more.
 - In [substrate mode](../configuration.md), a `POST /api/v1/uploads` request
   that carries `X-Docbank-URL-Fetch` is refused with `403` before the upload is
   validated. Uploads without that header work normally.
