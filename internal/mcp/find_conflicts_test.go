@@ -17,7 +17,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/docbank/document"
-	"go.kenn.io/docbank/document/plaintext"
+	"go.kenn.io/docbank/document/localtext"
 	"go.kenn.io/docbank/internal/api"
 	"go.kenn.io/docbank/internal/config"
 	"go.kenn.io/docbank/internal/daemonconn"
@@ -271,7 +271,7 @@ func TestFindConflictsSkipsTruncatedRendition(t *testing.T) {
 	profile.Embeddings = nil
 	profile.EvidenceLexical.MaxUnitRunes = len(`The service fee is \$7\.`)
 	profile.EvidenceLexical.MaxSegmentRunes = profile.EvidenceLexical.MaxUnitRunes
-	provider, err := plaintext.New(plaintext.Profile{MaxDocumentBytes: 16 << 20})
+	provider, err := localtext.New(localtext.Profile{})
 	require.NoError(t, err)
 	service, err := processing.NewService(t.Context(), processing.ServiceConfig{Catalog: f.catalog, Blobs: f.blobs, Gate: api.NewOperationGate(), SpoolDirectory: t.TempDir(), Profiles: map[string]processing.ProfileConfig{"text": {Profile: profile, RenditionProvider: provider}}})
 	require.NoError(t, err)

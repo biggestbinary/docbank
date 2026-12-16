@@ -159,6 +159,16 @@ accepts HTML where the XHTML entry point requires well-formed XML. The
 the `external_references_blocked` warning on a synthetic corpus, including CSS comment, escape and `cid:` cases; its `mhtml_eval_before` build tag lets the same
 package run on a commit that predates the extractor.
 
+The built-in `local-text` profile uses the `document/localtext` composite
+(`docbank-local-text-rendition/v1`). It routes each upload by media family and
+type to the plaintext, EML, MHTML, EPUB, PDF-text, or sandboxed Office reader.
+Each reader keeps its own limits and warnings; the composite only rewrites the
+receipt's provider identity. A build retains the provider's provenance warnings
+(`converted_format`, `machine_ocr`, `partial_ocr_failure`) beside its own, and
+search results and rendition windows return them. The `scripts/local-text-eval`
+Go test measures admission, searchability and warnings on a synthetic corpus;
+its `local_text_eval_before` build tag swaps in the plaintext-only provider.
+
 [epub-local]: ../document-understanding.md#extract-epub-locally
 
 ## Common change paths

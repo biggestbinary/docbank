@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"unicode/utf8"
 	"uuid"
@@ -99,6 +100,7 @@ type RenditionTextWindow struct {
 	NextOffset         int
 	EOF                bool
 	ResponseBytes      int
+	Warnings           []string
 }
 
 // RenditionTextWindow reads one bounded Unicode window only after the daemon
@@ -165,6 +167,7 @@ func (service *Service) readRenditionTextWindow(ctx context.Context, request Ren
 		Text:               text, MediaType: "text/markdown", Checksum: artifact.BlobHash,
 		RequestedOffset: request.Offset, ActualStart: request.Offset, ActualEnd: actualEnd,
 		NextOffset: actualEnd, EOF: eof, ResponseBytes: len(text),
+		Warnings: slices.Clone(view.Build.Warnings),
 	}, nil
 }
 

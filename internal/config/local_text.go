@@ -8,8 +8,8 @@ import (
 	"strings"
 
 	"go.kenn.io/docbank/document"
+	"go.kenn.io/docbank/document/localtext"
 	"go.kenn.io/docbank/document/openaicompat"
-	"go.kenn.io/docbank/document/plaintext"
 	"go.kenn.io/kit/embedlocal"
 )
 
@@ -53,18 +53,19 @@ func (c Config) WithLocalText(model string) (Config, error) {
 	if _, exists := c.ProcessingProfiles[LocalTextProfile]; exists {
 		return c, fmt.Errorf("processing profile %q is reserved for local text", LocalTextProfile)
 	}
-	provider, err := plaintext.New(plaintext.Profile{MaxDocumentBytes: plaintext.MaxDocumentBytes})
+	// Every reader runs on this host. The Office reader joins the descriptor only
+	// when the operator pinned a sandboxed LibreOffice in [office_pdf].
+	descriptor, err := localtext.Descriptor(localtext.Profile{OfficeEnabled: c.OfficePDF != nil})
 	if err != nil {
 		return c, err
 	}
-	descriptor := provider.Descriptor()
 	h := localTextFingerprint
 	c.RenditionProfiles[LocalTextProfile] = RenditionProfileConfig{ //nolint:gosec // Stable anonymous binding identities contain no credentials.
-		AdapterContract: "docbank-plaintext-rendition/v1", AuthorizationFingerprint: h("render-authorization"),
+		AdapterContract: localtext.AdapterContract, AuthorizationFingerprint: h("render-authorization"),
 		CredentialBinding: "credential:local-text", DeploymentFingerprint: h("render-deployment"),
 		DescriptorID: descriptor.ID, DescriptorFingerprint: descriptor.Fingerprint,
-		DisclosureFingerprint: h("render-disclosure"), MaxDocumentBytes: plaintext.MaxDocumentBytes,
-		MaxResponseBytes: 64 << 20, MaxUnits: 1, RequestedArtifacts: []string{"structured_evidence"},
+		DisclosureFingerprint: h("render-disclosure"), MaxDocumentBytes: localtext.MaxDocumentBytes,
+		MaxResponseBytes: 64 << 20, MaxUnits: localtext.MaxUnits, RequestedArtifacts: []string{"structured_evidence"},
 		TrustBoundary: string(descriptor.TrustBoundary), UploadOptionsFingerprint: h("render-upload"),
 	}
 	embedding := EmbeddingProfileConfig{

@@ -108,6 +108,9 @@ func (service *Service) searchMediaSources(
 	if err != nil {
 		return retrieval.Report{}, err
 	}
+	if err := service.annotateRenditionWarnings(ctx, &report, profile.record.Fingerprint); err != nil {
+		return retrieval.Report{}, err
+	}
 	if len(report.Results) > prepared.limit {
 		report.Results = report.Results[:prepared.limit]
 		report.Truncated = true
