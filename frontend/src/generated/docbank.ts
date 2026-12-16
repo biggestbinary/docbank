@@ -8055,6 +8055,7 @@ export interface PromotePhotoNodeRequest {
 
 export interface ProvenanceFact {
   active: boolean;
+  content_version_id?: string;
   /** @pattern ^[0-9a-f]{64}$ */
   identity: string;
   ingest_id: string;
@@ -8105,6 +8106,36 @@ export interface ProvenancePage {
      */
   limit: number;
   node: Node;
+  /** @minimum 0 */
+  offset: number;
+  /** @minimum 0 */
+  total: number;
+}
+
+export interface ProvenanceVersion {
+  active: boolean;
+  /** @pattern ^[0-9a-f]{64}$ */
+  blob_hash: string;
+  content_version_id: string;
+  /** @minimum 1 */
+  node_id: number;
+  observed_at: string;
+  original_mtime?: string;
+  /** @minLength 1 */
+  original_path: string;
+  /** @pattern ^[0-9a-f]{64}$ */
+  provenance_identity: string;
+}
+
+export interface ProvenanceVersionPage {
+  /** A URL to the JSON Schema for this object. */
+  readonly $schema?: string;
+  items: ProvenanceVersion[];
+  /**
+     * @minimum 1
+     * @maximum 1000
+     */
+  limit: number;
   /** @minimum 0 */
   offset: number;
   /** @minimum 0 */
@@ -10544,6 +10575,10 @@ export type ReplaceNodeContentHeaders = {
  */
 'If-Match': string;
 /**
+ * Optional JSON origin fact recorded with the new version in the same transaction: {"source_kind","source_description","original_path","supersedes"?}. The fact is bound to that version and returned by GET /nodes/{id}/provenance and GET /provenance/versions. If any check fails, nothing is written.
+ */
+'X-Docbank-Provenance'?: string;
+/**
  * Expected lowercase hexadecimal SHA-256 of the request body
  * @pattern ^[0-9a-f]{64}$
  */
@@ -10967,6 +11002,28 @@ export type ListDocumentProcessingProfilesParams = {
 include_configured?: boolean;
 };
 
+export type ListProvenanceVersionsParams = {
+/**
+ * @minLength 1
+ * @maxLength 1024
+ */
+source_kind?: string;
+/**
+ * @minLength 1
+ * @maxLength 8192
+ */
+source_description?: string;
+/**
+ * @minimum 1
+ * @maximum 1000
+ */
+limit?: number;
+/**
+ * @minimum 0
+ */
+offset?: number;
+};
+
 export type ListPushSourcesParams = {
 /**
  * @maxLength 64
@@ -11320,6 +11377,10 @@ export type UploadFileHeaders = {
  * JSON URL fetch evidence
  */
 'X-Docbank-URL-Fetch'?: string;
+/**
+ * Optional JSON origin fact recorded with the new version in the same transaction: {"source_kind","source_description","original_path","supersedes"?}. The fact is bound to that version and returned by GET /nodes/{id}/provenance and GET /provenance/versions. If any check fails, nothing is written.
+ */
+'X-Docbank-Provenance'?: string;
 /**
  * Expected lowercase hexadecimal SHA-256 of the file payload
  * @pattern ^[0-9a-f]{64}$
@@ -20935,6 +20996,38 @@ return sessionJSON<DocumentSourceFenceResolution>(getResolveDocumentSourceFenceU
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(documentSourceFenceResolveRequest)
+  }
+);}
+
+
+
+export const getListProvenanceVersionsUrl = (params?: ListProvenanceVersionsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/provenance/versions?${stringifiedParams}` : `/api/v1/provenance/versions`
+}
+
+/**
+ * Returns every version bound to a caller-supplied fact with exactly this source_kind and source_description, oldest binding first, with the node, version and blob hash. A consumer that recorded its own receipt ID as the description recovers what it published from this call alone. Superseded facts stay listed with active=false.
+ * @summary Find content versions by the origin fact bound to them
+ */
+export const listProvenanceVersions = async (params?: ListProvenanceVersionsParams, options?: Parameters<typeof sessionJSON>[1]): Promise<ProvenanceVersionPage> => {
+
+  return sessionJSON<ProvenanceVersionPage>(getListProvenanceVersionsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
   }
 );}
 

@@ -22,6 +22,7 @@ nav = [
   {"Work with documents" = [
     {"Importing documents" = "usage/importing.md"},
     {"Push a folder" = "usage/pushing.md"},
+    {"Record where an upload came from" = "usage/upload-provenance.md"},
     {"Photo assets" = "usage/photos.md"},
     {"People" = "usage/people.md"},
     {"Email PDFs" = "usage/email-pdf.md"},

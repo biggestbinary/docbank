@@ -1136,6 +1136,10 @@ CREATE TABLE IF NOT EXISTS ingests (
 
 -- Mutable collection labels are separate from immutable ingest identity.
 -- A cleared label retains its row so optimistic-concurrency fences never reset.
+-- Receipt lookups find ingests by caller kind and description. The description
+-- prefix keeps entries small; the query still compares the whole value.
+CREATE INDEX IF NOT EXISTS ingests_source ON ingests(source_kind, substr(source_desc, 1, 256));
+
 CREATE TABLE IF NOT EXISTS collection_labels (
     ingest_id  TEXT PRIMARY KEY REFERENCES ingests(id),
     label      TEXT UNIQUE,
