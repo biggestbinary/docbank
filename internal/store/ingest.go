@@ -444,6 +444,9 @@ type ingestFileOptions struct {
 	// nodes before it creates one shared asset.
 	deferPhotoEnrollment bool
 	directoryPlan        *IngestDirectoryPlan
+	// origin is a caller-supplied fact bound to the resulting version in the
+	// same transaction.
+	origin *CallerProvenance
 }
 
 func (s *Store) ingestFile(
@@ -459,6 +462,9 @@ func (s *Store) ingestFile(
 		var err error
 		receipt, added, resolution, err = s.ingestFileTx(ctx, tx, run, parentID,
 			name, blobHash, size, mimeType, originalPath, originalMtime, options, physical...)
+		if err == nil && options.origin != nil {
+			receipt.Node, err = s.attachOriginTx(ctx, tx, receipt.Node, *options.origin)
+		}
 		if err != nil || run.state == nil || run.Stored() {
 			return err
 		}

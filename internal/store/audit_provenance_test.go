@@ -326,7 +326,7 @@ func TestAuditedProvenanceImportRequiresCallerSuppliedIngest(t *testing.T) {
 					return err
 				}
 				return persistAuditedProvenanceAppend(ctx, tx, s.vaultID, run.ID(), run.record.StartedAt,
-					sequence, authority, scopes, node, resulting, run.record, fact)
+					sequence, authority, scopes, node, resulting, run.record, fact, nil)
 			}))
 
 			// Export the fixture's populated tables directly: ExportMetadata
@@ -451,7 +451,7 @@ func TestAuditedProvenanceReplayRejectsDirectoryTarget(t *testing.T) {
 			return err
 		}
 		return persistAuditedProvenanceAppend(ctx, tx, s.vaultID, run.record.ID, run.record.StartedAt,
-			sequence, authority, scopes, prior, resulting, run.record, fact)
+			sequence, authority, scopes, prior, resulting, run.record, fact, nil)
 	}))
 	err = s.ValidateMetadata(ctx)
 	require.ErrorContains(t, err, "provenance mutation targets non-file node")
@@ -537,7 +537,7 @@ func TestAuditedProvenanceCanonicalRecords(t *testing.T) {
 						sequence, authority, scopes, node, resulting, run.record, fact, nil, ingestAdded)
 				}
 				return persistAuditedProvenanceAppend(ctx, tx, s.vaultID, operationID, testAuditTimestamp,
-					sequence, authority, scopes, node, resulting, run.record, fact)
+					sequence, authority, scopes, node, resulting, run.record, fact, nil)
 			}))
 			require.NoError(t, s.ValidateMetadata(ctx))
 			var bindings int64

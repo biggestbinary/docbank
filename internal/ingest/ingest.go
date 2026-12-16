@@ -412,6 +412,30 @@ func (p *PreparedUpload) CommitSource(ctx context.Context, kind, description, or
 	return result, nil
 }
 
+// CommitWithOrigin is Commit plus one caller-supplied origin fact. The file, its
+// version and the fact commit in one transaction, and a retry that converges on
+// an existing node binds the fact to that node's current version.
+func (p *PreparedUpload) CommitWithOrigin(ctx context.Context, origin store.CallerProvenance) (result UploadResult, retErr error) {
+	result = p.result
+	defer func() {
+		retErr = mutationCleanupResult(retErr, p.ing.cleanupLoose(ctx, result.ComputedHash))
+	}()
+	ingestID, err := p.ing.Store.BeginIngest(ctx, "upload", p.name)
+	if err != nil {
+		return result, err
+	}
+	result.Node, result.Added, err = p.ing.Store.IngestFileWithOrigin(
+		ctx, ingestID, p.parentID, p.directoryPlan, p.name, result.ComputedHash, result.ComputedSize,
+		p.mimeType, p.name, "", origin, result.physical)
+	if err != nil {
+		return result, err
+	}
+	if result.Added {
+		result.IngestID = ingestID.ID()
+	}
+	return result, nil
+}
+
 // CommitPush grants source and version authority only after transport verification.
 func (p *PreparedUpload) CommitPush(ctx context.Context, source store.PushSource) (result UploadResult, outcome string, retErr error) {
 	result = p.result
@@ -448,6 +472,16 @@ func (ing *Ingester) ReplaceContent(
 	ctx context.Context, nodeID, ifRev int64, mimeType string, r io.Reader,
 	expectedHash string, expectedSize int64,
 ) (result ReplacementResult, retErr error) {
+	return ing.ReplaceContentWithOrigin(ctx, nodeID, ifRev, mimeType, r, expectedHash, expectedSize, nil)
+}
+
+// ReplaceContentWithOrigin is ReplaceContent that also records one
+// caller-supplied origin fact, bound to the new version, in the same
+// transaction. A nil origin records nothing.
+func (ing *Ingester) ReplaceContentWithOrigin(
+	ctx context.Context, nodeID, ifRev int64, mimeType string, r io.Reader,
+	expectedHash string, expectedSize int64, origin *store.CallerProvenance,
+) (result ReplacementResult, retErr error) {
 	if !utf8.ValidString(mimeType) {
 		return result, errors.New("MIME type is not valid UTF-8")
 	}
@@ -457,6 +491,11 @@ func (ing *Ingester) ReplaceContent(
 	written, err := ing.CommitVerifiedContent(ctx, r, expectedHash, expectedSize, func(physical store.BlobPhysical) error {
 		result.physical = physical
 		var err error
+		if origin != nil {
+			result.Node, result.Version, err = ing.Store.ReplaceContentWithOrigin(
+				ctx, nodeID, ifRev, expectedHash, expectedSize, mimeType, *origin, physical)
+			return err
+		}
 		result.Node, result.Version, err = ing.Store.ReplaceContent(ctx, nodeID, ifRev, expectedHash, expectedSize, mimeType, physical)
 		return err
 	})

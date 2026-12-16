@@ -132,6 +132,7 @@ through `docbank openapi`, or at `GET /openapi.json`, `/openapi.yaml`, and
 | `GET /nodes/{id}/versions` | list immutable content versions newest-first, paginated (`limit`/`offset`) | Implemented |
 | `GET /nodes/{id}/provenance` | inspect immutable ingest-origin facts newest-first, paginated (`limit`/`offset`) | Implemented |
 | `POST /nodes/{id}/provenance` | append an immutable origin fact under the node revision | Implemented |
+| `GET /provenance/versions?source_kind=&source_description=` | find the content versions bound to one origin fact, such as a receipt ID; see [Record where an upload came from](../usage/upload-provenance.md) | Implemented |
 | `PUT\|DELETE /nodes/{id}/superseded-by/{successor_id}` · `PUT\|DELETE /nodes/{id}/effective-window` · `GET /nodes/{id}/validity` | declare or remove a document replacement, set or clear inclusive effective dates, or evaluate standing on an optional `as_of` date | Implemented |
 | `GET /photos/events` | stream committed photo changes as server-sent events | Implemented |
 | `GET /photos/assets/{asset_id}` · `GET /photos/nodes/{node_id}/asset` | inspect one bounded photo graph by asset or member node | Implemented |

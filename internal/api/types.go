@@ -618,8 +618,32 @@ type ProvenanceFact struct {
 	OriginalMTime     *string `json:"original_mtime,omitempty" format:"date-time"`
 	Supersedes        *string `json:"supersedes,omitempty" pattern:"^[0-9a-f]{64}$"`
 	Active            bool    `json:"active"`
+	// ContentVersionID is the content version the fact is bound to. It is
+	// absent for a node-level fact that was never bound to a version.
+	ContentVersionID string `json:"content_version_id,omitempty" format:"uuid"`
 
 	URLFetch *ingest.URLFetch `json:"url_fetch,omitempty"`
+}
+
+// ProvenanceVersion locates one content version through an origin fact bound
+// to it.
+type ProvenanceVersion struct {
+	ProvenanceIdentity string  `json:"provenance_identity" pattern:"^[0-9a-f]{64}$"`
+	NodeID             int64   `json:"node_id" minimum:"1"`
+	ContentVersionID   string  `json:"content_version_id" format:"uuid"`
+	BlobHash           string  `json:"blob_hash" pattern:"^[0-9a-f]{64}$"`
+	OriginalPath       string  `json:"original_path" minLength:"1"`
+	OriginalMTime      *string `json:"original_mtime,omitempty" format:"date-time"`
+	ObservedAt         string  `json:"observed_at"`
+	Active             bool    `json:"active"`
+}
+
+// ProvenanceVersionPage is one bounded page of versions bound to a source.
+type ProvenanceVersionPage struct {
+	Items  []ProvenanceVersion `json:"items"`
+	Total  int                 `json:"total" minimum:"0"`
+	Limit  int                 `json:"limit" minimum:"1" maximum:"1000"`
+	Offset int                 `json:"offset" minimum:"0"`
 }
 
 // ProvenanceAppendRequest is the wire form of one post-ingest origin fact.
@@ -1603,6 +1627,7 @@ func fromStoreProvenanceFact(fact store.ProvenanceFact) ProvenanceFact {
 		IngestStartedAt: fact.IngestStartedAt, SourceKind: fact.SourceKind,
 		SourceDescription: fact.SourceDescription, OriginalPath: fact.OriginalPath,
 		OriginalMTime: fact.OriginalMTime, Supersedes: fact.Supersedes, Active: fact.Active,
+		ContentVersionID: fact.ContentVersionID,
 	}
 }
 
