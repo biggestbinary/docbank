@@ -204,9 +204,9 @@ also accepts six independent write flags that you can combine at startup:
 These flags apply only to standalone MCP. The daemon-hosted catalog stays
 read-only.
 
-To expose fewer tools than these catalogs, enable
-[substrate mode](../configuration.md#substrate-mode) and list the allowed tools
-in `[substrate] mcp_tools`. Both transports then offer only those tools.
+To expose fewer tools than these catalogs, list the allowed tools in
+[`[mcp] tools`](../configuration.md#mcp-tool-allowlist). Both transports then
+offer only those tools.
 
 ## Connect over a trusted network
 

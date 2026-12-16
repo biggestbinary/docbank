@@ -13,17 +13,17 @@ import (
 	"go.kenn.io/docbank/internal/config"
 )
 
-func substrateServer(t *testing.T, tools ...string) *httptest.Server {
+func apiOnlyServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	ts, _ := newTestServer(t, func(d *api.Deps) {
-		d.Cfg.Substrate = config.SubstrateConfig{Enabled: true, MCPTools: tools}
+		d.Cfg.Intake = config.IntakeConfig{APIOnly: true}
 	})
 	return ts
 }
 
-func TestSubstrateRefusesBuiltInIntakeWithATypedError(t *testing.T) {
+func TestAPIOnlyRefusesBuiltInIntakeWithATypedError(t *testing.T) {
 	t.Parallel()
-	ts := substrateServer(t)
+	ts := apiOnlyServer(t)
 	for _, route := range []struct{ method, path string }{
 		{http.MethodPost, "/api/v1/ingest"},
 		{http.MethodPost, "/api/v1/ingest/stream"},
@@ -49,9 +49,9 @@ func TestSubstrateRefusesBuiltInIntakeWithATypedError(t *testing.T) {
 	}
 }
 
-func TestSubstrateRefusesURLFetchUploadsButKeepsPlainUploads(t *testing.T) {
+func TestAPIOnlyRefusesURLFetchUploadsButKeepsPlainUploads(t *testing.T) {
 	t.Parallel()
-	ts := substrateServer(t)
+	ts := apiOnlyServer(t)
 	fetched := uploadRequest{
 		name: "page.txt", content: []byte("synthetic fetched bytes"), parentPath: "/inbox",
 		urlFetch: `{"version":1,"requested_url":"https://example.test/page.txt","final_url":"https://example.test/page.txt"}`,
@@ -67,38 +67,63 @@ func TestSubstrateRefusesURLFetchUploadsButKeepsPlainUploads(t *testing.T) {
 	assert.Equal(t, http.StatusCreated, resp.StatusCode, body)
 }
 
-func TestSubstrateKeepsReadsAndWatchSettingsReadable(t *testing.T) {
+func TestAPIOnlyKeepsReadsAndWatchSettingsReadable(t *testing.T) {
 	t.Parallel()
-	ts := substrateServer(t, "search_documents")
+	ts := apiOnlyServer(t)
 	for _, path := range []string{"/api/v1/info", "/api/v1/watches", "/api/v1/settings/watches"} {
 		resp, body := get(t, ts, path, nil)
 		assert.Equal(t, http.StatusOK, resp.StatusCode, path+": "+body)
 	}
-	resp, body := get(t, ts, "/api/v1/substrate", nil)
-	require.Equal(t, http.StatusOK, resp.StatusCode, body)
-	var status api.SubstrateStatus
-	require.NoError(t, json.Unmarshal([]byte(body), &status))
-	assert.Equal(t, api.SubstrateStatus{Enabled: true, MCPTools: []string{"search_documents"}}, status)
 }
 
-func TestSubstrateRequiresAuthenticationBeforeRefusing(t *testing.T) {
+func restrictionsFor(t *testing.T, mutate func(*api.Deps)) api.RestrictionsStatus {
+	t.Helper()
+	ts, _ := newTestServer(t, mutate)
+	resp, body := get(t, ts, "/api/v1/restrictions", nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, body)
+	var status api.RestrictionsStatus
+	require.NoError(t, json.Unmarshal([]byte(body), &status))
+	return status
+}
+
+func TestRestrictionsReportEachControlAlone(t *testing.T) {
 	t.Parallel()
-	ts := substrateServer(t)
+	assert.Equal(t, api.RestrictionsStatus{}, restrictionsFor(t, nil))
+	assert.Equal(t, api.RestrictionsStatus{IntakeAPIOnly: true}, restrictionsFor(t, func(d *api.Deps) {
+		d.Cfg.Intake.APIOnly = true
+	}))
+	assert.Equal(t, api.RestrictionsStatus{MCPToolsLimited: true, MCPTools: []string{"search_documents"}}, restrictionsFor(t, func(d *api.Deps) {
+		d.Cfg.MCP.Tools = []string{"search_documents"}
+	}))
+	assert.Equal(t, api.RestrictionsStatus{MCPToolsLimited: true}, restrictionsFor(t, func(d *api.Deps) {
+		d.Cfg.MCP.Tools = []string{}
+	}), "an empty list is limited: it offers no tool")
+	assert.Equal(t, api.RestrictionsStatus{IntakeAPIOnly: true, MCPToolsLimited: true, MCPTools: []string{"get_document"}}, restrictionsFor(t, func(d *api.Deps) {
+		d.Cfg.Intake.APIOnly = true
+		d.Cfg.MCP.Tools = []string{"get_document"}
+	}))
+}
+
+func TestMCPToolsAloneKeepIntakeOpen(t *testing.T) {
+	t.Parallel()
+	ts, _ := newTestServer(t, func(d *api.Deps) { d.Cfg.MCP.Tools = []string{"search_documents"} })
+	resp, body := do(t, ts, http.MethodPost, "/api/v1/ingest/preflight", nil, map[string]any{"paths": []string{t.TempDir()}})
+	assert.Equal(t, http.StatusOK, resp.StatusCode, body)
+	assert.NotContains(t, body, "intake_disabled")
+}
+
+func TestAPIOnlyRequiresAuthenticationBeforeRefusing(t *testing.T) {
+	t.Parallel()
+	ts := apiOnlyServer(t)
 	resp, body := do(t, ts, http.MethodPost, "/api/v1/ingest", map[string]string{"X-Api-Key": ""}, nil)
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, body)
 	assert.NotContains(t, body, "intake_disabled")
 }
 
-func TestDefaultsKeepIntakeAndReportSubstrateOff(t *testing.T) {
+func TestDefaultsKeepIntakeOpen(t *testing.T) {
 	t.Parallel()
 	ts, _ := newTestServer(t, nil)
-	resp, body := get(t, ts, "/api/v1/substrate", nil)
-	require.Equal(t, http.StatusOK, resp.StatusCode, body)
-	var status api.SubstrateStatus
-	require.NoError(t, json.Unmarshal([]byte(body), &status))
-	assert.Equal(t, api.SubstrateStatus{}, status)
-
-	resp, body = do(t, ts, http.MethodPost, "/api/v1/ingest/preflight", nil, map[string]any{"paths": []string{t.TempDir()}})
+	resp, body := do(t, ts, http.MethodPost, "/api/v1/ingest/preflight", nil, map[string]any{"paths": []string{t.TempDir()}})
 	assert.Equal(t, http.StatusOK, resp.StatusCode, body)
 	assert.NotContains(t, body, "intake_disabled")
 

@@ -1310,8 +1310,8 @@ func TestRunLocalTextPhase(t *testing.T) {
 func TestDaemonStatusRunningProviderNeedsRestart(t *testing.T) {
 	setupFakeDaemon(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/api/v1/substrate" {
-			_, _ = fmt.Fprint(w, `{"enabled":false}`)
+		if r.URL.Path == "/api/v1/restrictions" {
+			_, _ = fmt.Fprint(w, `{"intake_api_only":false,"mcp_tools_limited":false}`)
 			return
 		}
 		assert.Equal(t, "/api/v1/processing/local/status", r.URL.Path)
@@ -1373,8 +1373,8 @@ func TestDaemonStatusMeaningWireValues(t *testing.T) {
 		t.Run(tc.state+"/"+tc.provider, func(t *testing.T) {
 			setupFakeDaemon(t, func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
-				if r.URL.Path == "/api/v1/substrate" {
-					_, _ = fmt.Fprint(w, `{"enabled":false}`)
+				if r.URL.Path == "/api/v1/restrictions" {
+					_, _ = fmt.Fprint(w, `{"intake_api_only":false,"mcp_tools_limited":false}`)
 					return
 				}
 				assert.Equal(t, "/api/v1/processing/local/status", r.URL.Path)
