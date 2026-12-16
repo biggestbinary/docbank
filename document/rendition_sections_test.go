@@ -148,3 +148,54 @@ func TestRenditionUnitPathsMatchRetainedOutline(t *testing.T) {
 	assert.Equal(t, rendition.Units[2].HeadingPath, rendition.Units[3].HeadingPath, "a headingless unit continues the open path")
 	assert.Equal(t, []string{"Guide", "Usage"}, rendition.Units[4].HeadingPath)
 }
+
+func buildSectionRenditionCapped(t *testing.T, unitCap int, units ...SourceEvidenceUnitV1) RenditionV1 {
+	t.Helper()
+	evidence := normalizeRenditionEvidence(t, SourceEvidenceV1{
+		ContractVersion: SourceEvidenceContractV1, Completeness: EvidenceComplete,
+		Family: "text", UnitKind: EvidenceUnitSection, Units: units})
+	policy, err := NewRenditionPolicy(testRenditionLimits(100_000))
+	require.NoError(t, err)
+	rendition, err := buildRenditionV1(evidence, policy, unitCap)
+	require.NoError(t, err)
+	return rendition
+}
+
+func TestBuildRenditionSplitKeepsRoomForLaterUnits(t *testing.T) {
+	t.Parallel()
+	units := []SourceEvidenceUnitV1{
+		sectionUnit(0, "# A\n\none"),
+		sectionUnit(1, "# B\n\ntwo\n\n# C\n\nthree\n\n# D\n\nfour"),
+		sectionUnit(2, "after"), sectionUnit(3, "last")}
+	// Four evidence units, cap 5: the second unit may become two pieces at most.
+	// Cutting it into three would leave no slot for the two units after it.
+	rendition := buildSectionRenditionCapped(t, 5, units...)
+	require.LessOrEqual(t, len(rendition.Units), 5)
+	for index, unit := range rendition.Units {
+		require.Equal(t, index, unit.Order)
+	}
+	seen := map[string]bool{}
+	for _, unit := range rendition.Units {
+		seen[unit.EvidenceUnitID] = true
+	}
+	require.Len(t, seen, 4, "every evidence unit keeps at least one rendition unit")
+	// With room, the same units are cut at every heading.
+	require.Len(t, buildSectionRenditionCapped(t, 100, units...).Units, 6)
+	// Cap exactly the unit count: nothing may be cut.
+	require.Len(t, buildSectionRenditionCapped(t, 4, units...).Units, 4)
+}
+
+func TestBuildRenditionRejectedSplitKeepsOpenHeadings(t *testing.T) {
+	t.Parallel()
+	units := []SourceEvidenceUnitV1{
+		sectionUnit(0, "# Guide\n\nintro"),
+		sectionUnit(1, "## Setup\n\nsetup\n\n## Usage\n\nuse\n\n## More\n\nmore"),
+		sectionUnit(2, "continues")}
+	// Unit 1 cannot be cut (3 pieces + 1 later slot > cap 3), so it stays whole
+	// under the heading open before it, and the next unit continues that same
+	// path rather than the last heading inside the rejected unit.
+	rendition := buildSectionRenditionCapped(t, 3, units...)
+	require.Len(t, rendition.Units, 3)
+	require.Equal(t, []string{"Guide"}, rendition.Units[1].HeadingPath)
+	require.Equal(t, []string{"Guide"}, rendition.Units[2].HeadingPath)
+}
