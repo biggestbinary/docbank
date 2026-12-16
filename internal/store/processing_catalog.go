@@ -235,6 +235,49 @@ func ValidateRenditionBuildRecord(record RenditionBuildRecord) error {
 	return err
 }
 
+// RenditionUnits returns the units of one completed build in order, with their
+// heading paths and locators, and nothing else of the build. A search hit uses
+// it to name the section a chunk sits in.
+func (s *Store) RenditionUnits(ctx context.Context, buildID string) (_ []RenditionUnitRecord, retErr error) {
+	defer func() { retErr = preserveCanceledDBError(ctx, retErr) }()
+	if err := validateCatalogSHA256(buildID, "rendition build ID"); err != nil {
+		return nil, fmt.Errorf("rendition build %q: %w", buildID, ErrNotFound)
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT unit_id,evidence_unit_id,unit_order,checksum,heading_path_json,locator_json
+		FROM rendition_units WHERE build_id=$1 ORDER BY unit_order,unit_id`, buildID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { retErr = errors.Join(retErr, rows.Close()) }()
+	var units []RenditionUnitRecord
+	for rows.Next() {
+		if len(units) == maxRenditionUnits {
+			return nil, fmt.Errorf("rendition build %s exceeds unit limit", buildID)
+		}
+		var unit RenditionUnitRecord
+		var headingPath, locator string
+		if err := rows.Scan(&unit.ID, &unit.EvidenceUnitID, &unit.Order, &unit.Checksum,
+			&headingPath, &locator); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(headingPath), &unit.HeadingPath); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(locator), &unit.Locator); err != nil {
+			return nil, err
+		}
+		units = append(units, unit)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(units) == 0 {
+		return nil, fmt.Errorf("rendition build %s: %w", buildID, ErrNotFound)
+	}
+	return units, nil
+}
+
 // RenditionBuild returns one completed immutable build, including a dormant
 // build that has no attachment or serving head. Reading a build grants no
 // publication authority.
@@ -1342,9 +1385,8 @@ func validateCatalogSectionLocator(locator document.EvidenceLocatorV1) error {
 		return nil
 	}
 	for _, value := range []string{locator.AnchorID, locator.HeadingSlug} {
-		if !utf8.ValidString(value) || utf8.RuneCountInString(value) > document.MaxTextAnchorChars ||
-			!norm.NFC.IsNormalString(value) {
-			return errors.New("section locator anchor must be bounded NFC UTF-8")
+		if !utf8.ValidString(value) || utf8.RuneCountInString(value) > document.MaxTextAnchorChars {
+			return errors.New("section locator anchor must be bounded UTF-8")
 		}
 	}
 	if locator.AnchorID == "" {

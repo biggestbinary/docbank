@@ -51,6 +51,12 @@ const (
 type mediaEvidenceInput struct {
 	excerpt string
 	span    *MediaTimeSpan
+	// evidenceUnitID and cuts place the chunk in a rendition unit: the evidence
+	// unit it was cut from, that unit's heading-scoped pieces, and the chunk's
+	// rune range inside the unit's text.
+	evidenceUnitID     string
+	cuts               []document.UnitCut
+	runeStart, runeEnd int
 }
 
 func NewMediaEvidenceResolver(blobs MediaEvidenceBlobReader) *MediaEvidenceResolver {
@@ -94,6 +100,32 @@ func (resolver *MediaEvidenceResolver) resolveInput(ctx context.Context, artifac
 		input.span = new(*input.span)
 	}
 	return input, nil
+}
+
+// locate names the heading section holding the chunk, from the rendition units
+// cut out of the chunk's evidence unit. It returns nil when the build predates
+// section locators or the unit's pieces cannot be matched one to one, so a hit
+// never names a section it is not sure of.
+func (input mediaEvidenceInput) locate(units []store.RenditionUnitRecord) *Locator {
+	var pieces []store.RenditionUnitRecord
+	for _, unit := range units {
+		if unit.EvidenceUnitID == input.evidenceUnitID {
+			pieces = append(pieces, unit)
+		}
+	}
+	index := 0
+	if len(pieces) != 1 {
+		if len(pieces) != len(input.cuts) {
+			return nil
+		}
+		if index = document.PieceOfChunk(input.cuts, input.runeStart, input.runeEnd); index < 0 {
+			return nil
+		}
+	}
+	if len(pieces) == 0 {
+		return nil
+	}
+	return LocatorFromEvidence(pieces[index].Locator, pieces[index].HeadingPath)
 }
 
 func mediaEvidenceInputBytes(inputs map[string]mediaEvidenceInput) int64 {
@@ -143,6 +175,7 @@ func (resolver *MediaEvidenceResolver) load(ctx context.Context, artifacts store
 		return nil, err
 	}
 	inputs := make(map[string]mediaEvidenceInput, len(generation.Inputs))
+	unitCuts := make(map[int][]document.UnitCut)
 	for _, input := range generation.Inputs {
 		span, err := MediaTimeSpanFromLocator(evidence.Units[input.SourceSpan.UnitIndex].Locator)
 		if err != nil {
@@ -152,7 +185,14 @@ func (resolver *MediaEvidenceResolver) load(ctx context.Context, artifacts store
 		if generation.Version == document.EmbeddingInputGenerationHeadingsVersion {
 			excerpt = document.FormatRenditionHeadingContext(input.HeadingPath, excerpt)
 		}
-		inputs[input.Key] = mediaEvidenceInput{excerpt: excerpt, span: span}
+		unit := evidence.Units[input.SourceSpan.UnitIndex]
+		cuts, ok := unitCuts[input.SourceSpan.UnitIndex]
+		if !ok {
+			cuts = document.UnitCuts(unit.Text)
+			unitCuts[input.SourceSpan.UnitIndex] = cuts
+		}
+		inputs[input.Key] = mediaEvidenceInput{excerpt: excerpt, span: span, evidenceUnitID: unit.ID,
+			cuts: cuts, runeStart: input.SourceSpan.CharStart, runeEnd: input.SourceSpan.CharEnd}
 	}
 	return inputs, nil
 }

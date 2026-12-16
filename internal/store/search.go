@@ -58,6 +58,9 @@ type ExplainedLexicalCandidate struct {
 	BlobHash     string
 	Excerpt      string
 	Locator      document.EvidenceLocatorV1
+	// HeadingPath is the heading path of the rendition unit that matched, or
+	// nil for evidence without one.
+	HeadingPath []string
 	// Score is the raw lexical relevance of the evidence that surfaced the
 	// candidate: the negated SQLite FTS5 BM25 rank, or the PostgreSQL text
 	// rank. Higher is better. It is nil when the read has no lexical rank,
@@ -282,6 +285,7 @@ func (s *Store) searchExplainedLexicalCandidates(ctx context.Context, query stri
 		type candidateKey struct {
 			nodeID  int64
 			buildID string
+			anchor  string
 		}
 		seenContent := make(map[candidateKey]struct{}, remaining+1)
 		for rows.Next() {
@@ -296,12 +300,15 @@ func (s *Store) searchExplainedLexicalCandidates(ctx context.Context, query stri
 				return err
 			}
 			candidate.Node, candidate.Match = node, SearchMatchContent
-			if _, duplicate := nameSeen[node.ID]; duplicate && !contentFirst {
+			if _, duplicate := nameSeen[node.ID]; duplicate && !contentFirst && !opts.PerSection {
 				continue
 			}
 			key := candidateKey{nodeID: node.ID}
 			if len(opts.SelectedBuilds) != 0 {
 				key.buildID = candidate.BuildID
+			}
+			if opts.PerSection {
+				key.anchor = candidate.Locator.AnchorID
 			}
 			if _, duplicate := seenContent[key]; duplicate {
 				continue
@@ -413,12 +420,17 @@ func scanExplainedLexicalRow(row interface{ Scan(dest ...any) error }, candidate
 			return Node{}, fmt.Errorf("decoding lexical evidence locator: %w", err)
 		}
 	}
-	if providerID == document.ImageUnderstandingProviderID {
+	if headingsJSON != "" {
 		var headings []string
 		if err := json.Unmarshal([]byte(headingsJSON), &headings); err != nil {
 			return Node{}, fmt.Errorf("decoding lexical evidence headings: %w", err)
 		}
-		candidate.excerptPrefix = document.FormatRenditionHeadingContext(headings, "")
+		if len(headings) != 0 {
+			candidate.HeadingPath = headings
+		}
+		if providerID == document.ImageUnderstandingProviderID {
+			candidate.excerptPrefix = document.FormatRenditionHeadingContext(headings, "")
+		}
 	}
 	candidate.setExcerpt(candidate.Excerpt)
 	return node, nil
@@ -466,6 +478,10 @@ type SearchOptions struct {
 	ModifiedSince     string
 	ModifiedBefore    string
 	ContentVersionIDs []string
+	// PerSection keeps the best lexical and semantic evidence of each heading
+	// section of a document instead of the best of the whole document. Evidence
+	// without a section locator keeps one entry per document.
+	PerSection bool
 }
 
 type SearchSelectedBuild struct {
@@ -1295,8 +1311,8 @@ func (s *Store) semanticCandidatesTx(ctx context.Context, tx metadataQuerier, pr
 			}
 			eligible[key] = entries
 		}
-		result.Candidates, result.Truncated, result.NextNeighbor = reduceSemanticCandidates(s.vaultID, vectorSpaceID,
-			neighbors[:prefix], limit, eligible, excludedNodes)
+		result.Candidates, result.Truncated, result.NextNeighbor = reduceSemanticCandidatesBy(s.vaultID, vectorSpaceID,
+			neighbors[:prefix], limit, eligible, excludedNodes, normalized.PerSection)
 		if result.Truncated || prefix == len(neighbors) {
 			break
 		}
@@ -1546,7 +1562,22 @@ func (s *Store) loadSemanticMemberships(ctx context.Context, tx metadataQuerier,
 func reduceSemanticCandidates(vaultID, vectorSpaceID string, neighbors []vectorindex.Neighbor,
 	limit int, eligible map[semanticEligibilityKey][]SemanticSearchCandidate, excludedNodes map[int64]struct{},
 ) ([]SemanticSearchCandidate, bool, int) {
+	return reduceSemanticCandidatesBy(vaultID, vectorSpaceID, neighbors, limit, eligible, excludedNodes, false)
+}
+
+// reduceSemanticCandidatesBy keeps the best chunk of each document, or with
+// perSection every chunk, so the caller can group them by the section each
+// one sits in. A chunk is one neighbor of one document either way.
+func reduceSemanticCandidatesBy(vaultID, vectorSpaceID string, neighbors []vectorindex.Neighbor,
+	limit int, eligible map[semanticEligibilityKey][]SemanticSearchCandidate, excludedNodes map[int64]struct{},
+	perSection bool,
+) ([]SemanticSearchCandidate, bool, int) {
+	type chunkKey struct {
+		nodeID  int64
+		inputID string
+	}
 	seen := make(map[int64]struct{}, limit+1)
+	seenChunks := make(map[chunkKey]struct{}, limit+1)
 	candidates := make([]SemanticSearchCandidate, 0, min(limit+1, len(eligible)))
 	for index, neighbor := range neighbors {
 		entries := eligible[semanticEligibilityKey{VectorSetID: neighbor.SetID,
@@ -1555,10 +1586,18 @@ func reduceSemanticCandidates(vaultID, vectorSpaceID string, neighbors []vectori
 			if _, excluded := excludedNodes[entry.NodeID]; excluded {
 				continue
 			}
-			if _, duplicate := seen[entry.NodeID]; duplicate {
-				continue
+			if perSection {
+				key := chunkKey{entry.NodeID, neighbor.InputKey}
+				if _, duplicate := seenChunks[key]; duplicate {
+					continue
+				}
+				seenChunks[key] = struct{}{}
+			} else {
+				if _, duplicate := seen[entry.NodeID]; duplicate {
+					continue
+				}
+				seen[entry.NodeID] = struct{}{}
 			}
-			seen[entry.NodeID] = struct{}{}
 			candidate := entry
 			candidate.VaultID = vaultID
 			candidate.VectorSpaceID = vectorSpaceID

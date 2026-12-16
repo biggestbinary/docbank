@@ -714,6 +714,11 @@ func fromDocumentSearchReport(report processing.SearchReport, explain bool) Docu
 			ContentVersionID: item.Document.ContentVersionID, Rank: item.Rank, Score: item.Score,
 			RerankRelevance: item.RerankRelevance, Path: item.Path, Excerpt: item.Excerpt, LexicalRank: item.LexicalRank,
 			SemanticRank: item.SemanticRank, LexicalScore: item.LexicalScore, SemanticScore: item.SemanticScore, Warnings: slices.Clone(item.Warnings), Evidence: make([]DocumentEvidenceReference, len(item.Evidence))}
+		if l := item.Locator; l != nil {
+			converted.Locator = &DocumentSearchLocator{AnchorID: l.AnchorID, HeadingSlug: l.HeadingSlug,
+				HeadingPath: slices.Clone(l.HeadingPath), ContentSHA256: l.ContentSHA256,
+				LineStart: l.LineStart, LineEnd: l.LineEnd, RuneStart: l.RuneStart, RuneEnd: l.RuneEnd}
+		}
 		if v := item.Validity; v != nil {
 			converted.Validity = &DocumentResultValidity{State: string(v.State), EffectiveFrom: v.EffectiveFrom, EffectiveTo: v.EffectiveTo, SupersededBy: make([]DocumentValiditySuccessor, 0, len(v.SupersededBy))}
 			for _, next := range v.SupersededBy {
@@ -938,7 +943,7 @@ func validateDocumentSearch(ctx context.Context, service *processing.Service, in
 		ContentFirst: input.ContentFirst,
 		Mode:         input.Mode, Limit: input.Limit, Profile: input.Profile,
 		BindingID: input.BindingID, Explain: input.Explain, Rerank: input.Rerank,
-		MinSimilarity: input.MinSimilarity})
+		MinSimilarity: input.MinSimilarity, Granularity: retrieval.Granularity(input.Granularity)})
 	if err != nil {
 		return fromProcessingError(err)
 	}
@@ -959,7 +964,7 @@ func searchDocuments(ctx context.Context, service *processing.Service, input Doc
 		ContentFirst: input.ContentFirst,
 		Mode:         input.Mode, Limit: input.Limit, Profile: input.Profile,
 		BindingID: input.BindingID, Explain: input.Explain, MinSimilarity: input.MinSimilarity,
-		Rerank: input.Rerank, MediaSources: toMediaSearchSources(input.MediaSources),
+		Granularity: retrieval.Granularity(input.Granularity), Rerank: input.Rerank, MediaSources: toMediaSearchSources(input.MediaSources),
 		Fence: processing.SourceFence{VaultUID: input.Fence.VaultUID,
 			ContentVersionIDs: input.Fence.ContentVersionIDs}})
 	if err != nil {

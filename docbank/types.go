@@ -478,6 +478,8 @@ type DocumentSearchRequest struct {
 	// MinSimilarity drops vector candidates whose raw similarity is below it
 	// before fusion. Valid only for semantic and hybrid modes.
 	MinSimilarity *float64 `json:"min_similarity,omitzero"`
+	// Granularity is "document" (the default) or "section".
+	Granularity string `json:"granularity,omitzero"`
 
 	Explain      bool `json:"explain,omitzero"`
 	ContentFirst bool `json:"content_first,omitzero"`
@@ -534,6 +536,18 @@ type DocumentValiditySuccessor struct {
 	Path          string `json:"path"`
 }
 
+// DocumentSearchLocator names the heading section a search result sits in.
+type DocumentSearchLocator struct {
+	AnchorID      string   `json:"anchor_id"`
+	HeadingSlug   string   `json:"heading_slug,omitzero"`
+	HeadingPath   []string `json:"heading_path"`
+	ContentSHA256 string   `json:"content_sha256"`
+	LineStart     int      `json:"line_start"`
+	LineEnd       int      `json:"line_end"`
+	RuneStart     int      `json:"rune_start"`
+	RuneEnd       int      `json:"rune_end"`
+}
+
 type DocumentSearchResult struct {
 	Validity         *DocumentResultValidity `json:"validity,omitzero"`
 	VaultUID         string                  `json:"vault_uid"`
@@ -553,6 +567,7 @@ type DocumentSearchResult struct {
 	// Warnings are the active rendition's provenance and confidence tokens:
 	// converted_format, machine_ocr, partial_ocr_failure, degraded_provenance.
 	Warnings []string                    `json:"warnings,omitzero" maxItems:"256"`
+	Locator  *DocumentSearchLocator      `json:"locator,omitzero"`
 	Evidence []DocumentEvidenceReference `json:"evidence"`
 }
 

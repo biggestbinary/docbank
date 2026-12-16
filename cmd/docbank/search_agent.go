@@ -82,6 +82,7 @@ type searchAgentHit struct {
 	// lexicalScore and semanticScore are raw lane scores; nil means the lane missed.
 	lexicalScore, semanticScore *float64
 	excerpt                     string
+	locator                     *api.DocumentSearchLocator
 }
 
 func writeSearchAgentHit(cmd *cobra.Command, hit searchAgentHit) error {
@@ -96,6 +97,13 @@ func writeSearchAgentHit(cmd *cobra.Command, hit searchAgentHit) error {
 		}
 	}
 	line += " path=" + searchAgentValue(hit.path)
+	if l := hit.locator; l != nil {
+		line += fmt.Sprintf(" anchor=%s lines=%d-%d runes=%d-%d content_sha256=%s", searchAgentValue(l.AnchorID),
+			l.LineStart, l.LineEnd, l.RuneStart, l.RuneEnd, l.ContentSHA256)
+		if len(l.HeadingPath) > 0 {
+			line += " heading_path=" + searchAgentValue(strings.Join(l.HeadingPath, " > "))
+		}
+	}
 	if hit.ranked {
 		line += " excerpt=" + searchAgentValue(searchAgentExcerpt(hit.excerpt))
 	}
@@ -177,7 +185,7 @@ func writeDocumentSearchAgent(cmd *cobra.Command, query string, report api.Docum
 		}
 		if err := writeSearchAgentHit(cmd, searchAgentHit{nodeID: hit.NodeID, match: match, path: hit.Path,
 			ranked: true, score: hit.Score, excerpt: hit.Excerpt, validity: hit.Validity,
-			lexicalScore: hit.LexicalScore, semanticScore: hit.SemanticScore}); err != nil {
+			lexicalScore: hit.LexicalScore, semanticScore: hit.SemanticScore, locator: hit.Locator}); err != nil {
 			return err
 		}
 	}

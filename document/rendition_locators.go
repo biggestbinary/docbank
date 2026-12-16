@@ -2,7 +2,6 @@ package document
 
 import (
 	"bytes"
-	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -129,48 +128,34 @@ func (spans sectionSpans) innermost(offset int) *sectionSpan {
 // UnitCut is one heading-scoped piece of a unit's text, in runes.
 type UnitCut struct {
 	RuneStart, RuneEnd int
-	// Title is the plain title of the piece's heading; the text before a
-	// unit's first heading has none.
-	Title string
 }
 
 // UnitCuts lists the pieces BuildRenditionV1 cuts a unit's text into at its
 // top-level headings, or one piece for text without headings. It reads the
-// text a provider reported, so it is exact for text the rendition keeps as
-// written and approximate for text the sanitizer rewrote; a caller that maps a
-// chunk to a rendition unit should check the piece count and titles.
+// text a provider reported, in the coordinates of the evidence unit, so a
+// chunk span of that unit can be placed in a piece. The rendition cuts the
+// sanitized text, which can lose a heading to truncation, so a caller checks
+// that the piece count equals the number of rendition units cut from the
+// evidence unit before trusting the order.
 func UnitCuts(text string) []UnitCut {
-	whole := []UnitCut{{RuneStart: 0, RuneEnd: utf8.RuneCountInString(text)}}
-	scanned, err := ScanMarkdownHeadings([]byte(text), NewMarkdownSectionParser(), MaxTextNavigationHeadings)
-	if err != nil || len(scanned) == 0 {
-		return whole
+	cuts := headingCuts(text)
+	if len(cuts) == 0 {
+		return []UnitCut{{RuneStart: 0, RuneEnd: utf8.RuneCountInString(text)}}
 	}
-	var byteCuts []int
-	var titles []string
-	if first := scanned[0].Offset; first > 0 && strings.TrimSpace(text[:first]) != "" {
-		byteCuts, titles = append(byteCuts, 0), append(titles, "")
-	}
-	for i, heading := range scanned {
-		start := heading.Offset
-		if i == 0 && len(byteCuts) == 0 {
-			start = 0
-		}
-		byteCuts, titles = append(byteCuts, start), append(titles, heading.PlainTitle)
-	}
-	cuts := make([]UnitCut, len(byteCuts))
-	for i, start := range byteCuts {
+	result := make([]UnitCut, len(cuts))
+	for i, cut := range cuts {
 		end := len(text)
-		if i+1 < len(byteCuts) {
-			end = byteCuts[i+1]
+		if i+1 < len(cuts) {
+			end = cuts[i+1].start
 		}
-		cuts[i] = UnitCut{RuneStart: utf8.RuneCountInString(text[:start]),
-			RuneEnd: utf8.RuneCountInString(text[:end]), Title: titles[i]}
+		result[i] = UnitCut{RuneStart: utf8.RuneCountInString(text[:cut.start]),
+			RuneEnd: utf8.RuneCountInString(text[:end])}
 	}
-	return cuts
+	return result
 }
 
-// PieceOfChunk picks the piece of a cut unit that holds most of the rune range
-// [start, end). Ties go to the earlier piece. It returns -1 for an empty range.
+// PieceOfChunk picks the piece that holds most of the rune range [start, end).
+// Ties go to the earlier piece. It returns -1 for an empty range.
 func PieceOfChunk(cuts []UnitCut, start, end int) int {
 	best, bestOverlap := -1, 0
 	for i, cut := range cuts {
@@ -180,27 +165,4 @@ func PieceOfChunk(cuts []UnitCut, start, end int) int {
 		}
 	}
 	return best
-}
-
-// SectionOfChunk resolves the rendition unit that holds a chunk of an evidence
-// unit. pieces are the locators and heading paths of the rendition units cut
-// from that evidence unit, in order. It reports false when the unit's cuts do
-// not line up with its rendition units, so the chunk has no certain section.
-func SectionOfChunk(cuts []UnitCut, headingPaths [][]string, start, end int) (int, bool) {
-	if len(headingPaths) == 1 {
-		return 0, true
-	}
-	if len(cuts) != len(headingPaths) {
-		return 0, false
-	}
-	for i, cut := range cuts {
-		if cut.Title == "" || len(headingPaths[i]) == 0 {
-			continue
-		}
-		if !slices.Equal([]string{cut.Title}, headingPaths[i][len(headingPaths[i])-1:]) {
-			return 0, false
-		}
-	}
-	piece := PieceOfChunk(cuts, start, end)
-	return piece, piece >= 0
 }

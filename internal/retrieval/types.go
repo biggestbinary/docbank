@@ -29,6 +29,57 @@ const (
 	ModeHybrid   Mode = "hybrid"
 )
 
+// Granularity says what one search result is: a whole document, or one heading
+// section of a document.
+type Granularity string
+
+const (
+	// GranularityDocument returns each document once, with the locator of its
+	// best-matching section.
+	GranularityDocument Granularity = "document"
+	// GranularitySection ranks the heading sections of a document independently,
+	// each as a result of its own.
+	GranularitySection Granularity = "section"
+)
+
+// ValidateGranularity accepts the empty default and the two named values.
+func ValidateGranularity(value Granularity) error {
+	switch value {
+	case "", GranularityDocument, GranularitySection:
+		return nil
+	}
+	return fmt.Errorf("%w: granularity must be document or section", ErrInvalidSearchRequest)
+}
+
+// Locator names the heading section a hit sits in, under
+// document.SectionAnchorGrammarV1, and carries the verification metadata that
+// resolves it in the retained Markdown: the same fields the outline and
+// read_text_section report. Spans cover the whole section, subsections
+// included, not the matching passage.
+type Locator struct {
+	AnchorID      string
+	HeadingSlug   string
+	HeadingPath   []string
+	ContentSHA256 string
+	LineStart     int
+	LineEnd       int
+	RuneStart     int
+	RuneEnd       int
+}
+
+// LocatorFromEvidence reads a rendition unit's section locator, or returns nil
+// for evidence that has none (a filename match, an original-file embedding, or
+// a rendition built before section locators).
+func LocatorFromEvidence(locator document.EvidenceLocatorV1, headingPath []string) *Locator {
+	if locator.AnchorID == "" {
+		return nil
+	}
+	return &Locator{AnchorID: locator.AnchorID, HeadingSlug: locator.HeadingSlug,
+		HeadingPath: append([]string{}, headingPath...), ContentSHA256: locator.ContentSHA256,
+		LineStart: locator.LineStart, LineEnd: locator.LineEnd,
+		RuneStart: locator.RuneStart, RuneEnd: locator.RuneEnd}
+}
+
 type Lane string
 
 const (
@@ -41,6 +92,10 @@ type DocumentIdentity struct {
 	VaultID          string
 	NodeID           int64
 	ContentVersionID string
+	// AnchorID names the section a section-granularity result stands for. It
+	// is empty on document results and on hits with no section, so the
+	// identity is the document's.
+	AnchorID string
 }
 
 // MediaTimeSpan is one exact half-open interval in retained media.
@@ -102,6 +157,8 @@ type Candidate struct {
 	Path          string
 	Excerpt       string
 	Evidence      []EvidenceReference
+	// Locator is the section the evidence sits in, or nil when it has none.
+	Locator *Locator
 }
 
 type Contribution struct {
@@ -138,9 +195,14 @@ type Result struct {
 	SemanticScore *float64
 	// Warnings are the stable provenance and confidence tokens of the active
 	// rendition (converted_format, machine_ocr, partial_ocr_failure, ...).
-	Warnings      []string
-	Evidence      []EvidenceReference
-	Explanation   []Contribution
+	Warnings    []string
+	Evidence    []EvidenceReference
+	Explanation []Contribution
+	// Locator is the section of the best-matching evidence: the section the
+	// result stands for at section granularity, otherwise the section of the
+	// better-ranked lane's top hit. It is nil when no evidence has a section.
+	Locator       *Locator
+	locatorRank   int
 	rerankExcerpt string
 }
 
@@ -246,6 +308,7 @@ type Query struct {
 	LexicalLimit                 int
 	VectorLimit                  int
 	MinVectorScore               *float64
+	Granularity                  Granularity
 	ContentFirst                 bool
 	Scope                        store.SearchOptions
 	ProcessingProfileFingerprint string

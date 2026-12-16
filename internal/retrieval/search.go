@@ -43,6 +43,12 @@ type SemanticBackend interface {
 	ReleaseVectorIndexGeneration(ctx context.Context, leaseID string, fencingToken int64, at time.Time) error
 }
 
+// RenditionUnitBackend lets a semantic hit name the heading section of the
+// rendition unit its chunk was cut from.
+type RenditionUnitBackend interface {
+	RenditionUnits(ctx context.Context, buildID string) ([]store.RenditionUnitRecord, error)
+}
+
 type QueryEncoderResolver interface {
 	ResolveQueryEncoder(ctx context.Context, descriptor document.EmbeddingDescriptor) (document.EmbeddingProvider, error)
 }
@@ -325,6 +331,9 @@ func mergeVariantReports(reports []Report, limit int) (Report, error) {
 				continue
 			}
 			current.Score += result.Score
+			if result.Locator != nil && (current.Locator == nil || result.locatorRank < current.locatorRank) {
+				current.Locator, current.locatorRank = result.Locator, result.locatorRank
+			}
 			current.LexicalScore = maxScore(current.LexicalScore, result.LexicalScore)
 			current.SemanticScore = maxScore(current.SemanticScore, result.SemanticScore)
 			current.Explanation = append(current.Explanation, result.Explanation...)
@@ -365,7 +374,8 @@ func compareResults(left, right Result) int {
 	return cmp.Or(cmp.Compare(right.Score, left.Score),
 		cmp.Compare(left.Document.VaultID, right.Document.VaultID),
 		cmp.Compare(left.Document.NodeID, right.Document.NodeID),
-		cmp.Compare(left.Document.ContentVersionID, right.Document.ContentVersionID), cmp.Compare(left.Document.BuildID, right.Document.BuildID))
+		cmp.Compare(left.Document.ContentVersionID, right.Document.ContentVersionID), cmp.Compare(left.Document.BuildID, right.Document.BuildID),
+		cmp.Compare(left.Document.AnchorID, right.Document.AnchorID))
 }
 
 func conservativeCoverage(reports []Report) Coverage {
@@ -501,12 +511,24 @@ func (searcher *Searcher) semantic(ctx context.Context, query Query) (_ []Candid
 	}
 	candidates := make([]Candidate, 0, min(query.VectorLimit, len(neighbors)))
 	seen := make(map[int64]struct{})
+	type sectionChunk struct {
+		nodeID int64
+		anchor string
+	}
+	seenSections := make(map[sectionChunk]struct{})
+	units := make(map[string][]store.RenditionUnitRecord)
 	pageLimit := query.VectorLimit
 	for {
-		seenBefore := len(seen)
+		seenBefore := len(seen) + len(seenSections)
+		// A section result is a chunk, so another chunk of a seen document is
+		// still a candidate; the resumed neighbor window skips what was read.
+		excluded := seen
+		if query.Scope.PerSection {
+			excluded = nil
+		}
 		resolution, err := backend.ResolveSemanticCandidates(ctx, query.ProcessingProfileFingerprint,
 			query.BindingID, authority.InputKind, authority.VectorSpace.ID, stored.SourceManifestChecksum,
-			neighbors, pageLimit, query.Scope, seen)
+			neighbors, pageLimit, query.Scope, excluded)
 		if err != nil {
 			return nil, coverage, false, err
 		}
@@ -519,13 +541,14 @@ func (searcher *Searcher) semantic(ctx context.Context, query Query) (_ []Candid
 				truncated = true
 				break
 			}
-			if _, duplicate := seen[item.NodeID]; duplicate {
+			if _, duplicate := seen[item.NodeID]; duplicate && !query.Scope.PerSection {
 				continue
 			}
 			seen[item.NodeID] = struct{}{}
 			if item.VectorSpaceID != authority.VectorSpace.ID {
 				return nil, coverage, false, errors.New("semantic result escaped the active vector space")
 			}
+			var locator *Locator
 			reference := EvidenceReference{Kind: "embedding", VaultID: item.VaultID,
 				NodeID: item.NodeID, NodeRevision: item.NodeRevision, ContentVersionID: item.ContentVersionID,
 				VectorSpaceID: item.VectorSpaceID, EmbeddingSetID: item.EmbeddingSetID,
@@ -544,26 +567,66 @@ func (searcher *Searcher) semantic(ctx context.Context, query Query) (_ []Candid
 				}
 				item.Excerpt = input.excerpt
 				reference.TimeSpan = input.span
+				locator, err = searcher.locateChunk(ctx, units, item.MediaEvidence.BuildID, input)
+				if err != nil {
+					return nil, coverage, false, err
+				}
 			}
 			identity := DocumentIdentity{VaultID: item.VaultID, NodeID: item.NodeID, ContentVersionID: item.ContentVersionID}
 			if len(query.Scope.SelectedBuilds) != 0 {
 				identity.BuildID = item.MediaEvidence.BuildID
 			}
+			if query.Scope.PerSection {
+				if locator != nil {
+					identity.AnchorID = locator.AnchorID
+				}
+				// Chunks arrive best first; a section keeps its best one.
+				sectionKey := sectionChunk{item.NodeID, identity.AnchorID}
+				if _, duplicate := seenSections[sectionKey]; duplicate {
+					continue
+				}
+				seenSections[sectionKey] = struct{}{}
+			}
 			candidates = append(candidates, Candidate{Document: identity, Lane: LaneSemantic,
 				Rank: len(candidates) + 1, Score: item.Score, RawScore: new(item.Score), Path: item.Path, VectorSpaceID: item.VectorSpaceID,
-				Excerpt: item.Excerpt, Evidence: []EvidenceReference{reference}, photoBlobHash: photoFusionBlob(query.Scope, item.BlobHash)})
+				Excerpt: item.Excerpt, Evidence: []EvidenceReference{reference}, photoBlobHash: photoFusionBlob(query.Scope, item.BlobHash),
+				Locator: locator})
 		}
 		if len(candidates) == query.VectorLimit || !resolution.Truncated {
 			break
 		}
 		if resolution.NextNeighbor < 0 || resolution.NextNeighbor >= len(neighbors) ||
-			(resolution.NextNeighbor == 0 && len(seen) == seenBefore) {
+			(resolution.NextNeighbor == 0 && len(seen)+len(seenSections) == seenBefore) {
 			return nil, coverage, false, errors.New("semantic candidate page did not advance through neighbors")
 		}
 		neighbors = neighbors[resolution.NextNeighbor:]
 		pageLimit = min(pageLimit*2, document.MaxRetrievalCandidateLimit)
 	}
 	return candidates, coverage, truncated, nil
+}
+
+// locateChunk resolves the section of one chunk, reading each build's rendition
+// units once per search. A build whose units cannot be read leaves the chunk
+// without a section; it never fails the search.
+func (searcher *Searcher) locateChunk(ctx context.Context, cache map[string][]store.RenditionUnitRecord,
+	buildID string, input mediaEvidenceInput,
+) (*Locator, error) {
+	backend, ok := searcher.backend.(RenditionUnitBackend)
+	if !ok || buildID == "" {
+		return nil, nil //nolint:nilnil // Absence is the truthful result without a unit reader.
+	}
+	units, cached := cache[buildID]
+	if !cached {
+		var err error
+		if units, err = backend.RenditionUnits(ctx, buildID); err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			units = nil
+		}
+		cache[buildID] = units
+	}
+	return input.locate(units), nil
 }
 
 func normalizeQuery(query Query) (Query, error) {
@@ -582,6 +645,9 @@ func normalizeQuery(query Query) (Query, error) {
 	}
 	query.Limit = options.CandidateLimit
 	if err := ValidateMinSimilarity(query.Mode, query.MinVectorScore); err != nil {
+		return Query{}, err
+	}
+	if err := ValidateGranularity(query.Granularity); err != nil {
 		return Query{}, err
 	}
 	if query.LexicalLimit == 0 {
@@ -623,7 +689,10 @@ func (searcher *Searcher) collectLexical(ctx context.Context, query Query) ([]Ca
 		candidates[index] = Candidate{Document: DocumentIdentity{VaultID: searcher.backend.VaultID(),
 			NodeID: hit.Node.ID, ContentVersionID: hit.Node.CurrentVersionID}, Lane: LaneLexical,
 			Rank: index + 1, RawScore: hit.Score, Path: hit.Path, Excerpt: hit.Excerpt, photoBlobHash: photoFusionBlob(query.Scope, hit.Node.BlobHash),
-			Evidence: []EvidenceReference{reference}}
+			Evidence: []EvidenceReference{reference}, Locator: LocatorFromEvidence(hit.Locator, hit.HeadingPath)}
+		if query.Scope.PerSection && candidates[index].Locator != nil {
+			candidates[index].Document.AnchorID = candidates[index].Locator.AnchorID
+		}
 		if len(query.Scope.SelectedBuilds) != 0 {
 			candidates[index].Document.BuildID = hit.BuildID
 		}
@@ -639,6 +708,7 @@ func laneReport(requested, actual Mode, coverage Coverage,
 		contribution := 1 / float64(ReciprocalRankK+candidate.Rank)
 		result := Result{Document: candidate.Document, Rank: index + 1, Score: contribution,
 			Path: candidate.Path, Excerpt: candidate.Excerpt, Evidence: candidate.Evidence, rerankExcerpt: candidate.Excerpt,
+			Locator: candidate.Locator, locatorRank: candidate.Rank,
 			Explanation: []Contribution{{Lane: candidate.Lane, Rank: candidate.Rank,
 				Contribution: contribution}}}
 		if candidate.Lane == LaneLexical {

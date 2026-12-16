@@ -14,6 +14,37 @@ type headingContext struct {
 	trail headingTrail
 }
 
+// headingCut is where one heading-scoped piece of a unit's text starts. The
+// heading is nil for text before the unit's first heading.
+type headingCut struct {
+	start   int
+	heading *MarkdownHeading
+}
+
+// headingCuts lists the pieces a unit's Markdown is cut into at its top-level
+// headings: leading text that is not blank, then one piece per heading. It
+// returns nil when the text has no headings or too many.
+func headingCuts(text string) []headingCut {
+	scanned, err := ScanMarkdownHeadings([]byte(text), NewMarkdownSectionParser(), MaxTextNavigationHeadings)
+	if err != nil || len(scanned) == 0 {
+		return nil
+	}
+	var cuts []headingCut
+	// Text before the first heading belongs to the heading already open, or to
+	// no heading when none is.
+	if first := scanned[0].Offset; first > 0 && strings.TrimSpace(text[:first]) != "" {
+		cuts = append(cuts, headingCut{start: 0})
+	}
+	for i := range scanned {
+		start := scanned[i].Offset
+		if i == 0 && len(cuts) == 0 {
+			start = 0
+		}
+		cuts = append(cuts, headingCut{start: start, heading: &scanned[i]})
+	}
+	return cuts
+}
+
 // split cuts sanitized unit Markdown at its top-level headings so each piece
 // carries the heading path of its own text. The pieces concatenate to text, and
 // a heading's ancestors may come from an earlier unit: a child heading in a
@@ -22,33 +53,22 @@ type headingContext struct {
 // open headings unchanged, when the unit has no headings or when its pieces
 // would not fit in room units; nothing is entered until the pieces fit.
 func (c *headingContext) split(text string, room int) []renditionSection {
-	scanned, err := ScanMarkdownHeadings([]byte(text), NewMarkdownSectionParser(), MaxTextNavigationHeadings)
-	if err != nil || len(scanned) == 0 {
+	cuts := headingCuts(text)
+	if len(cuts) == 0 || len(cuts) > room {
 		return nil
 	}
-	count := len(scanned)
-	if first := scanned[0].Offset; first > 0 && strings.TrimSpace(text[:first]) != "" {
-		count++
-	}
-	if count > room {
-		return nil
-	}
-	var sections []renditionSection
-	// Text before the first heading belongs to the heading already open, or to
-	// no heading when none is.
-	if first := scanned[0].Offset; first > 0 && strings.TrimSpace(text[:first]) != "" {
-		sections = append(sections, renditionSection{text: text[:first], headingPath: c.trail.path()})
-	}
-	for i, heading := range scanned {
-		start, end := heading.Offset, len(text)
-		if i == 0 && len(sections) == 0 {
-			start = 0
+	sections := make([]renditionSection, len(cuts))
+	for i, cut := range cuts {
+		end := len(text)
+		if i+1 < len(cuts) {
+			end = cuts[i+1].start
 		}
-		if i+1 < len(scanned) {
-			end = scanned[i+1].Offset
+		path := c.trail.path()
+		if cut.heading != nil {
+			anchor, _ := c.trail.enter(cut.heading.Level, cut.heading.PlainTitle)
+			path = anchor.HeadingPath
 		}
-		anchor, _ := c.trail.enter(heading.Level, heading.PlainTitle)
-		sections = append(sections, renditionSection{text: text[start:end], headingPath: anchor.HeadingPath})
+		sections[i] = renditionSection{text: text[cut.start:end], headingPath: path}
 	}
 	return sections
 }
