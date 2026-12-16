@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/docbank/internal/api"
+	"go.kenn.io/docbank/internal/daemonconn"
 )
 
 func TestSearchAgentLexical(t *testing.T) {
@@ -189,4 +190,40 @@ func TestSearchAgentReportsRawLaneScoresAndRequestedMode(t *testing.T) {
 	assert.Contains(t, lines[1], "score=0.5 lexical_score=7.25 semantic_score=0.8125 path=/one")
 	assert.Contains(t, lines[2], "score=0.25 lexical_score=1.5 path=/two")
 	assert.NotContains(t, lines[2], "semantic_score")
+}
+
+func TestSearchOutputNamesTheMatchingSection(t *testing.T) {
+	locator := &api.DocumentSearchLocator{AnchorID: "guide/setup", HeadingPath: []string{"Guide", "Setup"},
+		ContentSHA256: strings.Repeat("c", 64), LineStart: 3, LineEnd: 9, RuneStart: 20, RuneEnd: 180}
+	report := searchAgentDocumentReport(
+		api.DocumentSearchResult{NodeID: 1, Path: "/one", Score: .5, LexicalRank: 1, LexicalScore: new(2.0), Locator: locator},
+		api.DocumentSearchResult{NodeID: 2, Path: "/two", Score: .25, LexicalRank: 2, LexicalScore: new(1.0)},
+	)
+	cmd, out := processingTestCommand()
+	require.NoError(t, writeDocumentSearchAgent(cmd, "q", report, nil))
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	require.Len(t, lines, 3)
+	assert.Contains(t, lines[1], " anchor=guide/setup lines=3-9 runes=20-180 content_sha256="+strings.Repeat("c", 64)+" heading_path=")
+	assert.Contains(t, lines[1], "Guide > Setup")
+	assert.NotContains(t, lines[2], "anchor=")
+
+	cmd, out = processingTestCommand()
+	require.NoError(t, writeDocumentSearchReport(cmd, report, false, true, nil))
+	rows := strings.Split(strings.TrimSpace(out.String()), "\n")
+	require.NotEmpty(t, rows)
+	assert.Contains(t, out.String(), "SECTION")
+	assert.Contains(t, out.String(), "guide/setup")
+
+	plain := searchAgentDocumentReport(api.DocumentSearchResult{NodeID: 3, Path: "/three", Score: .5, LexicalRank: 1})
+	cmd, out = processingTestCommand()
+	require.NoError(t, writeDocumentSearchReport(cmd, plain, false, true, nil))
+	assert.NotContains(t, out.String(), "SECTION", "the column appears only when a result names a section")
+}
+
+func TestSearchGranularityIsValidatedBeforeTheDaemon(t *testing.T) {
+	command, _ := processingTestCommand()
+	err := runDocumentSearch(command, daemonconn.New("http://127.0.0.1:1", "test-key"), "query",
+		documentSearchCLIOptions{Mode: "lexical", Profile: "private", Limit: 10, Granularity: "paragraph"})
+	require.Error(t, err)
+	require.Equal(t, exitUsage, commandExitCode(err, false))
 }

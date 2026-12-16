@@ -2105,3 +2105,40 @@ func TestDocumentSearchReportsRawLexicalScoreAndRejectsMisplacedSimilarityFloor(
 		}
 	}
 }
+
+func TestDocumentSearchGranularityAndSectionLocator(t *testing.T) {
+	t.Parallel()
+	ts, catalog := newTestServer(t, configureProcessingTestService(t))
+	node := createFileWithContent(t, ts, catalog, "/guide.txt",
+		"# Guide\n\nintro words\n\n## Setup\n\nthe quillon setup steps\n\n## Usage\n\nthe vellum usage steps\n")
+	runProcessingForCoverage(t, ts, node)
+	fence := map[string]any{"vault_uid": catalog.VaultID(), "content_version_ids": []string{node.CurrentVersionID}}
+	search := func(extra map[string]any) (*http.Response, string) {
+		payload := map[string]any{"query": "vellum", "mode": "lexical", "profile": "private", "fence": fence}
+		maps.Copy(payload, extra)
+		return do(t, ts, http.MethodPost, "/api/v1/search", nil, payload)
+	}
+	for _, granularity := range []string{"", "document", "section"} {
+		response, body := search(map[string]any{"granularity": granularity})
+		if granularity == "" {
+			response, body = search(nil)
+		}
+		require.Equal(t, http.StatusOK, response.StatusCode, granularity+" "+body)
+		var report api.DocumentSearchReport
+		require.NoError(t, json.Unmarshal([]byte(body), &report))
+		require.Len(t, report.Results, 1, granularity)
+		locator := report.Results[0].Locator
+		require.NotNil(t, locator, granularity+" "+body)
+		assert.Equal(t, "guide/usage", locator.AnchorID)
+		assert.Equal(t, []string{"Guide", "Usage"}, locator.HeadingPath)
+		assert.Len(t, locator.ContentSHA256, 64)
+		assert.Positive(t, locator.LineStart)
+		assert.GreaterOrEqual(t, locator.LineEnd, locator.LineStart)
+		assert.Greater(t, locator.RuneEnd, locator.RuneStart)
+	}
+	response, body := search(map[string]any{"granularity": "paragraph"})
+	require.Equal(t, http.StatusUnprocessableEntity, response.StatusCode, body)
+	response, body = do(t, ts, http.MethodPost, "/api/v1/search/validate", nil, map[string]any{
+		"query": "vellum", "mode": "lexical", "profile": "private", "granularity": "paragraph"})
+	require.Equal(t, http.StatusUnprocessableEntity, response.StatusCode, body)
+}

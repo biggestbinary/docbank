@@ -248,3 +248,46 @@ func TestSearchDocumentsRejectsSimilarityFloorWithoutVectorLane(t *testing.T) {
 		require.Error(t, err, mode)
 	}
 }
+
+func TestSearchGranularityAndSectionLocatorOutput(t *testing.T) {
+	inputSchema, outputSchema := searchDocumentsSchemas()
+	arguments := validityArgs()
+	arguments["granularity"] = "section"
+	assertSchemaAccepts(t, inputSchema, arguments)
+	bad := validityArgs()
+	bad["granularity"] = "paragraph"
+	_, err := runValiditySearch(t, validityClient(), bad)
+	require.Error(t, err)
+
+	client := validityClient()
+	client.report.Results = []api.DocumentSearchResult{{
+		VaultUID: testVaultID, NodeID: 7, ContentVersionID: testVersionID, Rank: 1, Score: 0.5, Path: "/guide.md",
+		Evidence: []api.DocumentEvidenceReference{},
+		Locator: &api.DocumentSearchLocator{AnchorID: "guide/setup", HeadingPath: []string{"Guide", "Setup"},
+			ContentSHA256: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+			LineStart:     3, LineEnd: 9, RuneStart: 20, RuneEnd: 180},
+	}, {
+		VaultUID: testVaultID, NodeID: 8, ContentVersionID: testVersionID, Rank: 2, Score: 0.4, Path: "/name.md",
+		Evidence: []api.DocumentEvidenceReference{},
+	}}
+	output, err := runValiditySearch(t, client, arguments)
+	require.NoError(t, err)
+	assert.Equal(t, "section", client.searchRequest.Granularity)
+	encoded, err := json.Marshal(output)
+	require.NoError(t, err)
+	var mapped map[string]any
+	require.NoError(t, json.Unmarshal(encoded, &mapped))
+	assertSchemaAccepts(t, outputSchema, mapped)
+	hits, ok := mapped["results"].([]any)
+	require.True(t, ok)
+	require.Len(t, hits, 2)
+	first, ok := hits[0].(map[string]any)
+	require.True(t, ok)
+	locator := objectField(t, first, "locator")
+	assert.Equal(t, "guide/setup", locator["anchor_id"])
+	assert.Equal(t, []any{"Guide", "Setup"}, locator["heading_path"])
+	assert.InDelta(t, float64(9), locator["line_end"], 0)
+	second, ok := hits[1].(map[string]any)
+	require.True(t, ok)
+	assert.NotContains(t, second, "locator")
+}
