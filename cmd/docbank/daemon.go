@@ -196,7 +196,7 @@ func serveDaemon(ctx context.Context, ready func(serveReady)) (retErr error) {
 	if err := cfg.Validate(); err != nil {
 		return fmt.Errorf("%w: %w", daemonconn.ErrDaemonConfigInvalid, err)
 	}
-	if err := docmcp.ValidateToolAllowlist(cfg.Substrate.MCPTools); err != nil {
+	if err := docmcp.ValidateToolAllowlist(cfg.MCP.Tools); err != nil {
 		return fmt.Errorf("%w: %w", daemonconn.ErrDaemonConfigInvalid, err)
 	}
 
@@ -350,7 +350,7 @@ func serveDaemon(ctx context.Context, ready func(serveReady)) (retErr error) {
 		}
 		mcpServer := docmcp.NewServerWithConnection(connection, docmcp.ServerOptions{
 			DisableHostedVaults: !docmcp.LocalOnlyHTTP(mcpListenHost, cfg.MCP.HTTP.AllowedHosts, cfg.MCP.HTTP.PublicOrigin),
-			ToolAllowlist:       cfg.Substrate.MCPToolAllowlist(),
+			ToolAllowlist:       cfg.MCP.Tools,
 			Logger:              logger,
 		})
 		options := docmcp.HTTPOptions{

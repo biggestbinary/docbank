@@ -72,15 +72,15 @@ func runMCP(cmd *cobra.Command) (retErr error) {
 	if err != nil {
 		return err
 	}
-	substrate, err := config.LoadSubstrate(layout.Root)
+	tools, err := config.LoadMCPTools(layout.Root)
 	if err == nil {
-		err = docmcp.ValidateToolAllowlist(substrate.MCPTools)
+		err = docmcp.ValidateToolAllowlist(tools)
 	}
 	if err != nil {
 		return err
 	}
 	serverOptions := docmcp.ServerOptions{
-		ToolAllowlist:   substrate.MCPToolAllowlist(),
+		ToolAllowlist:   tools,
 		AllowProcessing: mcpAllowProcessing, AllowPackageWrites: mcpAllowPackageWrites,
 		AllowPhotoEdits: mcpAllowPhotoEdits, AllowExportWrites: mcpAllowExportWrites,
 		AllowReportWrites: mcpAllowReportWrites, AllowKataWrites: mcpAllowKataWrites, Logger: logger,

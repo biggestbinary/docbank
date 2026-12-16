@@ -90,7 +90,7 @@ func ValidateToolAllowlist(allowlist []string) error {
 	known := ToolNames()
 	for _, name := range allowlist {
 		if !slices.Contains(known, name) {
-			return fmt.Errorf("[substrate] mcp_tools entry %q is not a Docbank MCP tool", name)
+			return fmt.Errorf("[mcp] tools entry %q is not a Docbank MCP tool", name)
 		}
 	}
 	return nil

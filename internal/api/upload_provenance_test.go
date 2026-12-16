@@ -182,12 +182,12 @@ func TestReplaceContentRecordsOriginAndKeepsOlderFact(t *testing.T) {
 	assert.Zero(t, versionsFor(t, ts, "rcpt-3").Total)
 }
 
-func TestSubstrateModeAcceptsUploadWithOrigin(t *testing.T) {
+func TestAPIOnlyIntakeAcceptsUploadWithOrigin(t *testing.T) {
 	t.Parallel()
 	ts, s := newTestServer(t, func(d *api.Deps) {
-		d.Cfg.Substrate = config.SubstrateConfig{Enabled: true}
+		d.Cfg.Intake = config.IntakeConfig{APIOnly: true}
 	})
-	resp, body := uploadWithOrigin(t, ts, s.RootID(), "s.txt", []byte("substrate body"), originHeader("rcpt-s", "origin://s"))
+	resp, body := uploadWithOrigin(t, ts, s.RootID(), "s.txt", []byte("api-only body"), originHeader("rcpt-s", "origin://s"))
 	require.Equal(t, http.StatusCreated, resp.StatusCode, body)
 	assert.Equal(t, 1, versionsFor(t, ts, "rcpt-s").Total)
 }

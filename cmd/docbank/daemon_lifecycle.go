@@ -103,7 +103,7 @@ var daemonStatusCmd = &cobra.Command{
 			}
 			if ok || live {
 				out["search_by_meaning"] = readMeaningStatus(cmd.Context(), api)
-				out["substrate"] = readSubstrateStatus(cmd.Context(), api)
+				out["restrictions"] = readRestrictions(cmd.Context(), api)
 			}
 		}
 		switch {
@@ -117,8 +117,12 @@ var daemonStatusCmd = &cobra.Command{
 			if lifetime := daemonLifetime(rec); lifetime != "" {
 				_, _ = fmt.Fprintln(cmd.OutOrStdout(), lifetime)
 			}
-			if status := readSubstrateStatus(cmd.Context(), api); status.State == substrateOn {
-				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "substrate mode: on; built-in intake disabled; MCP tools: %s\n", mcpToolSummary(status.MCPTools))
+			status := readRestrictions(cmd.Context(), api)
+			if status.IntakeAPIOnly {
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "intake: API only; built-in intake disabled")
+			}
+			if status.MCPToolsLimited {
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "MCP tools: %s\n", mcpToolSummary(status.MCPTools))
 			}
 			return nil
 		case ok:
@@ -143,40 +147,26 @@ type meaningStatus struct {
 	RestartRequired bool   `json:"restart_required,omitempty"`
 }
 
-const (
-	substrateOn         = "on"
-	substrateOff        = "off"
-	substrateUnreadable = "unreadable"
-)
-
-// substrateStatus is the `daemon status --json` view of substrate mode.
-type substrateStatus struct {
-	State    string   `json:"state"`
-	MCPTools []string `json:"mcp_tools,omitempty"`
+// restrictions is the `daemon status --json` view of the intake and MCP
+// limits. Readable is false when no daemon connection could be proven.
+type restrictions struct {
+	Readable        bool     `json:"readable"`
+	IntakeAPIOnly   bool     `json:"intake_api_only"`
+	MCPToolsLimited bool     `json:"mcp_tools_limited"`
+	MCPTools        []string `json:"mcp_tools,omitempty"`
 }
 
-// readSubstrateStatus reads substrate mode through api, which is nil when no
-// daemon connection could be proven.
-func readSubstrateStatus(ctx context.Context, api *apiclient.Client) substrateStatus {
-	unreadable := substrateStatus{State: substrateUnreadable}
+// readRestrictions reads the limits through api, which is nil when no daemon
+// connection could be proven.
+func readRestrictions(ctx context.Context, api *apiclient.Client) restrictions {
 	if api == nil {
-		return unreadable
+		return restrictions{}
 	}
-	status, err := api.GetSubstrateStatus(ctx)
+	status, err := api.GetRestrictions(ctx)
 	if err != nil || status == nil {
-		return unreadable
+		return restrictions{}
 	}
-	if !status.Enabled {
-		return substrateStatus{State: substrateOff}
-	}
-	return substrateStatus{State: substrateOn, MCPTools: status.MCPTools}
-}
-
-func mcpToolSummary(tools []string) string {
-	if len(tools) == 0 {
-		return "none"
-	}
-	return strings.Join(tools, ", ")
+	return restrictions{Readable: true, IntakeAPIOnly: status.IntakeAPIOnly, MCPToolsLimited: status.MCPToolsLimited, MCPTools: status.MCPTools}
 }
 
 // readMeaningStatus reads search-by-meaning state through api, which is nil
@@ -279,4 +269,11 @@ func init() {
 	daemonStatusCmd.Flags().BoolVar(&daemonStatusJSON, "json", false, "print JSON to stdout")
 	daemonCmd.AddCommand(daemonRunCmd, daemonStartCmd, daemonStatusCmd, daemonStopCmd, daemonRestartCmd)
 	rootCmd.AddCommand(daemonCmd)
+}
+
+func mcpToolSummary(tools []string) string {
+	if len(tools) == 0 {
+		return "none"
+	}
+	return strings.Join(tools, ", ")
 }
