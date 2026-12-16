@@ -59,7 +59,7 @@ func registerTextSectionRoute(api huma.API, d Deps) {
 	huma.Register(api, huma.Operation{
 		OperationID: "readTextSection", Method: http.MethodPost, Path: "/api/v1/text-citations/section",
 		Summary: "Read a page of an exact retained text section", MaxBodyBytes: 16 << 10,
-		Errors: []int{400, 401, 404, 408, 413, 416, 422, 500, 503, 504},
+		Errors: []int{400, 401, 404, 408, 409, 413, 416, 422, 500, 503, 504},
 	}, func(ctx context.Context, input *struct {
 		Body    document.TextSectionRequest
 		RawBody []byte
@@ -93,6 +93,10 @@ func textNavigationProblem(err error) *Error {
 		return textCitationProblem(err)
 	case errors.Is(err, document.ErrInvalidTextNavigation):
 		return NewError(422, "invalid_text_navigation", "section bounds or navigation offset are invalid")
+	case errors.Is(err, document.ErrTextSectionMissing):
+		return NewError(404, "section_missing", "no section has the requested anchor")
+	case errors.Is(err, document.ErrTextSectionStale):
+		return NewError(409, "section_stale", "section text differs from the expected content hash")
 	case errors.Is(err, document.ErrTextNavigationLimit):
 		return NewError(422, "text_navigation_limit", "retained text exceeds the navigation limit")
 	default:

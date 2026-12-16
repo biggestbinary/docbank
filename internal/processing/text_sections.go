@@ -108,19 +108,27 @@ func (index *textSectionIndex) describe(data []byte, headings []document.Markdow
 	}
 }
 
-// find returns the section a request names, by range or by anchor.
-func (index textSectionIndex) find(request document.TextSectionRequest) (document.TextOutlineEntry, bool) {
+// find returns the section a request names, by range or by anchor, and how it
+// was found. An anchor that names no single section is missing, never a guess.
+func (index textSectionIndex) find(
+	request document.TextSectionRequest,
+) (document.TextOutlineEntry, string, error) {
 	for _, entry := range index.sections {
-		if request.AnchorID != "" {
-			if entry.AnchorID == request.AnchorID && entry.Level > 0 ||
-				entry.HeadingSlug == request.AnchorID {
-				return entry, true
+		switch {
+		case request.AnchorID == "":
+			if entry.Start == request.Section.Start && entry.End == request.Section.End {
+				return entry, document.SectionResolvedByRange, nil
 			}
-		} else if entry.Start == request.Section.Start && entry.End == request.Section.End {
-			return entry, true
+		case entry.Level > 0 && entry.AnchorID == request.AnchorID:
+			return entry, document.SectionResolvedByAnchor, nil
+		case entry.HeadingSlug == request.AnchorID:
+			return entry, document.SectionResolvedByAlias, nil
 		}
 	}
-	return document.TextOutlineEntry{}, false
+	if request.AnchorID != "" {
+		return document.TextOutlineEntry{}, "", document.ErrTextSectionMissing
+	}
+	return document.TextOutlineEntry{}, "", document.ErrInvalidTextNavigation
 }
 
 func countSectionChars(ctx context.Context, data []byte) (int, error) {
@@ -169,9 +177,15 @@ func (index textSectionIndex) page(
 	if request.Citation.End > index.chars {
 		return document.TextSectionPage{}, document.ErrInvalidCitationRange
 	}
-	entry, found := index.find(request)
+	entry, resolvedBy, err := index.find(request)
+	if err != nil {
+		return document.TextSectionPage{}, err
+	}
+	if request.ExpectedContentSHA256 != "" && entry.ContentSHA256 != request.ExpectedContentSHA256 {
+		return document.TextSectionPage{}, document.ErrTextSectionStale
+	}
 	section := document.TextSectionRange{Start: entry.Start, End: entry.End}
-	if !found || request.Offset < 0 || request.Offset > section.End-section.Start ||
+	if request.Offset < 0 || request.Offset > section.End-section.Start ||
 		request.MaxChars < 1 || request.MaxChars > document.MaxTextSectionChars {
 		return document.TextSectionPage{}, document.ErrInvalidTextNavigation
 	}
@@ -187,7 +201,7 @@ func (index textSectionIndex) page(
 		ActualStart: start, ActualEnd: end, NextOffset: end - section.Start, Complete: end == section.End,
 		AnchorID: entry.AnchorID, HeadingSlug: entry.HeadingSlug, HeadingPath: entry.HeadingPath,
 		ContentSHA256: entry.ContentSHA256, LineStart: entry.LineStart, LineEnd: entry.LineEnd,
-		Text: quote, TextBytes: len(quote), TextSHA256: hex.EncodeToString(digest[:])}, nil
+		ResolvedBy: resolvedBy, Text: quote, TextBytes: len(quote), TextSHA256: hex.EncodeToString(digest[:])}, nil
 }
 
 func sectionText(ctx context.Context, data []byte, start, end int) (string, error) {
