@@ -1216,6 +1216,11 @@ func buildRenditionJobCandidate(
 	for index, warning := range rendition.Warnings {
 		warnings[index] = warning.Code
 	}
+	for _, code := range document.RenditionProvenanceWarnings(result.Receipt.Warnings) {
+		if !slices.Contains(warnings, code) {
+			warnings = append(warnings, code)
+		}
+	}
 	authorizationBytes, err := json.Marshal(execution.Authorization, json.Deterministic(true))
 	if err != nil {
 		return StagedRendition{}, fmt.Errorf("encoding rendition authorization receipt: %w", err)

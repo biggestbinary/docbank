@@ -31,6 +31,7 @@ import (
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/document/docling"
 	"go.kenn.io/docbank/document/embedding"
+	"go.kenn.io/docbank/document/localtext"
 	"go.kenn.io/docbank/document/media"
 	"go.kenn.io/docbank/document/openaicompat"
 	"go.kenn.io/docbank/document/pdftext"
@@ -1986,6 +1987,9 @@ func (service *Service) Search(ctx context.Context, request SearchRequest) (retr
 	if err != nil {
 		return retrieval.Report{}, err
 	}
+	if err := service.annotateRenditionWarnings(ctx, &report, profile.record.Fingerprint); err != nil {
+		return retrieval.Report{}, err
+	}
 	if len(report.Results) > prepared.limit {
 		report.Results = report.Results[:prepared.limit]
 		report.Truncated = true
@@ -3066,6 +3070,14 @@ inspected:
 	}) {
 		capability.Eligible, capability.Reason = false, media.CapabilityReasonUnsupported
 	}
+	// A composite provider has one ceiling per format; refuse before queuing.
+	if limiter, ok := profile.provider.(interface {
+		SourceLimit(family, mediaType string) int64
+	}); ok && capability.Eligible {
+		if limit := limiter.SourceLimit(capability.MediaFamily, capability.MediaType); limit > 0 && version.Size > limit {
+			capability.Eligible, capability.Reason = false, media.CapabilityReasonSourceBytes
+		}
+	}
 	return capability, nil
 }
 
@@ -3107,8 +3119,8 @@ func inspectionPolicy(filename string, version store.ContentVersion, profile con
 	return media.InspectionPolicy{Filename: filename, DeclaredMediaType: declaredMediaType,
 		VideoAudioTrack:     contract == docling.ASRVideoAdapterContract || quickTimeAudioTrack,
 		QuickTimeAudioTrack: quickTimeAudioTrack,
-		PDFTextOnly:         profile.portable.Rendition.AdapterContract == pdftext.AdapterContract,
-		LocalOffice:         profile.portable.Rendition.AdapterContract == renderpdf.AdapterContract,
+		PDFTextOnly:         contract == pdftext.AdapterContract || contract == localtext.AdapterContract,
+		LocalOffice:         contract == renderpdf.AdapterContract || contract == localtext.AdapterContract,
 		ExpectedBytes:       version.Size, ExpectedSHA256: version.BlobHash,
 		DescriptorFingerprint: profile.provider.Descriptor().Fingerprint,
 		ProfileFingerprint:    profile.record.Fingerprint,

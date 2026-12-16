@@ -452,9 +452,12 @@ type DocumentSearchResult struct {
 	// LexicalScore is the raw keyword relevance (BM25; higher is better) and
 	// SemanticScore the raw vector similarity. Each appears only when its lane
 	// returned the result. Scores from different queries are not comparable.
-	LexicalScore  *float64                    `json:"lexical_score,omitzero"`
-	SemanticScore *float64                    `json:"semantic_score,omitzero"`
-	Evidence      []DocumentEvidenceReference `json:"evidence"`
+	LexicalScore  *float64 `json:"lexical_score,omitzero"`
+	SemanticScore *float64 `json:"semantic_score,omitzero"`
+	// Warnings are the active rendition's provenance and confidence tokens:
+	// converted_format, machine_ocr, partial_ocr_failure, degraded_provenance.
+	Warnings []string                    `json:"warnings,omitzero" maxItems:"256"`
+	Evidence []DocumentEvidenceReference `json:"evidence"`
 }
 
 type DocumentSearchCoverage struct {

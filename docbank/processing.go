@@ -3,6 +3,7 @@ package docbank
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"go.kenn.io/docbank/document"
 	internalprocessing "go.kenn.io/docbank/internal/processing"
@@ -144,7 +145,8 @@ func (v *Vault) ReadEvidenceWindow(ctx context.Context, request EvidenceWindowRe
 	}
 	return EvidenceWindow{VaultUID: window.VaultUID, NodeID: window.NodeID, ContentVersionID: window.ContentVersionID, ContentSHA256: window.ContentSHA256,
 		RenditionAttachmentID: window.AttachmentID, BuildID: window.BuildID, RenditionSHA256: window.Checksum, Text: window.Text,
-		ActualStart: window.ActualStart, ActualEnd: window.ActualEnd, NextOffset: window.NextOffset, EOF: window.EOF, ResponseBytes: window.ResponseBytes, MediaType: window.MediaType}, nil
+		ActualStart: window.ActualStart, ActualEnd: window.ActualEnd, NextOffset: window.NextOffset, EOF: window.EOF, ResponseBytes: window.ResponseBytes, MediaType: window.MediaType,
+		Warnings: slices.Clone(window.Warnings)}, nil
 }
 
 func (v *Vault) DocumentCoverage(ctx context.Context, request CoverageRequest) (CoverageReport, error) {
@@ -294,7 +296,7 @@ func fromSearchReport(report internalprocessing.SearchReport, explain bool) Docu
 		converted := DocumentSearchResult{VaultUID: item.Document.VaultID, NodeID: item.Document.NodeID,
 			ContentVersionID: item.Document.ContentVersionID, Rank: item.Rank, Score: item.Score,
 			Path: item.Path, Excerpt: item.Excerpt, LexicalRank: item.LexicalRank,
-			SemanticRank: item.SemanticRank, LexicalScore: item.LexicalScore, SemanticScore: item.SemanticScore, Evidence: make([]DocumentEvidenceReference, len(item.Evidence))}
+			SemanticRank: item.SemanticRank, LexicalScore: item.LexicalScore, SemanticScore: item.SemanticScore, Warnings: slices.Clone(item.Warnings), Evidence: make([]DocumentEvidenceReference, len(item.Evidence))}
 		if v := item.Validity; v != nil {
 			converted.Validity = &DocumentResultValidity{State: string(v.State), EffectiveFrom: v.EffectiveFrom, EffectiveTo: v.EffectiveTo, SupersededBy: make([]DocumentValiditySuccessor, 0, len(v.SupersededBy))}
 			for _, next := range v.SupersededBy {

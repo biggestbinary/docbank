@@ -36,9 +36,9 @@ const (
 	ProvenanceOCRFailedPlaceholder = "ocr_failed_placeholder"
 
 	// WarningMachineOCR is set when at least one page used OCR text.
-	WarningMachineOCR = "machine_ocr"
+	WarningMachineOCR = document.RenditionWarningMachineOCR
 	// WarningPartialOCRFailure is set when at least one page is a placeholder.
-	WarningPartialOCRFailure = "partial_ocr_failure"
+	WarningPartialOCRFailure = document.RenditionWarningPartialOCRFailure
 	// WarningDegradedProvenance is set with WarningPartialOCRFailure.
 	WarningDegradedProvenance = "degraded_provenance"
 

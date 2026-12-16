@@ -34,6 +34,15 @@ in name order, then moves it to the shared server with its extractor, chunks,
 comparison metric, normalization setting, and existing vectors. Only new or
 changed content needs embedding.
 
+The `local-text` profile reads PDF, email (`.eml`), web archive (`.mhtml`),
+EPUB, and plain-text files on this machine, with no hosted provider and no
+extra consent grant. When the vault configures `[office_pdf]`, it also reads
+legacy Office, OpenDocument, RTF and Visio files through the sandboxed
+LibreOffice runtime. Search results and rendition windows list `warnings` such
+as `converted_format` for text that came through a converter. Adding this
+reader changes the profile fingerprint, so Docbank rebuilds an existing
+`local-text` index once; names and text stay searchable meanwhile.
+
 If another model, text format, or input limit requires a separate built-in
 index, the preview tells you before downloading or starting work, and your
 original index stays intact. Vaults without compatible indexed recipes use the
