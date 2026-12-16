@@ -19,7 +19,7 @@
 //   - the share of absent-topic queries that return no lexical hit;
 //   - the ordered paths of every document-granularity query, so a before and an
 //     after run show whether document rankings moved;
-//   - search latency p50 and p95 on SQLite.
+//   - end-to-end search latency p50 and p95 on SQLite (store-level SQLite and PostgreSQL latency is in internal/store/search_section_latency_test.go).
 //
 // A binary that predates granularity answers 4xx to granularity "section" and
 // attaches no locator: that is the "before", where a section is never named. The
@@ -68,6 +68,10 @@ func pseudo(i int) string {
 	return syllables[i%16] + syllables[(i/16)%16] + syllables[(i/256)%16] + syllables[(i/4096)%16] + "x"
 }
 
+// padding makes each section longer than one embedding chunk, so a chunk lies
+// inside one section. It repeats in every section, so it never tells them apart.
+var padding = strings.Repeat("The filler record keeps the filler reading and the filler notes in the same order. ", 8)
+
 type sectionSpec struct {
 	title, bodyWord string
 }
@@ -92,7 +96,7 @@ func corpus() []docSpec {
 		for s := range sections {
 			sec := sectionSpec{title: "Part " + pseudo(d*100+s+1), bodyWord: pseudo(5000 + d*10 + s)}
 			spec.sections = append(spec.sections, sec)
-			fmt.Fprintf(&text, "## %s\n\nThe filler reading covers %s and the filler notes cover %s.\n\n", sec.title, sec.bodyWord, "record "+pseudo(9000+d*10+s))
+			fmt.Fprintf(&text, "## %s\n\nThe filler reading covers %s and the filler notes cover %s.\n\n%s\n\n", sec.title, sec.bodyWord, "record "+pseudo(9000+d*10+s), padding)
 		}
 		spec.text = text.String()
 		docs = append(docs, spec)
@@ -433,15 +437,16 @@ func TestEval(t *testing.T) {
 	if evalkit.Legacy() {
 		return
 	}
-	// The semantic lane embeds chunks that can span several sections, so its
-	// section is the one holding most of the chunk: hybrid section ranking is
-	// measured and bounded, not exact.
+	// The semantic lane names the section holding most of a chunk, and no
+	// section for a chunk it cannot place. Sections here are longer than a
+	// chunk, so every chunk lies inside one.
 	lexical, hybrid := result.Groups["quality/lexical/section"], result.Groups["quality/hybrid/section"]
 	require.EqualValues(t, 1, lexical["supported"])
 	require.GreaterOrEqual(t, lexical["section_mrr_at_10"], 0.95, "lexical section queries find their own section first")
 	require.EqualValues(t, 1, lexical["section_recall_at_5"])
 	require.EqualValues(t, 1, hybrid["supported"])
-	require.GreaterOrEqual(t, hybrid["section_mrr_at_10"], 0.7)
+	require.GreaterOrEqual(t, hybrid["section_mrr_at_10"], 0.9)
+	require.EqualValues(t, result.Groups["locators/hybrid/section"]["hits"], result.Groups["locators/hybrid/section"]["hits_with_locator"], "every hybrid section hit names its section")
 	require.EqualValues(t, 1, hybrid["section_recall_at_5"])
 	for _, name := range []string{"lexical/document", "hybrid/document"} {
 		g := result.Groups["quality/"+name]

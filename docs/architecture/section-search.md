@@ -64,9 +64,15 @@ is processed again, and `granularity: "section"` returns one result per
 document for it.
 
 A semantic chunk can cross a heading. The result names the section that holds
-most of the chunk, and no section when the units of that chunk cannot be told
-apart, because a wrong section is worse than none. Lexical segments are cut at
+more than half of the chunk, and no section when the stored pieces of that
+chunk cannot be proven to be the ones its text was cut into (a heading the
+sanitizer dropped, a piece a size limit cut, or a chunk split evenly between
+two sections), because a wrong section is worse than none. Lexical segments are cut at
 sections, so a lexical hit in text under a heading names that section.
+
+Section granularity hides the plain-text build the legacy migration leaves
+beside a real rendition, since it holds the same words with no sections. A
+version with no real rendition keeps it as its one result.
 
 Text outside every heading, such as a plain text file or a page with no
 heading, has no section the outline can read back, so its hits carry no
