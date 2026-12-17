@@ -37,7 +37,8 @@ func vectorOf(text string) []float64 {
 	total := make([]float64, embedDimensions)
 	for _, word := range embedWords.FindAllString(embedPrompts.ReplaceAllString(strings.ToLower(text), ""), -1) {
 		seed := sha256.Sum256([]byte(word))
-		rng := rand.New(rand.NewPCG(binary.BigEndian.Uint64(seed[:8]), binary.BigEndian.Uint64(seed[8:16])))
+		rng := rand.New(rand.NewPCG( //nolint:gosec // deterministic synthetic vectors, not security-sensitive
+			binary.BigEndian.Uint64(seed[:8]), binary.BigEndian.Uint64(seed[8:16])))
 		for i := range total {
 			total[i] += rng.NormFloat64()
 		}

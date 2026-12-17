@@ -137,7 +137,11 @@ func readOfficeLines(t *testing.T, dir string) []string {
 		raw, err := os.ReadFile(entry)
 		require.NoError(t, err)
 		for line := range strings.SplitSeq(string(raw), "\n") {
-			var record struct{ Level, Msg, Status string }
+			var record struct {
+				Level  string `json:"level"`
+				Msg    string `json:"msg"`
+				Status string `json:"status"`
+			}
 			if json.Unmarshal([]byte(line), &record) != nil || !strings.HasPrefix(record.Msg, "office renderer") {
 				continue
 			}

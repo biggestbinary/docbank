@@ -1212,9 +1212,9 @@ func buildRenditionJobCandidate(
 			Checksum: segment.Checksum, Text: segment.Text,
 		}
 	}
-	warnings := make([]string, len(rendition.Warnings))
-	for index, warning := range rendition.Warnings {
-		warnings[index] = warning.Code
+	warnings := make([]string, 0, len(rendition.Warnings))
+	for _, warning := range rendition.Warnings {
+		warnings = append(warnings, warning.Code)
 	}
 	for _, code := range document.RenditionProvenanceWarnings(result.Receipt.Warnings) {
 		if !slices.Contains(warnings, code) {

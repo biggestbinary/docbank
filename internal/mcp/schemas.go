@@ -21,6 +21,7 @@ const (
 	schemaStateField          = "state"
 	destinationPathField      = "destination_path"
 	schemaSizeField           = "size"
+	schemaNextOffsetField     = "next_offset"
 	schemaSHA256Field         = "sha256"
 	schemaRoleField           = "role"
 	schemaVaultIDField        = "vault_id"
@@ -864,7 +865,7 @@ func readRenditionTextSchemas() (schema, schema) {
 		"text": stringSchema(maxRenditionChars), "media_type": schema{"type": "string", jsonSchemaConst: "text/markdown"},
 		"checksum": sha256Schema(), "requested_offset": integerSchema(0, 1<<31-1),
 		"actual_start": integerSchema(0, 1<<31-1), "actual_end": integerSchema(0, 1<<31-1),
-		"next_offset": integerSchema(0, 1<<31-1), "eof": booleanSchema(),
+		schemaNextOffsetField: integerSchema(0, 1<<31-1), "eof": booleanSchema(),
 		"response_bytes": integerSchema(0, maxToolResponseBytes), "warnings": renditionWarningsSchema(),
 	}), cacheRequired("vault_id", "node_id", "content_version_id", "attachment_id", "build_id", "profile_fingerprint",
 		"text", "media_type", "checksum", "requested_offset", "actual_start", "actual_end", "next_offset", "eof", "response_bytes")...)

@@ -43,7 +43,7 @@ func (archive *Archive) HasExternalReference(source []byte) bool {
 						return true
 					}
 				case key == "srcset":
-					for _, candidate := range strings.Split(attr.Val, ",") {
+					for candidate := range strings.SplitSeq(attr.Val, ",") {
 						if fields := strings.Fields(candidate); len(fields) > 0 && archive.isExternal(fields[0]) {
 							return true
 						}
@@ -60,6 +60,8 @@ func (archive *Archive) HasExternalReference(source []byte) bool {
 			if inStyle && archive.anyExternal(cssRefs(string(tokenizer.Text()))) {
 				return true
 			}
+		case html.CommentToken, html.DoctypeToken:
+			// Neither names a resource.
 		}
 	}
 }

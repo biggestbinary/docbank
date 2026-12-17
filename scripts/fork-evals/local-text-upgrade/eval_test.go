@@ -117,26 +117,25 @@ func TestEval(t *testing.T) {
 	for name, group := range result.Groups {
 		require.Zero(t, group["name_hits_with_warnings"], "%s: a name match carries no rendition warnings", name)
 		if name == "fresh" {
-			require.EqualValues(t, 1, group["jobs_replayed"], "an interrupted local-text job is replayed")
+			require.InDelta(t, 1, group["jobs_replayed"], 0, "an interrupted local-text job is replayed")
 			require.Zero(t, group["jobs_quarantined"])
 			continue
 		}
-		require.EqualValues(t, 1, group["consent_active_after"], "%s: consent survives the upgrade", name)
-		require.Equal(t, group["indexed_before"], group["indexed_after"], "%s: documents stay indexed", name)
-		require.Equal(t, group["imports"], group["imports_indexed"], "%s: later imports reach the index", name)
-		require.EqualValues(t, 1, group["semantic_available"], "%s: semantic search stays available", name)
+		require.InDelta(t, 1, group["consent_active_after"], 0, "%s: consent survives the upgrade", name)
+		require.InDelta(t, group["indexed_before"], group["indexed_after"], 0, "%s: documents stay indexed", name)
+		require.InDelta(t, group["imports"], group["imports_indexed"], 0, "%s: later imports reach the index", name)
+		require.InDelta(t, 1, group["semantic_available"], 0, "%s: semantic search stays available", name)
 	}
 }
 
 // lab is a scratch vault that two daemon binaries open in turn.
 type lab struct {
-	d       *evalkit.Daemon
-	ctx     context.Context
-	server  string // saved embedding server URL
-	results []string
+	d      *evalkit.Daemon
+	ctx    context.Context
+	server string // saved embedding server URL
 }
 
-func newLab(t *testing.T, ctx context.Context, bin string) *lab {
+func newLab(ctx context.Context, t *testing.T, bin string) *lab {
 	t.Helper()
 	addr, stop, err := serve(ctx, sharedEmbedder())
 	require.NoError(t, err)
@@ -310,9 +309,10 @@ func (l *lab) semanticWorks(query string) bool {
 }
 
 func upgrade(t *testing.T, pre, bin string, s shape, result *evalkit.Result) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
-	l := newLab(t, ctx, pre)
+	l := newLab(ctx, t, pre)
 	group := result.Group("upgrade/" + s.name)
 	require.NoError(t, l.d.Start(ctx))
 	docs := documents(0, existing)
@@ -381,9 +381,10 @@ func (l *lab) countNameHits(group evalkit.Group, docs []document) {
 // fresh creates a vault with the daemon under test, where consent is granted
 // by this daemon, then interrupts its local-text rendition jobs.
 func fresh(t *testing.T, bin string, result *evalkit.Result) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
-	l := newLab(t, ctx, bin)
+	l := newLab(ctx, t, bin)
 	group := result.Group("fresh")
 	require.NoError(t, l.d.Start(ctx))
 	docs := documents(0, existing)

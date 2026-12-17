@@ -80,19 +80,21 @@ func corpus() []document {
 			fmt.Fprintf(&handbook, "### %s\n\n%s\n\n", title, paragraph(part*7+len(title)))
 		}
 	}
-	docs = append(docs, document{"handbook.md", handbook.String()})
-	docs = append(docs, document{"preamble.md", paragraph(2) + "\n\n" + paragraph(4) + "\n\n# First\n\n" + paragraph(6) + "\n\n# Second\n\n" + paragraph(8) + "\n"})
-	// Setext H2 sections whose only content is the underline must keep it.
-	docs = append(docs, document{"setext-empty.md", "Overview\n---\n\n## Next\n\n" + paragraph(14) + "\n\nEmpty one\n---\n\n---\n\nEmpty two\n---\n"})
-	docs = append(docs, document{"setext.md", "Alpha title\n===========\n\n" + paragraph(9) + "\n\nBeta sub\n--------\n\n" + paragraph(10) + "\n"})
-	docs = append(docs, document{"code.md", "# Real\n\n" + paragraph(1) + "\n\n```\n# not a heading\n```\n\n- # not a heading\n\n## Child\n\n" + paragraph(3) + "\n"})
-	docs = append(docs, document{"plain.md", paragraph(12) + "\n" + paragraph(13) + "\n" + paragraph(14) + "\n"})
 	var many strings.Builder
 	for i := range 40 {
 		fmt.Fprintf(&many, "## Entry %s %d\n\n%s\n\n", word(i), i%9, paragraph(i))
 	}
-	docs = append(docs, document{"many.md", "# Register\n\n" + many.String()})
-	docs = append(docs, document{"unicode.md", "# Caf\u00e9 notes & \"quotes\"\n\n" + paragraph(5) + "\n\n## \u754c\u306e \u30bf\u30a4\u30c8\u30eb\n\n" + paragraph(6) + "\n\n## !!!\n\n" + paragraph(7) + "\n"})
+	// Setext H2 sections whose only content is the underline must keep it.
+	docs = append(docs,
+		document{"handbook.md", handbook.String()},
+		document{"preamble.md", paragraph(2) + "\n\n" + paragraph(4) + "\n\n# First\n\n" + paragraph(6) + "\n\n# Second\n\n" + paragraph(8) + "\n"},
+		document{"setext-empty.md", "Overview\n---\n\n## Next\n\n" + paragraph(14) + "\n\nEmpty one\n---\n\n---\n\nEmpty two\n---\n"},
+		document{"setext.md", "Alpha title\n===========\n\n" + paragraph(9) + "\n\nBeta sub\n--------\n\n" + paragraph(10) + "\n"},
+		document{"code.md", "# Real\n\n" + paragraph(1) + "\n\n```\n# not a heading\n```\n\n- # not a heading\n\n## Child\n\n" + paragraph(3) + "\n"},
+		document{"plain.md", paragraph(12) + "\n" + paragraph(13) + "\n" + paragraph(14) + "\n"},
+		document{"many.md", "# Register\n\n" + many.String()},
+		document{"unicode.md", "# Caf\u00e9 notes & \"quotes\"\n\n" + paragraph(5) + "\n\n## \u754c\u306e \u30bf\u30a4\u30c8\u30eb\n\n" + paragraph(6) + "\n\n## !!!\n\n" + paragraph(7) + "\n"},
+	)
 	return docs
 }
 
@@ -183,7 +185,8 @@ func (l *lab) openRendition(doc *imported) bool {
 		"content_version_id": doc.versionID, "content_sha256": doc.hash,
 		"rendition_attachment_id": window.AttachmentID, "build_id": window.BuildID,
 		"rendition_sha256": window.Checksum, "start": 0, "end": 1}
-	text := window.Text
+	var text strings.Builder
+	text.WriteString(window.Text)
 	for !window.EOF {
 		out, err := l.d.CLI(l.ctx, "rendition", "window", "id:"+strconv.FormatInt(doc.nodeID, 10), "--json",
 			"--max-chars", "16000", "--offset", strconv.Itoa(window.NextOffset), "--attachment", window.AttachmentID)
@@ -191,10 +194,10 @@ func (l *lab) openRendition(doc *imported) bool {
 		var next = window
 		next.Text = ""
 		require.NoError(l.t, json.Unmarshal([]byte(out), &next), out)
-		text += next.Text
+		text.WriteString(next.Text)
 		window = next
 	}
-	doc.markdown = []rune(text)
+	doc.markdown = []rune(text.String())
 	return true
 }
 
@@ -449,27 +452,27 @@ func TestEval(t *testing.T) {
 	var pathed int
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM rendition_units WHERE heading_path_json <> '[]'`).Scan(&pathed))
 	index["units_with_heading_path"] = float64(pathed)
-	index["lexical_segments_with_heading_path"] = float64(countPathedSegments(t, ctx, db))
+	index["lexical_segments_with_heading_path"] = float64(countPathedSegments(ctx, t, db))
 	result.Report(t)
 
 	if evalkit.Legacy() {
 		return
 	}
 	require.Zero(t, shape["envelope_sections"], "the retained envelope is never a section")
-	require.EqualValues(t, 100, spans["pct_exact"], "every line span reproduces its section")
-	require.EqualValues(t, 100, ids["pct_with_anchor"])
+	require.InDelta(t, 100, spans["pct_exact"], 0, "every line span reproduces its section")
+	require.InDelta(t, 100, ids["pct_with_anchor"], 0)
 	for _, group := range []string{"stability/re_render", "stability/move_rename"} {
-		require.EqualValues(t, 100, result.Groups[group]["pct_anchor_unchanged"], group)
-		require.EqualValues(t, 100, result.Groups[group]["pct_content_hash_unchanged"], group)
+		require.InDelta(t, 100, result.Groups[group]["pct_anchor_unchanged"], 0, group)
+		require.InDelta(t, 100, result.Groups[group]["pct_content_hash_unchanged"], 0, group)
 	}
-	require.EqualValues(t, 100, edit["pct_anchor_unchanged"], "an edit keeps every anchor")
+	require.InDelta(t, 100, edit["pct_anchor_unchanged"], 0, "an edit keeps every anchor")
 	require.Positive(t, edit["sections_with_changed_hash"], "an edit changes the edited section's hash")
 	require.Less(t, edit["sections_with_changed_hash"], edit["sections"], "an edit leaves other sections' hashes alone")
-	require.Equal(t, reads["attempted"], reads["matched"], "every anchor reads its own section")
+	require.InDelta(t, reads["attempted"], reads["matched"], 0, "every anchor reads its own section")
 }
 
 // countPathedSegments counts lexical segments whose unit has a heading path.
-func countPathedSegments(t *testing.T, ctx context.Context, db *sql.DB) int {
+func countPathedSegments(ctx context.Context, t *testing.T, db *sql.DB) int {
 	t.Helper()
 	var n int
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM rendition_lexical_segments s

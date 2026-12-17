@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -230,15 +231,18 @@ func TestOCRDoesNotRetryPermanentFailure(t *testing.T) {
 }
 
 func TestOCRRetriesAttemptTimeout(t *testing.T) {
-	processor := newFakeProcessor(nil)
-	processor.delay = time.Hour
-	p, err := New(Profile{MaxDocumentBytes: 4 << 20, MaxPages: 10, OCR: &OCRProfile{
-		Renderer: &fakeRenderer{}, Processor: processor, RetryDelay: time.Millisecond, PageTimeout: 20 * time.Millisecond,
-	}})
-	require.NoError(t, err)
-	result := renderMixed(t, p, []string{"", "synthetic native text"})
-	require.Equal(t, 2, processor.attemptsFor(1), "a timed-out attempt is retried once")
-	require.Equal(t, "[OCR failed for page 1]", result.Evidence.Units[0].Text)
+	// The bubble's fake clock fires the attempt timeout without a real wait.
+	synctest.Test(t, func(t *testing.T) {
+		processor := newFakeProcessor(nil)
+		processor.delay = time.Hour
+		p, err := New(Profile{MaxDocumentBytes: 4 << 20, MaxPages: 10, OCR: &OCRProfile{
+			Renderer: &fakeRenderer{}, Processor: processor, RetryDelay: time.Millisecond, PageTimeout: 20 * time.Millisecond,
+		}})
+		require.NoError(t, err)
+		result := renderMixed(t, p, []string{"", "synthetic native text"})
+		require.Equal(t, 2, processor.attemptsFor(1), "a timed-out attempt is retried once")
+		require.Equal(t, "[OCR failed for page 1]", result.Evidence.Units[0].Text)
+	})
 }
 
 func TestOCRRendererFailuresBecomePlaceholders(t *testing.T) {

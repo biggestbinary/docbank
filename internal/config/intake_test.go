@@ -90,7 +90,7 @@ func TestRestrictionsRejectUnsafeConfiguration(t *testing.T) {
 func TestRestrictionsRejectUnknownKeys(t *testing.T) {
 	t.Parallel()
 	dir := privateTestConfigDir(t)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[intake]\napi_onyl = true\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[intake]\napi_unknwn = true\n"), 0o600))
 	_, err := Load(dir)
 	require.ErrorContains(t, err, "unknown key")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[mcp]\ntool = []\n"), 0o600))

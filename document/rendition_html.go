@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"slices"
 	"unicode/utf8"
 	"unsafe"
 
@@ -86,8 +87,8 @@ func RenditionMarkdownFromHTML(source []byte, maxRunes int) (string, error) {
 				return "", ErrRenditionXHTMLBudget
 			}
 			writer.writeText(canonicalEvidenceString(string(text)))
-		case html.CommentToken, html.DoctypeToken:
-			// Not searchable evidence.
+		case html.CommentToken, html.DoctypeToken, html.ErrorToken:
+			// Not searchable evidence; the error token was handled above.
 		}
 		if writer.work.exceeded || writer.linkDepthTruncated {
 			return "", ErrRenditionXHTMLBudget
@@ -141,7 +142,7 @@ func endsParagraph(tag string) bool {
 // together with any element left open inside it. An unmatched end tag changes
 // nothing.
 func closeHTMLElement(open []string, tag string) []string {
-	for index := len(open) - 1; index >= 0; index-- {
+	for index := range slices.Backward(open) {
 		if open[index] == tag {
 			return open[:index]
 		}

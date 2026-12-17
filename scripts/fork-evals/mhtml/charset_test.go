@@ -17,6 +17,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 	"unicode/utf16"
 
@@ -73,11 +74,13 @@ func charsetCases() []charsetCase {
 }
 
 func charsetArchive(parts []string) []byte {
-	out := "MIME-Version: 1.0\r\nContent-Type: multipart/related; type=\"text/html\"; boundary=\"B1\"\r\n\r\n"
+	var out strings.Builder
+	out.WriteString("MIME-Version: 1.0\r\nContent-Type: multipart/related; type=\"text/html\"; boundary=\"B1\"\r\n\r\n")
 	for _, part := range parts {
-		out += "--B1\r\n" + part + "\r\n"
+		out.WriteString("--B1\r\n" + part + "\r\n")
 	}
-	return []byte(out + "--B1--\r\n")
+	out.WriteString("--B1--\r\n")
+	return []byte(out.String())
 }
 
 func TestCharsetEval(t *testing.T) {
