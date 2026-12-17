@@ -758,7 +758,7 @@ func init() {
 	searchCmd.Flags().StringVar(&searchBinding, "binding", "",
 		"embedding binding for semantic or hybrid search")
 	searchCmd.Flags().StringSliceVar(&searchSourceVersions, "source-version", nil,
-		"search only these document version UUIDs (repeatable; the daemon accepts 65,536, but the operating system limits the command line, so send long lists over HTTP)")
+		"search only these version UUIDs (repeat; long: HTTP)")
 	searchCmd.Flags().BoolVar(&searchExplain, "explain", false,
 		"show bounded retrieval stages (no raw vectors)")
 	searchCmd.Flags().BoolVar(&searchRerank, "rerank", false,
