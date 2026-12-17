@@ -134,28 +134,15 @@ func (p *Provider) Render(
 	if err != nil {
 		return document.RenditionResult{}, err
 	}
-	formatID, err := DetectedFormat(source, metadata.MediaType)
-	if err != nil || !Supports(formatID) {
-		return document.RenditionResult{}, renderProvider.Classified(
-			document.RenditionErrorUnsupportedInput, "source is not a supported office format", err)
-	}
-	src, err := ocr.NewSource(io.NopCloser(bytes.NewReader(source)), metadata.MediaType, int64(len(source)), metadata.SHA256)
+	converted, err := p.convertSource(ctx, operation, source, metadata)
 	if err != nil {
-		return document.RenditionResult{}, rejected("source identity is invalid")
+		return document.RenditionResult{}, err
 	}
-	converted, err := p.runtime.Convert(ctx, src, formatID)
-	if err != nil {
-		if operationErr := operation.Check(); operationErr != nil {
-			return document.RenditionResult{}, operationErr
-		}
-		return document.RenditionResult{}, classifyConversion(err)
-	}
-	pdf := converted.PDF()
 	pages := int64(converted.Receipt().Pages)
 	if pages > p.maxPages {
 		return document.RenditionResult{}, rejected("converted PDF exceeds page limit")
 	}
-	evidence, written, err := p.extract(ctx, operation, pdf, pages, metadata.MediaFamily, authorization.MaxTotalResultBytes)
+	evidence, written, err := p.extract(ctx, operation, converted.PDF(), pages, metadata.MediaFamily, authorization.MaxTotalResultBytes)
 	if err != nil {
 		return document.RenditionResult{}, err
 	}
@@ -176,6 +163,28 @@ func (p *Provider) Render(
 		return document.RenditionResult{}, err
 	}
 	return document.RenditionResult{Evidence: evidence, Receipt: receipt}, nil
+}
+
+func (p *Provider) convertSource(
+	ctx context.Context, operation *providerutil.Operation, source []byte, metadata document.AuthorizedUploadMetadata,
+) (*Result, error) {
+	formatID, err := DetectedFormat(source, metadata.MediaType)
+	if err != nil || !Supports(formatID) {
+		return nil, renderProvider.Classified(
+			document.RenditionErrorUnsupportedInput, "source is not a supported office format", err)
+	}
+	src, err := ocr.NewSource(io.NopCloser(bytes.NewReader(source)), metadata.MediaType, int64(len(source)), metadata.SHA256)
+	if err != nil {
+		return nil, rejected("source identity is invalid")
+	}
+	converted, err := p.runtime.Convert(ctx, src, formatID)
+	if err != nil {
+		if operationErr := operation.Check(); operationErr != nil {
+			return nil, operationErr
+		}
+		return nil, classifyConversion(err)
+	}
+	return converted, nil
 }
 
 // extract reads each converted page. Word keeps one evidence unit per page.

@@ -159,18 +159,11 @@ func pageSource(data []byte) document.PageSource {
 // text, and adds its request accounting to stats. Page failures become
 // placeholders; only operation cancellation or expiry returns an error.
 func (p *Provider) recognize(ctx context.Context, operation *providerutil.Operation, data []byte, missing []int, entries []pageEntry, remaining *int, stats *recognition) error {
-	profile := p.profile.OCR
 	source := pageSource(data)
 	for batch := range slices.Chunk(missing, document.MaxRenderPages) {
-		rendered, err := profile.Renderer.RenderPages(ctx, data, source, batch, profile.DPI)
-		if checkErr := operation.Check(); checkErr != nil {
-			return checkErr
-		}
-		if err != nil || len(rendered) != len(batch) {
-			rendered = make([]pagerender.RenderedPage, len(batch))
-			for i, number := range batch {
-				rendered[i] = pagerender.RenderedPage{Page: number, Err: errors.New("page renderer failed")}
-			}
+		rendered, err := renderOCRBatch(ctx, operation, p.profile.OCR, data, source, batch)
+		if err != nil {
+			return err
 		}
 		for i, page := range rendered {
 			entry := &entries[batch[i]-1]
@@ -186,7 +179,6 @@ func (p *Provider) recognize(ctx context.Context, operation *providerutil.Operat
 				entry.state = stateFailed
 				continue
 			}
-			// OCR output is Markdown by contract, as for every OCR provider.
 			if len(text) > *remaining {
 				entry.state = stateFailed
 				continue
@@ -196,6 +188,24 @@ func (p *Provider) recognize(ctx context.Context, operation *providerutil.Operat
 		}
 	}
 	return nil
+}
+
+func renderOCRBatch(
+	ctx context.Context, operation *providerutil.Operation, profile *OCRProfile,
+	data []byte, source document.PageSource, batch []int,
+) ([]pagerender.RenderedPage, error) {
+	rendered, err := profile.Renderer.RenderPages(ctx, data, source, batch, profile.DPI)
+	if checkErr := operation.Check(); checkErr != nil {
+		return nil, checkErr
+	}
+	if err == nil && len(rendered) == len(batch) {
+		return rendered, nil
+	}
+	failed := make([]pagerender.RenderedPage, len(batch))
+	for index, number := range batch {
+		failed[index] = pagerender.RenderedPage{Page: number, Err: errors.New("page renderer failed")}
+	}
+	return failed, nil
 }
 
 // recognizePage runs OCR with at most one retry on a transient failure or a
@@ -218,23 +228,13 @@ func (p *Provider) recognizePage(ctx context.Context, operation *providerutil.Op
 		stats.requests += max(int64(metrics.Requests), 1)
 		stats.retries += int64(metrics.Retries)
 		if processErr == nil {
-			var parts []string
-			for _, unit := range result.Document.Units {
-				if trimmed := strings.TrimSpace(unit.Text); trimmed != "" {
-					parts = append(parts, trimmed)
-				}
-			}
-			if len(parts) == 0 {
-				return "", errors.New("OCR returned no text")
-			}
-			return strings.Join(parts, "\n\n"), nil
+			return joinRecognizedUnits(result.Document.Units)
 		}
 		err = processErr
 		if checkErr := operation.Check(); checkErr != nil {
 			return "", checkErr
 		}
-		retryable := ocr.IsRetryable(processErr) || errors.Is(processErr, context.DeadlineExceeded)
-		if !retryable || attempt == ocrAttempts-1 {
+		if (!ocr.IsRetryable(processErr) && !errors.Is(processErr, context.DeadlineExceeded)) || attempt == ocrAttempts-1 {
 			return "", err
 		}
 		stats.retries++
@@ -243,6 +243,19 @@ func (p *Provider) recognizePage(ctx context.Context, operation *providerutil.Op
 		}
 	}
 	return "", err
+}
+
+func joinRecognizedUnits(units []document.NormalizedUnit) (string, error) {
+	var parts []string
+	for _, unit := range units {
+		if trimmed := strings.TrimSpace(unit.Text); trimmed != "" {
+			parts = append(parts, trimmed)
+		}
+	}
+	if len(parts) == 0 {
+		return "", errors.New("OCR returned no text")
+	}
+	return strings.Join(parts, "\n\n"), nil
 }
 
 // provenanceArtifact builds the per-page artifact for the receipt and evidence.
