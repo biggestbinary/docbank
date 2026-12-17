@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"slices"
 	"unicode/utf8"
 	"unsafe"
 
@@ -64,7 +65,7 @@ func (c *htmlMarkdownCursor) consume(tokenizer *html.Tokenizer, tokenType html.T
 		if err := c.consumeText(tokenizer.Text()); err != nil {
 			return err
 		}
-	case html.CommentToken, html.DoctypeToken:
+	case html.CommentToken, html.DoctypeToken, html.ErrorToken:
 	}
 	if c.writer.work.exceeded || c.writer.linkDepthTruncated {
 		return ErrRenditionXHTMLBudget
@@ -171,7 +172,7 @@ func endsParagraph(tag string) bool {
 // together with any element left open inside it. An unmatched end tag changes
 // nothing.
 func closeHTMLElement(open []string, tag string) []string {
-	for index := len(open) - 1; index >= 0; index-- {
+	for index := range slices.Backward(open) {
 		if open[index] == tag {
 			return open[:index]
 		}

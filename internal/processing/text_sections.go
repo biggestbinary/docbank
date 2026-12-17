@@ -115,7 +115,7 @@ func (index *textSectionIndex) describe(data []byte, headings []document.Markdow
 
 // find returns the section a request names, by range or by anchor, and how it
 // was found. An anchor that names no single section is missing, never a guess.
-func (index textSectionIndex) find(
+func (index *textSectionIndex) find(
 	request document.TextSectionRequest,
 ) (document.TextOutlineEntry, string, error) {
 	for _, entry := range index.sections {
@@ -150,7 +150,7 @@ func countSectionChars(ctx context.Context, data []byte) (int, error) {
 	return chars, ctx.Err()
 }
 
-func (index textSectionIndex) enclosingSectionIndex(start, end int) int {
+func (index *textSectionIndex) enclosingSectionIndex(start, end int) int {
 	enclosing := 0
 	for i := 1; i < len(index.sections); i++ {
 		if section := index.sections[i]; section.Start <= start && section.End >= end {
@@ -160,7 +160,7 @@ func (index textSectionIndex) enclosingSectionIndex(start, end int) int {
 	return enclosing
 }
 
-func (index textSectionIndex) outline(
+func (index *textSectionIndex) outline(
 	request document.TextOutlineRequest,
 ) (document.TextOutlinePage, error) {
 	if request.Citation.End > index.chars {
@@ -182,7 +182,7 @@ func (index textSectionIndex) outline(
 	return result, nil
 }
 
-func (index textSectionIndex) page(
+func (index *textSectionIndex) page(
 	ctx context.Context, data []byte, request document.TextSectionRequest,
 ) (document.TextSectionPage, error) {
 	if request.Citation.End > index.chars {
@@ -243,7 +243,7 @@ func sectionText(ctx context.Context, data []byte, start, end int) (string, erro
 // the lines it spans in the Markdown after the Docbank envelope. A quotation
 // wholly inside the envelope is metadata and is left unplaced; one that starts
 // in the envelope is placed from the first character of the body.
-func (index textSectionIndex) place(data []byte, result *document.ResolvedTextCitation) {
+func (index *textSectionIndex) place(data []byte, result *document.ResolvedTextCitation) {
 	citation := result.Citation
 	if citation.End > index.chars {
 		return
@@ -272,7 +272,7 @@ func (index textSectionIndex) place(data []byte, result *document.ResolvedTextCi
 
 // pageAt returns the 1-based number of the page holding the byte at offset, or
 // 0 when the rendition is not paged or its navigation does not name the page.
-func (index textSectionIndex) pageAt(data []byte, offset int) int {
+func (index *textSectionIndex) pageAt(data []byte, offset int) int {
 	if index.frontMatter == 0 {
 		return 0
 	}

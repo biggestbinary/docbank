@@ -605,6 +605,8 @@ func inspectRTF(data []byte, ext, mediaType string) CapabilityRecord {
 		record.Reason = CapabilityReasonNestedContainer
 		record.Measurements.NestingDepth = 2
 		return record
+	default:
+		// No embedded object makes the RTF ineligible.
 	}
 	record.Measurements.CompressedBytes = int64(len(data))
 	record.Eligible, record.Reason = true, CapabilityReasonEligible

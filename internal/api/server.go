@@ -217,7 +217,7 @@ func NewServer(d Deps) *Server {
 	// security requirement tells generated clients that credentials are
 	// mandatory (either header form works, see the middleware).
 	cfg.Components.SecuritySchemes = map[string]*huma.SecurityScheme{
-		"apiKey": {Type: "apiKey", In: "header", Name: "X-Api-Key",
+		"apiKey": {Type: "apiKey", In: mailboxHeaderLocation, Name: "X-Api-Key",
 			Description: "The daemon's API key: configured `api_key`, or the " +
 				"ephemeral per-run key published in the runtime record."},
 		"bearer": {Type: "http", Scheme: "bearer",

@@ -49,7 +49,7 @@ func TestInspectAdmitsMHTMLByContent(t *testing.T) {
 }
 
 func TestInspectKeepsTrueWordDocumentsRefused(t *testing.T) {
-	compound := append([]byte{0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1}, bytes.Repeat([]byte{0}, 512)...)
+	compound := append([]byte{0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1}, make([]byte, 512)...)
 	record := inspectBytes(t, compound, "page.doc", "application/msword", nil)
 	assert.False(t, record.Eligible)
 	assert.Equal(t, media.CapabilityReasonUnboundedFamily, record.Reason)

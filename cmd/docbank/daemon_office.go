@@ -21,7 +21,7 @@ import (
 // qualification state. It returns nil when [office_pdf] is absent.
 func newOfficeRuntime(cfg config.Config) (*renderpdf.Runtime, error) {
 	if cfg.OfficePDF == nil {
-		return nil, nil
+		return nil, nil //nolint:nilnil // An omitted opt-in configuration intentionally has no runtime.
 	}
 	return renderpdf.NewRuntime(renderpdf.RuntimeConfig{
 		Executable: cfg.OfficePDF.LibreOffice, ExecutableSHA256: cfg.OfficePDF.LibreOfficeSHA256,

@@ -107,10 +107,11 @@ func TestProviderRoutesEveryFormatToItsReader(t *testing.T) {
 			result, err := renderBytes(t, p, data, tc.file, tc.family, tc.mediaType)
 			require.NoError(t, err)
 			require.NotEmpty(t, result.Evidence.Units)
-			joined := ""
+			var joinedText strings.Builder
 			for _, unit := range result.Evidence.Units {
-				joined += unit.Text
+				joinedText.WriteString(unit.Text)
 			}
+			joined := joinedText.String()
 			assert.Contains(t, joined, tc.want)
 			assert.Equal(t, ProviderID, result.Receipt.ProviderID)
 			assert.Equal(t, p.Descriptor().Fingerprint, result.Receipt.DescriptorFingerprint)
@@ -160,10 +161,12 @@ func TestEmailBoundsNestingAndSize(t *testing.T) {
 	t.Parallel()
 	p, err := New(Profile{})
 	require.NoError(t, err)
-	deep := "From: a@example.test\r\nContent-Type: multipart/mixed; boundary=B0\r\n\r\n"
+	var nested strings.Builder
+	nested.WriteString("From: a@example.test\r\nContent-Type: multipart/mixed; boundary=B0\r\n\r\n")
 	for i := range 20 {
-		deep += "--B" + string(rune('0'+i%10)) + "\r\nContent-Type: multipart/mixed; boundary=B" + string(rune('0'+(i+1)%10)) + "\r\n\r\n"
+		nested.WriteString("--B" + string(rune('0'+i%10)) + "\r\nContent-Type: multipart/mixed; boundary=B" + string(rune('0'+(i+1)%10)) + "\r\n\r\n")
 	}
+	deep := nested.String()
 	_, err = renderBytes(t, p, []byte(deep), "deep.eml", "mail", "message/rfc822")
 	require.Error(t, err)
 
@@ -225,11 +228,8 @@ func TestOfficeReaderMustUseTheExpectedLimits(t *testing.T) {
 }
 
 func errAsProvider(err error) (*document.RenditionProviderError, bool) {
-	var classified *document.RenditionProviderError
-	if errors.As(err, &classified) {
-		return classified, true
-	}
-	return nil, false
+	classified, ok := errors.AsType[*document.RenditionProviderError](err)
+	return classified, ok
 }
 
 // TestProviderRoutesEveryFormatToItsReader renders each format. This test

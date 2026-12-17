@@ -2,7 +2,6 @@ package mhtmlparse
 
 import (
 	"encoding/base64"
-	"errors"
 	"strings"
 	"testing"
 
@@ -57,22 +56,22 @@ func TestParseWalksNestedMultipartAndEnforcesLimits(t *testing.T) {
 	limits := testLimits
 	limits.MaxDepth = 1
 	_, err = Parse(archive(nested), limits, nil)
-	assert.ErrorIs(t, err, ErrDepthLimit)
+	require.ErrorIs(t, err, ErrDepthLimit)
 
 	limits = testLimits
 	limits.MaxParts = 1
 	_, err = Parse(archive(htmlPart("a"), htmlPart("b")), limits, nil)
-	assert.ErrorIs(t, err, ErrPartLimit)
+	require.ErrorIs(t, err, ErrPartLimit)
 
 	limits = testLimits
 	limits.MaxPartBytes = 4
 	_, err = Parse(archive(htmlPart("0123456789")), limits, nil)
-	assert.ErrorIs(t, err, ErrByteLimit)
+	require.ErrorIs(t, err, ErrByteLimit)
 
 	limits = testLimits
 	limits.MaxExpandedBytes = 12
 	_, err = Parse(archive(htmlPart("0123456"), htmlPart("0123456")), limits, nil)
-	assert.ErrorIs(t, err, ErrExpandedLimit)
+	require.ErrorIs(t, err, ErrExpandedLimit)
 }
 
 func TestParseRejectsMalformedArchives(t *testing.T) {
@@ -87,7 +86,7 @@ func TestParseRejectsMalformedArchives(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, err := Parse([]byte(data), testLimits, nil)
 			require.Error(t, err)
-			assert.True(t, errors.Is(err, ErrNotArchive), "%v", err)
+			require.ErrorIs(t, err, ErrNotArchive)
 		})
 	}
 }
@@ -165,7 +164,7 @@ func TestIsHTMLNamesTheHTMLMediaTypes(t *testing.T) {
 
 func TestEveryLimitSentinelWrapsErrLimit(t *testing.T) {
 	for _, err := range []error{ErrPartLimit, ErrDepthLimit, ErrByteLimit, ErrExpandedLimit} {
-		assert.ErrorIs(t, err, ErrLimit)
+		require.ErrorIs(t, err, ErrLimit)
 	}
 	assert.NotErrorIs(t, ErrNotArchive, ErrLimit)
 }
@@ -176,7 +175,7 @@ func TestParseCountsCharsetExpandedHTMLAgainstTheExpandedBudget(t *testing.T) {
 	// Six Windows-1252 euro bytes become 18 UTF-8 bytes in each part.
 	part := "Content-Type: text/html; charset=windows-1252\r\nContent-Transfer-Encoding: 8bit\r\n\r\n" + strings.Repeat("\x80", 6)
 	_, err := Parse(archive(part, part), limits, IsHTML)
-	assert.ErrorIs(t, err, ErrExpandedLimit)
+	require.ErrorIs(t, err, ErrExpandedLimit)
 
 	got, err := Parse(archive(part), limits, IsHTML)
 	require.NoError(t, err)
@@ -243,6 +242,6 @@ func TestParseBoundsAUTF16PartByItsDecodedText(t *testing.T) {
 	}
 	got, err := Parse(archive(b64Part("; charset=utf-16le", body[:30])), limits, IsHTML)
 	require.NoError(t, err)
-	assert.Equal(t, 15, len(got.Parts[0].Body))
+	assert.Len(t, got.Parts[0].Body, 15)
 	assert.Equal(t, int64(15), got.Parts[0].Size)
 }

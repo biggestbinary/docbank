@@ -106,12 +106,12 @@ touch files in that PR):
 
 | Check | Cause | Where it starts |
 | --- | --- | --- |
-| Public documentation | `docs/llms.txt` lacks the "Read retained versions" entry that `docs/zensical.toml` lists; `python3 docs/scripts/check_markdown_sources.py` fails on `main` too. | #17 |
-| Web application | `frontend/src/uploadMediaType.test.ts` expects `multipart/related` for the MHTML extensions that `document/format_metadata.json` now lists; `npm test -- src/uploadMediaType.test.ts` fails on `main`. | #7 |
-| golangci-lint | 66 findings, the same set with the same messages on `main` (`custom-gcl run ./...`); none is in a file #29 changes. | #1 to #28 (the series branches fix their own copies) |
-| Windows shards 1, 3, 4 (amd64, arm64) | `document` golden tests read `testdata/anchors/golden-v1/*.md` through Windows CRLF checkout (reproduced on `main` by converting to CRLF); `TestOfficeRuntimeSharedOnlyForSamePin` and `TestOfficeRenditionProfileBindsDescriptorAndLimits` pass the POSIX path `/opt/synthetic/...`, which is not absolute on Windows. | #22, #23, #21 |
-| Browser reports and original exports | The upstream workflow runs `make email-search-browser-test`; the fork's `Makefile` has no such target because the fork is behind `upstream/main`. | infrastructure |
-| Resolve Render PDF image | The workflow looks for `ghcr.io/kenn-io/docbank-render-pdf` at the hash of the fork's changed `.github/docker/render-pdf/Dockerfile` (#6); no such image exists, and the fork must not publish to that namespace. | infrastructure (#6) |
+| Public documentation | `docs/llms.txt` lacks the "Read retained versions" entry that `docs/zensical.toml` lists; `python3 docs/scripts/check_markdown_sources.py` fails on `main` too. Fixed by #30 (kata `gsdc`). | #17 |
+| Web application | `frontend/src/uploadMediaType.test.ts` expects `multipart/related` for the MHTML extensions that `document/format_metadata.json` now lists; `npm test -- src/uploadMediaType.test.ts` fails on `main`. Fixed in the pw9w CI PR (kata `vtbm`). | #7 |
+| golangci-lint | 66 findings, the same set with the same messages on `main` (`custom-gcl run ./...`); none is in a file #29 changes. Cleared to 0 in the pw9w CI PR (kata `hvk6`). | #1 to #28 (the series branches fix their own copies) |
+| Windows shards 1, 3, 4 (amd64, arm64) | `document` golden tests read `testdata/anchors/golden-v1/*.md` through Windows CRLF checkout (reproduced on `main` by converting to CRLF); `TestOfficeRuntimeSharedOnlyForSamePin` and `TestOfficeRenditionProfileBindsDescriptorAndLimits` pass the POSIX path `/opt/synthetic/...`, which is not absolute on Windows. Fixed in the pw9w CI PR with `-text` on the golden files and a `t.TempDir()` pin (kata `sqyt`, `7rad`); the Windows runs themselves are not yet confirmed. | #22, #23, #21 |
+| Browser reports and original exports | The upstream workflow runs `make email-search-browser-test`; the fork's `Makefile` has no such target because the fork is behind `upstream/main`. Fixed by #30, which brought the target in (kata `aqrf`). | infrastructure |
+| Resolve Render PDF image | The workflow looks for `ghcr.io/kenn-io/docbank-render-pdf` at the hash of the fork's changed `.github/docker/render-pdf/Dockerfile` (#6); no such image exists, and the fork must not publish to that namespace. The PR now builds the image on the runner from the checked-out Dockerfile and `scripts/render-pdf-owner-proof.sh` refuses a mismatched recipe digest (kata `d9ws`). | infrastructure (#6) |
 | macOS tests | Job conclusion `cancelled` with no step run and no runner assigned (`runner_name` empty; 21:47 to 22:18); no test failure was reported. | infrastructure |
 
 The upstream-candidate series carry fixes for their own lint findings. The

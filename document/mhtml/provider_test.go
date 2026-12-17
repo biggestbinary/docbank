@@ -20,6 +20,7 @@ var qualifiedProfile = Profile{MaxDocumentBytes: 16 << 20, MaxUnits: 1000}
 
 type testUpload struct {
 	*mediatest.Upload
+
 	closes int
 }
 
@@ -151,6 +152,7 @@ func TestProviderRejectsMalformedAndOversizedArchives(t *testing.T) {
 	t.Run("too many parts", func(t *testing.T) {
 		var parts strings.Builder
 		parts.WriteString("Content-Type: multipart/related; boundary=B1\r\n\r\n--B1\r\nContent-Type: text/html\r\n\r\n<p>x</p>\r\n")
+		//nolint:kennlint // benchtest: the part cap is the fixed shared limit (10000); one more part must trip it
 		for i := range 10_001 {
 			fmt.Fprintf(&parts, "--B1\r\nContent-Type: text/plain\r\nContent-ID: <p%d>\r\n\r\nx\r\n", i)
 		}
@@ -180,7 +182,7 @@ func TestProviderProfileIdentityAndLimits(t *testing.T) {
 	assert.NotEqual(t, first.Descriptor().Fingerprint, other.Descriptor().Fingerprint)
 	for _, profile := range []Profile{{}, {MaxDocumentBytes: 1}, {MaxUnits: 1}, {MaxDocumentBytes: 501 << 20, MaxUnits: 1}, {MaxDocumentBytes: 1, MaxUnits: 1_000_001}} {
 		_, err := New(profile)
-		assert.Error(t, err, "%+v", profile)
+		require.Error(t, err, "%+v", profile)
 	}
 	var nilProvider *Provider
 	assert.Equal(t, document.RenditionDescriptor{}, nilProvider.Descriptor())

@@ -194,7 +194,7 @@ func (w *walker) part(part *multipart.Part, depth int) error {
 		leaf.Undecodable = true
 		_, _ = io.Copy(io.Discard, part)
 		w.archive.Parts = append(w.archive.Parts, leaf)
-		return nil
+		return nil //nolint:nilerr // an undecodable part is recorded as such and does not fail the archive
 	}
 	if err := w.readLeafBody(part, decoded, &leaf); err != nil {
 		return err
@@ -211,7 +211,7 @@ func (w *walker) readLeafBody(part *multipart.Part, decoded io.Reader, leaf *Par
 	limit := min(w.limits.MaxPartBytes, w.limits.MaxExpandedBytes-w.archive.ExpandedBytes)
 	keepBody := w.keep != nil && w.keep(leaf.MediaType)
 	var buffer bytes.Buffer
-	var sink io.Writer = io.Discard
+	sink := io.Discard
 	if keepBody {
 		sink = &buffer
 	}
@@ -363,7 +363,7 @@ func Measure(data []byte, limits Limits) (*Archive, error) {
 	}
 	mediaType, params, err := mime.ParseMediaType(header.Get("Content-Type"))
 	if err != nil || !strings.HasPrefix(mediaType, "multipart/") || params["boundary"] == "" {
-		return &Archive{}, nil
+		return &Archive{}, nil //nolint:nilerr // a header that is not a multipart archive measures as empty
 	}
 	archive := &Archive{}
 	walker := walker{archive: archive, limits: limits}

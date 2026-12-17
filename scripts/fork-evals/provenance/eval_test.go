@@ -59,6 +59,7 @@ type receipt struct{ id, origin string }
 // able to recover.
 type published struct {
 	receipt
+
 	nodeID    int64
 	versionID string
 }

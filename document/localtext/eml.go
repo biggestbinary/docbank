@@ -11,6 +11,8 @@ import (
 	"mime/quotedprintable"
 	"net/mail"
 	"net/textproto"
+	"slices"
+	"strconv"
 	"strings"
 
 	"go.kenn.io/docbank/document"
@@ -42,7 +44,7 @@ type emlRenderer struct {
 }
 
 func newEMLRenderer(maxDocumentBytes int64) (*emlRenderer, error) {
-	identity := emlPolicyVersion + "\x00" + fmt.Sprint(maxDocumentBytes)
+	identity := emlPolicyVersion + "\x00" + strconv.FormatInt(maxDocumentBytes, 10)
 	descriptor, err := document.NewRenditionDescriptor(document.RenditionDescriptor{
 		ID: emlProviderID, ContractVersion: document.RenditionProviderContractVersion,
 		PolicyFingerprint: providerutil.SHA256Hex([]byte(identity)), TrustBoundary: document.RenditionTrustLocalProcess,
@@ -106,7 +108,7 @@ func (r *emlRenderer) Render(ctx context.Context, upload document.AuthorizedUplo
 func renderEMLText(ctx context.Context, data []byte, budget int) (string, error) {
 	message, err := mail.ReadMessage(bytes.NewReader(data))
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("reading email message: %w", err)
 	}
 	var header strings.Builder
 	for _, name := range []string{"From", "To", "Cc", "Subject", "Date"} {
@@ -210,9 +212,9 @@ func (w *emlWalker) collectMultipartChildren(reader *multipart.Reader, depth int
 			return children, nil
 		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("reading multipart part: %w", err)
 		}
-		text, err := w.entity(textproto.MIMEHeader(part.Header), part, depth+1)
+		text, err := w.entity(part.Header, part, depth+1)
 		if err != nil && (w.ctx.Err() != nil || w.traversalLimit) {
 			return nil, err
 		}
@@ -226,7 +228,7 @@ func (w *emlWalker) collectMultipartChildren(reader *multipart.Reader, depth int
 
 func selectAlternativeChild(children []emlPartChild) (string, error) {
 	var firstErr error
-	for index := len(children) - 1; index >= 0; index-- {
+	for index := range slices.Backward(children) {
 		if children[index].err == nil && strings.TrimSpace(children[index].text) != "" {
 			return children[index].text, nil
 		}
@@ -276,7 +278,7 @@ func (w *emlWalker) decodeText(header textproto.MIMEHeader, charsetLabel string,
 	if charsetLabel != "" {
 		decoded, err := charset.NewReaderLabel(charsetLabel, body)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("decoding charset %q: %w", charsetLabel, err)
 		}
 		body = decoded
 	}
@@ -292,9 +294,7 @@ func (w *emlWalker) decodeText(header textproto.MIMEHeader, charsetLabel string,
 }
 
 func decodeHeader(value string) string {
-	decoder := mime.WordDecoder{CharsetReader: func(label string, input io.Reader) (io.Reader, error) {
-		return charset.NewReaderLabel(label, input)
-	}}
+	decoder := mime.WordDecoder{CharsetReader: charset.NewReaderLabel}
 	decoded, err := decoder.DecodeHeader(value)
 	if err != nil {
 		return value
