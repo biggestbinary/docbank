@@ -75,6 +75,20 @@ describe("detectMediaType", () => {
     expect(detectMediaType("empty.rtf", new Uint8Array(0), "")).toBe("application/rtf");
   });
 
+  it("types MHTML with 8bit non-UTF-8 bytes by extension, behind binary signatures", () => {
+    const latin1 = new Uint8Array([
+      ...encode("MIME-Version: 1.0\r\nContent-Type: text/html; charset=iso-8859-1\r\n\r\ncaf"),
+      0xe9,
+    ]);
+    for (const browserType of ["", "text/plain"]) {
+      expect(detectMediaType("page.mhtml", latin1, browserType)).toBe("multipart/related");
+      expect(detectMediaType("page.MHT", latin1, browserType)).toBe("multipart/related");
+    }
+    expect(detectMediaType("notes.txt", latin1, "")).toBe("application/octet-stream");
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+    expect(detectMediaType("fake.mhtml", png, "")).toBe("image/png");
+  });
+
   it("keeps misnamed binary files from being classified as text", () => {
     const pdf = encode("%PDF-1.7\n1 0 obj\n");
     const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);

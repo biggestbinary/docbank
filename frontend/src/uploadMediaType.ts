@@ -37,6 +37,8 @@ const textExtensions: Readonly<Record<string, string>> = {
   ".yml": "application/yaml",
 };
 
+const mimeArchiveExtensions: ReadonlySet<string> = new Set([".mht", ".mhtml"]);
+
 const emptyBinaryExtensions: Readonly<Record<string, string>> = {
   ".arw": "image/x-sony-arw",
   ".avi": "video/x-msvideo",
@@ -320,6 +322,9 @@ export function detectMediaType(
   }
 
   if (ext === ".raf") return "image/x-fuji-raf";
+  // A web archive may declare a legacy charset and hold 8bit non-UTF-8 bytes;
+  // the catalog still names it by extension once no binary signature matched.
+  if (mimeArchiveExtensions.has(ext)) return "multipart/related";
   if (normalizedBrowser && !isTextFamilyMediaType(normalizedBrowser)) {
     return normalizedBrowser;
   }
