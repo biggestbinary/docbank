@@ -166,59 +166,14 @@ jobs:
           cp -R frontend/dist/. internal/web/dist/
           node frontend/screenshots/bates-recovery.run.mjs
 
-  ensure_image:
+  libreoffice-owner:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go')) }}
-    name: Resolve Render PDF image
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    outputs:
-      image: ${{ steps.resolve.outputs.image }}
-    env:
-      IMAGE: ghcr.io/kenn-io/docbank-render-pdf
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Resolve Render PDF image
-        id: resolve
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          dockerfile=.github/docker/render-pdf/Dockerfile
-          recipe_digest="$(sha256sum "$dockerfile" | cut -d' ' -f1)"
-          image_tag="${IMAGE}:recipe-${recipe_digest:0:16}"
-
-          if inspect_output="$(docker buildx imagetools inspect "$image_tag" 2>&1)"; then
-            echo "Reusing $image_tag"
-          elif grep -Eqi 'manifest unknown|not found|no such manifest' <<<"$inspect_output"; then
-            echo "::error::The Render PDF image is missing. Run the Render PDF image workflow from a trusted branch with this Dockerfile, then rerun the proofs."
-            exit 1
-          else
-            echo "$inspect_output" >&2
-            exit 1
-          fi
-
-          manifest_digest="$(docker buildx imagetools inspect "$image_tag" --format '{{json .Manifest}}' | jq -er .digest)"
-          echo "image=${IMAGE}@${manifest_digest}" >> "$GITHUB_OUTPUT"
-
-  libreoffice-owner:
-    needs: [changes, ensure_image]
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'go')) && needs.ensure_image.result == 'success' }}
     name: LibreOffice owner proof
     runs-on: ubuntu-latest
-    timeout-minutes: 26
-    env:
-      GOPATH: /home/proof/go
-      GOCACHE: /home/proof/.cache/go-build
-      DOCBANK_TEST_REQUIRE_SANDBOX: "1"
+    timeout-minutes: 40
     permissions:
       contents: read
-    container:
-      image: ${{ needs.ensure_image.outputs.image }}
-      options: --privileged
     steps:
       - name: Check out repository
         uses: actions/checkout@v7.0.1
@@ -231,58 +186,20 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Prepare unprivileged sandbox proofs
+      # The image is built from the checked-out recipe on this runner and is
+      # never pushed or pulled, so a PR needs no registry access and cannot
+      # run against an image that differs from its Dockerfile.
+      - name: Build Render PDF image from the checked-out recipe
+        shell: bash
         run: |
-          set -eu
-          if [ -e /proc/sys/kernel/unprivileged_userns_clone ]; then
-            sysctl -w kernel.unprivileged_userns_clone=1
-          fi
-          if [ -e /proc/sys/user/max_user_namespaces ]; then
-            sysctl -w user.max_user_namespaces=15000
-          fi
-          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
-            sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
-          mkdir -p "$GOPATH" "$GOCACHE"
-          chown -R proof:proof "$GITHUB_WORKSPACE" /home/proof
+          set -euo pipefail
+          recipe_digest="$(sha256sum .github/docker/render-pdf/Dockerfile | cut -d' ' -f1)"
+          docker build --pull=false \
+            --label "org.docbank.render-pdf.recipe-sha256=${recipe_digest}" \
+            --tag "docbank-render-pdf:recipe-${recipe_digest:0:16}" \
+            .github/docker/render-pdf
+          echo "RENDER_PDF_RECIPE=${recipe_digest}" >> "$GITHUB_ENV"
 
-      - name: Run mandatory page rendering proof
-        shell: setpriv --reuid=proof --regid=proof --init-groups env HOME=/home/proof sh -e {0}
-        env:
-          CGO_ENABLED: "0"
-        run: |
-          set -eu
-          command -v pdftoppm
-          command -v prlimit
-          go test -tags fts5 -v ./document/pagerender/ ./internal/processing/ -run '^(TestRealRuntimeInspectAndRenderPDFAndPNG|TestRealPageWorkerPublishesVerifiedImagesAndResumesExactJobs|TestRealPageAPIBackupRestoreAndGC)$' -count=1
-          go test -tags fts5 -v -p 1 \
-            ./internal/pdfproduction/ ./internal/processing/ \
-            ./internal/api/ ./internal/daemonconn/ -run '^(TestAlign(QualifiedFont|FontProof)|TestNativeFont|TestNativeSource|TestNativeGeometryPipeline|TestInspectNativeTextFromInspection|TestRedaction|TestNativeRedaction(Render|Whitespace)|TestNumberedRedaction|TestNumberedDownload)' -count=1
-          if ! go test -tags fts5 -json ./cmd/docbank/ -run '^(TestNativePDF(Preparation|Redaction|RedactionRecovery)CLI|TestNumberedNativePDFCLI|TestNumberedRecipientPackageCLI)$' -count=1 > /tmp/native-redaction-proof.jsonl; then
-            cat /tmp/native-redaction-proof.jsonl
-            exit 1
-          fi
-          cat /tmp/native-redaction-proof.jsonl
-          python3 -I - /tmp/native-redaction-proof.jsonl <<'PY'
-          import json, sys
-          events = [json.loads(line) for line in open(sys.argv[1])]
-          for name in ("TestNativePDFPreparationCLI", "TestNativePDFRedactionCLI",
-                       "TestNativePDFRedactionRecoveryCLI", "TestNumberedNativePDFCLI",
-                       "TestNumberedRecipientPackageCLI"):
-              outcomes = [event["Action"] for event in events
-                          if event.get("Test") == name and event["Action"] in ("pass", "fail", "skip")]
-              if outcomes != ["pass"]:
-                  raise SystemExit(f"{name}: expected one unskipped pass, got {outcomes}")
-          PY
-
-      - name: Run mandatory owner proof
-        shell: setpriv --reuid=proof --regid=proof --init-groups env HOME=/home/proof sh -e {0}
-        env:
-          CGO_ENABLED: "0"
-          DOCBANK_TEST_LIBREOFFICE_EXECUTABLE: /usr/lib/libreoffice/program/soffice.bin
-        run: |
-          set -eu
-          test -x "$DOCBANK_TEST_LIBREOFFICE_EXECUTABLE"
-          go test -tags fts5 -v ./document/internal/providerutil/sandbox/ ./document/trafilatura/ -count=1
-          go test -tags fts5 -v ./document/renderpdf/ -run '^TestLibreOffice' -count=1
-          go test -tags fts5 -v ./document/mistral/ -run '^(TestDOCXLibreOfficeRoute|TestRenderLaneLibreOfficeRoute)$' -count=1
+      - name: Run mandatory owner proofs in the image
+        shell: bash
+        run: scripts/render-pdf-owner-proof.sh "$RENDER_PDF_RECIPE" "$(go env GOROOT)" "$GITHUB_WORKSPACE"

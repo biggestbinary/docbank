@@ -76,7 +76,7 @@ func readTextCitationData(
 	if err != nil {
 		return document.ResolvedTextCitation{}, nil, err
 	}
-	var source io.Reader = io.LimitReader(stream, MaxRenditionBytes+1)
+	source := io.LimitReader(stream, MaxRenditionBytes+1)
 	var kept bytes.Buffer
 	if keep {
 		source = io.TeeReader(source, &kept)

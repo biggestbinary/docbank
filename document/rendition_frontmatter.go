@@ -321,6 +321,8 @@ func renditionNavigationLimit(rendition RenditionV1, limit int) (RenditionMarkdo
 				page = int(unit.Locator.Start)
 			case EvidenceIndexOriginZero:
 				page = int(unit.Locator.Start) + 1
+			case EvidenceIndexOriginNone:
+				// A page locator without an index origin has no page number.
 			}
 		}
 		navigation.Entries = append(navigation.Entries, RenditionNavigationEntryV1{

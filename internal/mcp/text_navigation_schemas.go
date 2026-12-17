@@ -41,11 +41,11 @@ func textOutlineSchemas() (schema, schema) {
 			schemaOffsetField: integerSchema(0, document.MaxTextNavigationHeadings+1),
 		}, "citation", schemaOffsetField), rootObjectSchema(withPrivateCache(schema{
 			"citation": textCitationObjectSchema(), "document_chars": integerSchema(1, math.MaxInt32),
-			"enclosing_section": textSectionRangeSchema(),
-			schemaOffsetField:   integerSchema(0, document.MaxTextNavigationHeadings+1),
-			schemaTotalField:    integerSchema(1, document.MaxTextNavigationHeadings+1),
-			"sections":          arraySchema(entry, document.TextOutlinePageSize),
-			"next_offset":       integerSchema(1, document.MaxTextNavigationHeadings),
+			"enclosing_section":   textSectionRangeSchema(),
+			schemaOffsetField:     integerSchema(0, document.MaxTextNavigationHeadings+1),
+			schemaTotalField:      integerSchema(1, document.MaxTextNavigationHeadings+1),
+			"sections":            arraySchema(entry, document.TextOutlinePageSize),
+			schemaNextOffsetField: integerSchema(1, document.MaxTextNavigationHeadings),
 		}), cacheRequired("citation", "document_chars", "enclosing_section",
 			schemaOffsetField, schemaTotalField, "sections")...)
 }

@@ -3082,9 +3082,7 @@ inspected:
 		capability.Eligible, capability.Reason = false, media.CapabilityReasonUnsupported
 	}
 	// A composite provider has one ceiling per format; refuse before queuing.
-	if limiter, ok := profile.provider.(interface {
-		SourceLimit(family, mediaType string) int64
-	}); ok && capability.Eligible {
+	if limiter, ok := profile.provider.(document.RenditionSourceLimiter); ok && capability.Eligible {
 		if limit := limiter.SourceLimit(capability.MediaFamily, capability.MediaType); limit > 0 && version.Size > limit {
 			capability.Eligible, capability.Reason = false, media.CapabilityReasonSourceBytes
 		}

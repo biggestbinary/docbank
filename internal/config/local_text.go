@@ -60,7 +60,7 @@ func (c Config) WithLocalText(model string) (Config, error) {
 	}
 	// Every reader runs on this host. The Office reader joins the descriptor only
 	// when the operator pinned a sandboxed LibreOffice in [office_pdf].
-	rendition := RenditionProfileConfig{}
+	var rendition RenditionProfileConfig
 	if c.LocalTextRendition != nil {
 		rendition = *c.LocalTextRendition
 	} else if rendition, err = localTextCompositeRendition(c.OfficePDF != nil); err != nil {

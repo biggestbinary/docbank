@@ -92,69 +92,17 @@ func (p *Provider) Render(ctx context.Context, upload document.AuthorizedUpload,
 	if err != nil {
 		return document.RenditionResult{}, err
 	}
-	archive, err := mhtmlparse.Parse(data, formatdetect.MHTMLLimits(), mhtmlparse.IsHTML)
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return document.RenditionResult{}, provider.Canceled(ctxErr)
+	archive, err := parseArchive(ctx, data)
+	if err != nil {
+		return document.RenditionResult{}, err
 	}
-	switch {
-	case errors.Is(err, mhtmlparse.ErrLimit):
-		return document.RenditionResult{}, rejected("MHTML archive exceeds its bounds")
-	case err != nil:
-		return document.RenditionResult{}, unsupported()
+	order, externalReferences, err := orderedHTMLParts(archive)
+	if err != nil {
+		return document.RenditionResult{}, err
 	}
-	// The declared root leads, so a unit order never depends on part position.
-	root, _ := archive.Root()
-	order := []int{root.Index}
-	for index, part := range archive.Parts {
-		if index != root.Index && mhtmlparse.IsHTML(part.MediaType) {
-			order = append(order, index)
-		}
-	}
-	// An HTML part that failed to decode rejects the archive rather than
-	// extracting from a subset of its pages.
-	externalReferences := false
-	for _, index := range order {
-		part := archive.Parts[index]
-		if part.Undecodable || part.Body == nil {
-			return document.RenditionResult{}, unsupported()
-		}
-		externalReferences = externalReferences || archive.HasExternalReference(part.Body)
-	}
-
-	evidence := document.SourceEvidenceV1{
-		ContractVersion: document.SourceEvidenceContractV1, Family: "text",
-		UnitKind: document.EvidenceUnitSection, Completeness: document.EvidenceComplete,
-	}
-	budget := providerutil.NewBudget(p.profile.MaxUnits, int64(authorization.MaxTotalResultBytes))
-	for index, partIndex := range order {
-		if err := ctx.Err(); err != nil {
-			return document.RenditionResult{}, provider.Canceled(err)
-		}
-		maxRunes, ok := budget.MaxRunes()
-		if !ok {
-			return document.RenditionResult{}, rejected("MHTML output exceeds its limit")
-		}
-		markdown, err := document.RenditionMarkdownFromHTML(archive.Parts[partIndex].Body, int(maxRunes))
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return document.RenditionResult{}, provider.Canceled(ctxErr)
-		}
-		if errors.Is(err, document.ErrRenditionXHTMLBudget) {
-			return document.RenditionResult{}, rejected("MHTML normalization exceeds its limit")
-		}
-		if err != nil {
-			return document.RenditionResult{}, unsupported()
-		}
-		if !budget.Take(markdown) {
-			return document.RenditionResult{}, rejected("MHTML output exceeds its limit")
-		}
-		evidence.Units = append(evidence.Units, document.SourceEvidenceUnitV1{Order: index, Text: markdown,
-			Locator: document.SourceEvidenceLocatorV1{
-				Kind: document.EvidenceLocatorSection, IndexOrigin: document.EvidenceIndexOriginNone,
-				Name: "part-" + strconv.Itoa(partIndex),
-			}})
-	}
-	if err := document.ValidateSourceEvidenceV1(evidence); err != nil {
-		return document.RenditionResult{}, rejected("MHTML evidence exceeds its limits")
+	evidence, budget, err := p.renderArchiveEvidence(ctx, archive, order, authorization.MaxTotalResultBytes)
+	if err != nil {
+		return document.RenditionResult{}, err
 	}
 	receipt, err := providerutil.NewReceipt(provider, providerutil.Receipt{
 		Descriptor: p.descriptor, Authorization: authorization, SourceSHA256: metadata.SHA256,
@@ -175,12 +123,101 @@ func (p *Provider) Render(ctx context.Context, upload document.AuthorizedUpload,
 	return result, nil
 }
 
+func parseArchive(ctx context.Context, data []byte) (*mhtmlparse.Archive, error) {
+	archive, err := mhtmlparse.Parse(data, formatdetect.MHTMLLimits(), mhtmlparse.IsHTML)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, provider.Canceled(ctxErr)
+	}
+	switch {
+	case errors.Is(err, mhtmlparse.ErrLimit):
+		return nil, rejected("MHTML archive exceeds its bounds")
+	case err != nil:
+		return nil, unsupported()
+	default:
+		return archive, nil
+	}
+}
+
+// orderedHTMLParts returns HTML part indexes with the declared root first and
+// rejects the archive if any HTML part failed to decode.
+func orderedHTMLParts(archive *mhtmlparse.Archive) ([]int, bool, error) {
+	root, _ := archive.Root()
+	order := []int{root.Index}
+	for index, part := range archive.Parts {
+		if index != root.Index && mhtmlparse.IsHTML(part.MediaType) {
+			order = append(order, index)
+		}
+	}
+	externalReferences := false
+	for _, index := range order {
+		part := archive.Parts[index]
+		if part.Undecodable || part.Body == nil {
+			return nil, false, unsupported()
+		}
+		externalReferences = externalReferences || archive.HasExternalReference(part.Body)
+	}
+	return order, externalReferences, nil
+}
+
+func (p *Provider) renderArchiveEvidence(
+	ctx context.Context, archive *mhtmlparse.Archive, order []int, maxTotalResultBytes int,
+) (document.SourceEvidenceV1, *providerutil.Budget, error) {
+	evidence := document.SourceEvidenceV1{
+		ContractVersion: document.SourceEvidenceContractV1, Family: "text",
+		UnitKind: document.EvidenceUnitSection, Completeness: document.EvidenceComplete,
+	}
+	budget := providerutil.NewBudget(p.profile.MaxUnits, int64(maxTotalResultBytes))
+	for index, partIndex := range order {
+		unit, err := renderArchiveUnit(ctx, archive.Parts[partIndex].Body, index, partIndex, &budget)
+		if err != nil {
+			return document.SourceEvidenceV1{}, nil, err
+		}
+		evidence.Units = append(evidence.Units, unit)
+	}
+	if err := document.ValidateSourceEvidenceV1(evidence); err != nil {
+		return document.SourceEvidenceV1{}, nil, rejected("MHTML evidence exceeds its limits")
+	}
+	return evidence, &budget, nil
+}
+
+func renderArchiveUnit(
+	ctx context.Context, body []byte, order, partIndex int, budget *providerutil.Budget,
+) (document.SourceEvidenceUnitV1, error) {
+	if err := ctx.Err(); err != nil {
+		return document.SourceEvidenceUnitV1{}, provider.Canceled(err)
+	}
+	maxRunes, ok := budget.MaxRunes()
+	if !ok {
+		return document.SourceEvidenceUnitV1{}, rejected("MHTML output exceeds its limit")
+	}
+	markdown, err := document.RenditionMarkdownFromHTML(body, int(maxRunes))
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return document.SourceEvidenceUnitV1{}, provider.Canceled(ctxErr)
+	}
+	if errors.Is(err, document.ErrRenditionXHTMLBudget) {
+		return document.SourceEvidenceUnitV1{}, rejected("MHTML normalization exceeds its limit")
+	}
+	if err != nil {
+		return document.SourceEvidenceUnitV1{}, unsupported()
+	}
+	if !budget.Take(markdown) {
+		return document.SourceEvidenceUnitV1{}, rejected("MHTML output exceeds its limit")
+	}
+	return document.SourceEvidenceUnitV1{
+		Order: order, Text: markdown,
+		Locator: document.SourceEvidenceLocatorV1{
+			Kind: document.EvidenceLocatorSection, IndexOrigin: document.EvidenceIndexOriginNone,
+			Name: "part-" + strconv.Itoa(partIndex),
+		},
+	}, nil
+}
+
 // warnings lists stable receipt codes. "converted_format" marks a .doc name
 // that held a web archive; it is absent when the filename is withheld.
 func warnings(filename string, externalReferences bool) []string {
 	var codes []string
 	if strings.EqualFold(filepath.Ext(filename), ".doc") {
-		codes = append(codes, "converted_format")
+		codes = append(codes, document.RenditionWarningConvertedFormat)
 	}
 	if externalReferences {
 		codes = append(codes, "external_references_blocked")

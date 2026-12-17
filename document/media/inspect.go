@@ -593,10 +593,27 @@ const maxRTFGroupDepth = 1_000
 // objects hide another container, so both disqualify the source.
 func inspectRTF(data []byte, ext, mediaType string) CapabilityRecord {
 	record := CapabilityRecord{MediaFamily: "word", MediaType: mediaType, Format: strings.TrimPrefix(ext, ".")}
-	if !bytes.HasPrefix(data, []byte(`{\rtf`)) || bytes.IndexByte(data, 0) >= 0 {
+	if !bytes.HasPrefix(data, []byte(`{\rtf`)) || bytes.IndexByte(data, 0) >= 0 || !hasBalancedRTFGroups(data) {
 		record.Reason = CapabilityReasonMalformed
 		return record
 	}
+	switch classifyRTFObjects(data) {
+	case CapabilityReasonExternalReference:
+		record.Reason = CapabilityReasonExternalReference
+		return record
+	case CapabilityReasonNestedContainer:
+		record.Reason = CapabilityReasonNestedContainer
+		record.Measurements.NestingDepth = 2
+		return record
+	default:
+		// No embedded object makes the RTF ineligible.
+	}
+	record.Measurements.CompressedBytes = int64(len(data))
+	record.Eligible, record.Reason = true, CapabilityReasonEligible
+	return record
+}
+
+func hasBalancedRTFGroups(data []byte) bool {
 	depth := 0
 	for index := 0; index < len(data); index++ {
 		switch data[index] {
@@ -607,34 +624,28 @@ func inspectRTF(data []byte, ext, mediaType string) CapabilityRecord {
 		case '{':
 			depth++
 			if depth > maxRTFGroupDepth {
-				record.Reason = CapabilityReasonMalformed
-				return record
+				return false
 			}
 		case '}':
 			depth--
 			if depth < 0 {
-				record.Reason = CapabilityReasonMalformed
-				return record
+				return false
 			}
 		}
 	}
-	if depth != 0 {
-		record.Reason = CapabilityReasonMalformed
-		return record
-	}
+	return depth == 0
+}
+
+func classifyRTFObjects(data []byte) CapabilityReason {
 	lowered := bytes.ToLower(data)
 	switch {
 	case bytes.Contains(lowered, []byte(`\objlink`)) || bytes.Contains(lowered, []byte(`\objautlink`)):
-		record.Reason = CapabilityReasonExternalReference
-		return record
+		return CapabilityReasonExternalReference
 	case bytes.Contains(lowered, []byte(`\objdata`)) || bytes.Contains(lowered, []byte(`\objemb`)):
-		record.Reason = CapabilityReasonNestedContainer
-		record.Measurements.NestingDepth = 2
-		return record
+		return CapabilityReasonNestedContainer
+	default:
+		return ""
 	}
-	record.Measurements.CompressedBytes = int64(len(data))
-	record.Eligible, record.Reason = true, CapabilityReasonEligible
-	return record
 }
 
 func inspectZIP(data []byte, ext, mediaType string, policy InspectionPolicy) CapabilityRecord {
@@ -2246,12 +2257,17 @@ func isTextFamily(ext, mediaType string) bool {
 }
 
 func isZIPFamily(ext, mediaType string, data []byte, localOffice bool) bool {
-	return len(data) >= 4 && bytes.Equal(data[:4], []byte("PK\x03\x04")) ||
+	return hasZIPSignature(data) ||
 		strings.Contains(mediaType, "officedocument") || mediaType == "application/epub+zip" ||
 		slices.Contains([]string{".pptx", ".xlsx", ".ods", ".epub"}, ext) ||
-		localOffice && (mediaType == docmMediaType || mediaType == "application/vnd.ms-visio.drawing.main+xml" ||
-			strings.HasPrefix(mediaType, "application/vnd.oasis.opendocument.") ||
-			slices.Contains([]string{".docx", ".docm", ".odt", ".odp", ".vsdx"}, ext))
+		(localOffice && isLocalOfficeZIP(ext, mediaType))
+}
+
+func isLocalOfficeZIP(ext, mediaType string) bool {
+	return mediaType == docmMediaType ||
+		mediaType == "application/vnd.ms-visio.drawing.main+xml" ||
+		strings.HasPrefix(mediaType, "application/vnd.oasis.opendocument.") ||
+		slices.Contains([]string{".docx", ".docm", ".odt", ".odp", ".vsdx"}, ext)
 }
 
 // isODFExtension reports whether a container states its part types in

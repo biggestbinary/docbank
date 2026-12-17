@@ -35,24 +35,8 @@ func (archive *Archive) HasExternalReference(source []byte) bool {
 		case html.StartTagToken, html.SelfClosingTagToken:
 			token := tokenizer.Token()
 			inStyle = token.Data == "style"
-			for _, attr := range token.Attr {
-				key := strings.ToLower(attr.Key)
-				switch {
-				case key == "style":
-					if archive.anyExternal(cssRefs(attr.Val)) {
-						return true
-					}
-				case key == "srcset":
-					for _, candidate := range strings.Split(attr.Val, ",") {
-						if fields := strings.Fields(candidate); len(fields) > 0 && archive.isExternal(fields[0]) {
-							return true
-						}
-					}
-				case isResourceAttribute(token.Data, key):
-					if archive.isExternal(attr.Val) {
-						return true
-					}
-				}
+			if archive.tokenHasExternalReference(token) {
+				return true
 			}
 		case html.EndTagToken:
 			inStyle = false
@@ -60,8 +44,34 @@ func (archive *Archive) HasExternalReference(source []byte) bool {
 			if inStyle && archive.anyExternal(cssRefs(string(tokenizer.Text()))) {
 				return true
 			}
+		case html.CommentToken, html.DoctypeToken:
+			// Neither names a resource.
 		}
 	}
+}
+
+func (archive *Archive) tokenHasExternalReference(token html.Token) bool {
+	for _, attr := range token.Attr {
+		key := strings.ToLower(attr.Key)
+		switch {
+		case key == "style" && archive.anyExternal(cssRefs(attr.Val)):
+			return true
+		case key == "srcset" && archive.srcsetHasExternalReference(attr.Val):
+			return true
+		case isResourceAttribute(token.Data, key) && archive.isExternal(attr.Val):
+			return true
+		}
+	}
+	return false
+}
+
+func (archive *Archive) srcsetHasExternalReference(srcset string) bool {
+	for candidate := range strings.SplitSeq(srcset, ",") {
+		if fields := strings.Fields(candidate); len(fields) > 0 && archive.isExternal(fields[0]) {
+			return true
+		}
+	}
+	return false
 }
 
 func cssRefs(css string) []string {

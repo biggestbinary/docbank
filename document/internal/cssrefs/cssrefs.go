@@ -24,65 +24,81 @@ func References(data []byte) ([]string, error) {
 		return nil, errors.New("CSS is not valid UTF-8")
 	}
 	lexer := csslexer.NewLexer(webparse.NewInput(bytes.NewReader(data)))
-	references := make([]string, 0, 4)
-	wantImport := false
+	scanner := referenceScanner{lexer: lexer, references: make([]string, 0, 4)}
 	for {
 		tokenType, token := lexer.Next()
-		switch tokenType {
-		case csslexer.ErrorToken:
+		if tokenType == csslexer.ErrorToken {
 			if errors.Is(lexer.Err(), io.EOF) {
-				return references, nil
+				return scanner.references, nil
 			}
 			return nil, fmt.Errorf("lex CSS: %w", lexer.Err())
-		case csslexer.BadStringToken, csslexer.BadURLToken:
-			return nil, errors.New("CSS contains an invalid string or URL")
-		case csslexer.WhitespaceToken, csslexer.CommentToken:
-			continue
-		case csslexer.AtKeywordToken:
-			keyword, err := decodeCSSEscapes(token[1:])
-			if err != nil {
-				return nil, err
-			}
-			wantImport = strings.EqualFold(keyword, "import")
-		case csslexer.URLToken:
-			reference, err := cssURLTokenReference(token)
-			if err != nil {
-				return nil, err
-			}
-			references = append(references, reference)
-			wantImport = false
-		case csslexer.FunctionToken:
-			name, err := decodeCSSEscapes(token[:len(token)-1])
-			if err != nil {
-				return nil, err
-			}
-			isURL := strings.EqualFold(name, "url")
-			if wantImport && !isURL {
-				return nil, errors.New("CSS import does not name a stylesheet")
-			}
-			if isURL {
-				reference, err := cssURLFunctionReference(lexer)
-				if err != nil {
-					return nil, err
-				}
-				references = append(references, reference)
-			}
-			wantImport = false
-		case csslexer.StringToken:
-			if wantImport {
-				reference, err := cssStringTokenValue(token)
-				if err != nil {
-					return nil, err
-				}
-				references = append(references, reference)
-			}
-			wantImport = false
-		default:
-			if wantImport {
-				return nil, errors.New("CSS import does not name a stylesheet")
-			}
+		}
+		if err := scanner.consume(tokenType, token); err != nil {
+			return nil, err
 		}
 	}
+}
+
+type referenceScanner struct {
+	lexer      *csslexer.Lexer
+	references []string
+	wantImport bool
+}
+
+func (s *referenceScanner) consume(tokenType csslexer.TokenType, token []byte) error {
+	switch tokenType {
+	case csslexer.BadStringToken, csslexer.BadURLToken:
+		return errors.New("CSS contains an invalid string or URL")
+	case csslexer.WhitespaceToken, csslexer.CommentToken:
+		return nil
+	case csslexer.AtKeywordToken:
+		keyword, err := decodeCSSEscapes(token[1:])
+		if err != nil {
+			return err
+		}
+		s.wantImport = strings.EqualFold(keyword, "import")
+		return nil
+	case csslexer.URLToken:
+		return s.appendReference(cssURLTokenReference(token))
+	case csslexer.FunctionToken:
+		return s.consumeFunction(token)
+	case csslexer.StringToken:
+		if s.wantImport {
+			return s.appendReference(cssStringTokenValue(token))
+		}
+		s.wantImport = false
+		return nil
+	default:
+		if s.wantImport {
+			return errors.New("CSS import does not name a stylesheet")
+		}
+		return nil
+	}
+}
+
+func (s *referenceScanner) consumeFunction(token []byte) error {
+	name, err := decodeCSSEscapes(token[:len(token)-1])
+	if err != nil {
+		return err
+	}
+	isURL := strings.EqualFold(name, "url")
+	if s.wantImport && !isURL {
+		return errors.New("CSS import does not name a stylesheet")
+	}
+	s.wantImport = false
+	if !isURL {
+		return nil
+	}
+	return s.appendReference(cssURLFunctionReference(s.lexer))
+}
+
+func (s *referenceScanner) appendReference(reference string, err error) error {
+	if err != nil {
+		return err
+	}
+	s.references = append(s.references, reference)
+	s.wantImport = false
+	return nil
 }
 
 func cssURLTokenReference(token []byte) (string, error) {
@@ -151,46 +167,60 @@ func decodeCSSEscapes(data []byte) (string, error) {
 			index++
 			continue
 		}
-		index++
-		if index == len(data) {
-			return "", errors.New("CSS escape is incomplete")
+		next, err := consumeCSSEscape(data, index+1, &decoded)
+		if err != nil {
+			return "", err
 		}
-		if isCSSNewline(data[index]) {
-			if data[index] == '\r' && index+1 < len(data) && data[index+1] == '\n' {
-				index++
-			}
-			index++
-			continue
-		}
-		start := index
-		for index < len(data) && index-start < 6 && isCSSHex(data[index]) {
-			index++
-		}
-		if start != index {
-			value, err := strconv.ParseUint(string(data[start:index]), 16, 32)
-			if err != nil {
-				return "", fmt.Errorf("decode CSS escape: %w", err)
-			}
-			character := utf8.RuneError
-			if value > 0 && value <= unicode.MaxRune {
-				candidate := rune(value) // #nosec G115 -- bounded above by unicode.MaxRune
-				if utf8.ValidRune(candidate) {
-					character = candidate
-				}
-			}
-			decoded.WriteRune(character)
-			if index < len(data) && isCSSWhitespace(data[index]) {
-				if data[index] == '\r' && index+1 < len(data) && data[index+1] == '\n' {
-					index++
-				}
-				index++
-			}
-			continue
-		}
-		decoded.WriteByte(data[index])
-		index++
+		index = next
 	}
 	return decoded.String(), nil
+}
+
+func consumeCSSEscape(data []byte, index int, decoded *strings.Builder) (int, error) {
+	if index == len(data) {
+		return 0, errors.New("CSS escape is incomplete")
+	}
+	if isCSSNewline(data[index]) {
+		return skipCSSLineBreak(data, index), nil
+	}
+	end := index
+	for end < len(data) && end-index < 6 && isCSSHex(data[end]) {
+		end++
+	}
+	if end == index {
+		decoded.WriteByte(data[index])
+		return index + 1, nil
+	}
+	character, err := parseCSSHexRune(data[index:end])
+	if err != nil {
+		return 0, err
+	}
+	decoded.WriteRune(character)
+	if end < len(data) && isCSSWhitespace(data[end]) {
+		end = skipCSSLineBreak(data, end)
+	}
+	return end, nil
+}
+
+func parseCSSHexRune(hexDigits []byte) (rune, error) {
+	value, err := strconv.ParseUint(string(hexDigits), 16, 32)
+	if err != nil {
+		return 0, fmt.Errorf("decode CSS escape: %w", err)
+	}
+	if value > 0 && value <= unicode.MaxRune {
+		candidate := rune(value) // #nosec G115 -- bounded above by unicode.MaxRune
+		if utf8.ValidRune(candidate) {
+			return candidate, nil
+		}
+	}
+	return utf8.RuneError, nil
+}
+
+func skipCSSLineBreak(data []byte, index int) int {
+	if data[index] == '\r' && index+1 < len(data) && data[index+1] == '\n' {
+		return index + 2
+	}
+	return index + 1
 }
 
 func isCSSHex(value byte) bool {

@@ -41,6 +41,9 @@ describe("detectMediaType", () => {
     ["notes.custom", "hello\n", "text/x-custom", "text/x-custom"],
     ["payload", '{"ok":true}', "application/json", "application/json"],
     ["mail.eml", "From: a@example.org\r\n\r\nHello.\r\n", "", "message/rfc822"],
+    ["archive.mhtml", "MIME-Version: 1.0\r\n", "", "multipart/related"],
+    ["archive.MHT", "MIME-Version: 1.0\r\n", "text/plain", "multipart/related"],
+    ["archive.mhtml", "", "", "multipart/related"],
   ])("classifies text file %s (browserType=%j) as %s", (name, content, browserType, want) => {
     expect(detectMediaType(name, encode(content), browserType)).toBe(want);
   });
@@ -70,6 +73,20 @@ describe("detectMediaType", () => {
     }
     expect(detectMediaType("memo.rtf", encode("{\\rtf1\\ansi Hello}"), "")).toBe("application/rtf");
     expect(detectMediaType("empty.rtf", new Uint8Array(0), "")).toBe("application/rtf");
+  });
+
+  it("types MHTML with 8bit non-UTF-8 bytes by extension, behind binary signatures", () => {
+    const latin1 = new Uint8Array([
+      ...encode("MIME-Version: 1.0\r\nContent-Type: text/html; charset=iso-8859-1\r\n\r\ncaf"),
+      0xe9,
+    ]);
+    for (const browserType of ["", "text/plain"]) {
+      expect(detectMediaType("page.mhtml", latin1, browserType)).toBe("multipart/related");
+      expect(detectMediaType("page.MHT", latin1, browserType)).toBe("multipart/related");
+    }
+    expect(detectMediaType("notes.txt", latin1, "")).toBe("application/octet-stream");
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+    expect(detectMediaType("fake.mhtml", png, "")).toBe("image/png");
   });
 
   it("keeps misnamed binary files from being classified as text", () => {

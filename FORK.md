@@ -8,11 +8,14 @@ evals" section of `docs/internal/development.md`.
 It answers three questions:
 
 1. What public surface do clients of this fork rely on? ([Client contract](#client-contract))
-2. What did each fork PR change, and what should happen to it? ([Patch table](#patch-table))
+2. What changed in every fork PR, and why? ([Strict changelog](#strict-changelog))
 3. How are the upstream-bound changes grouped, and what does each patch do?
    ([Curated series](#curated-series) and [Patch notes](#patch-notes))
 
-Keep it current: every new fork PR adds or updates its row in the same PR.
+**Strict changelog rule:** Every fork PR or upstream sync on `biggestbinary/docbank`
+must add or update its row in [Strict changelog](#strict-changelog) in the same PR.
+Record a concise list of concrete items changed, and always include **Why** unless
+the change is purely a performance gain or stability/security hardening.
 
 ## Classification test
 
@@ -47,7 +50,7 @@ contract and its integration test are owned by `the_collector`
 | Item | Fork value | Upstream `main` |
 | --- | --- | --- |
 | Daemon protocol revision (`internal/daemonconn/runtime.go`) | `148` | `143` |
-| Storage schema version (`internal/store/store.go`) | `50` | `51` |
+| Storage schema version (`internal/store/store.go`) | `51` | `51` |
 | Auth | `X-Api-Key: <key>` or `Authorization: Bearer <key>`; the daemon always enforces a key | same |
 | Liveness | `/health`; `/api/ping` for `version` during an upgrade (see "API stability for consumers" in `docs/internal/development.md`) | same |
 
@@ -106,12 +109,12 @@ touch files in that PR):
 
 | Check | Cause | Where it starts |
 | --- | --- | --- |
-| Public documentation | `docs/llms.txt` lacks the "Read retained versions" entry that `docs/zensical.toml` lists; `python3 docs/scripts/check_markdown_sources.py` fails on `main` too. | #17 |
-| Web application | `frontend/src/uploadMediaType.test.ts` expects `multipart/related` for the MHTML extensions that `document/format_metadata.json` now lists; `npm test -- src/uploadMediaType.test.ts` fails on `main`. | #7 |
-| golangci-lint | 66 findings, the same set with the same messages on `main` (`custom-gcl run ./...`); none is in a file #29 changes. | #1 to #28 (the series branches fix their own copies) |
-| Windows shards 1, 3, 4 (amd64, arm64) | `document` golden tests read `testdata/anchors/golden-v1/*.md` through Windows CRLF checkout (reproduced on `main` by converting to CRLF); `TestOfficeRuntimeSharedOnlyForSamePin` and `TestOfficeRenditionProfileBindsDescriptorAndLimits` pass the POSIX path `/opt/synthetic/...`, which is not absolute on Windows. | #22, #23, #21 |
-| Browser reports and original exports | The upstream workflow runs `make email-search-browser-test`; the fork's `Makefile` has no such target because the fork is behind `upstream/main`. | infrastructure |
-| Resolve Render PDF image | The workflow looks for `ghcr.io/kenn-io/docbank-render-pdf` at the hash of the fork's changed `.github/docker/render-pdf/Dockerfile` (#6); no such image exists, and the fork must not publish to that namespace. | infrastructure (#6) |
+| Public documentation | `docs/llms.txt` lacks the "Read retained versions" entry that `docs/zensical.toml` lists; `python3 docs/scripts/check_markdown_sources.py` fails on `main` too. Fixed by #30 (kata `gsdc`). | #17 |
+| Web application | `frontend/src/uploadMediaType.test.ts` expects `multipart/related` for the MHTML extensions that `document/format_metadata.json` now lists; `npm test -- src/uploadMediaType.test.ts` fails on `main`. Fixed in the pw9w CI PR (kata `vtbm`). | #7 |
+| golangci-lint | 66 findings, the same set with the same messages on `main` (`custom-gcl run ./...`); none is in a file #29 changes. Cleared to 0 in the pw9w CI PR (kata `hvk6`). | #1 to #28 (the series branches fix their own copies) |
+| Windows shards 1, 3, 4 (amd64, arm64) | `document` golden tests read `testdata/anchors/golden-v1/*.md` through Windows CRLF checkout (reproduced on `main` by converting to CRLF); `TestOfficeRuntimeSharedOnlyForSamePin` and `TestOfficeRenditionProfileBindsDescriptorAndLimits` pass the POSIX path `/opt/synthetic/...`, which is not absolute on Windows. Fixed in the pw9w CI PR with `-text` on the golden files and a `t.TempDir()` pin (kata `sqyt`, `7rad`); the Windows runs themselves are not yet confirmed. | #22, #23, #21 |
+| Browser reports and original exports | The upstream workflow runs `make email-search-browser-test`; the fork's `Makefile` has no such target because the fork is behind `upstream/main`. Fixed by #30, which brought the target in (kata `aqrf`). | infrastructure |
+| Resolve Render PDF image | The workflow looks for `ghcr.io/kenn-io/docbank-render-pdf` at the hash of the fork's changed `.github/docker/render-pdf/Dockerfile` (#6); no such image exists, and the fork must not publish to that namespace. The PR now builds the image on the runner from the checked-out Dockerfile and `scripts/render-pdf-owner-proof.sh` refuses a mismatched recipe digest (kata `d9ws`). | infrastructure (#6) |
 | macOS tests | Job conclusion `cancelled` with no step run and no runner assigned (`runner_name` empty; 21:47 to 22:18); no test failure was reported. | infrastructure |
 
 The upstream-candidate series carry fixes for their own lint findings. The
@@ -120,44 +123,48 @@ path); fix them there before sending those series, with a `.gitattributes`
 `eol=lf` entry for the golden files and `filepath.Join`/`t.TempDir()` for the
 Office pin.
 
-## Patch table
+## Strict changelog
 
-Sizes are non-test, non-generated, non-doc Go lines (`+added/-removed`, files).
-"Eval" cites the fork-only eval under `scripts/fork-evals/` and the headline
-result, which is also in the PR description. Risk is the likelihood and cost of
-a regression for an existing user, as judged when the PR was written.
+Authoritative chronological ledger of every change on `biggestbinary/docbank` relative to `kenn-io/docbank`.
 
-| PR | What changed | Why any docbank user benefits | Size | Risk | Eval evidence | Status (series) |
-| --- | --- | --- | --- | --- | --- | --- |
-| #1 | Daemon runtime record written owner-only (`0600`, vault dir `0700`). | On a shared host, another local user can no longer read the daemon's API key. | 2 files +42/-2 | Low | `runtime-perms`: file readable by a second user yes → no when the vault dir was widened. | upstream (1) |
-| #2 | "Substrate mode": one switch that disables built-in intake and limits MCP tools. | Operators can run docbank as an API-only store with a smaller agent tool surface. | 10 files +289/-8 | Medium (one switch joined two unrelated limits) | `substrate`: default parity identical; limited mode lists 3 tools and refuses 16 of 17 intake probes. | redesign first, done by #26 (4) |
-| #3 | Per-lane raw scores, similarity floor (`min_similarity`), requested vs actual mode. | Callers can judge a hit, and stop the vector lane returning neighbors for topics the vault lacks. | 19 files +268/-74 | Medium (response fields, protocol) | `search-floor`: absent-topic queries with no hit 0.00 → 1.00 (semantic and hybrid, floor 0.15) at a recall cost of 0.04. | upstream (3) |
-| #4 | Eval for #3. | None; test tooling. | no code | None | The eval itself. | fork-only |
-| #5 | Per-page embedded-text-else-OCR fallback with retry and failed-page placeholders. | Scanned and mixed PDFs keep the text they have instead of failing whole or losing pages. | 5 files +483/-24 | Medium | `pdf-ocr`: mean per-page recall 0.389 (text layer) / 0.667 (whole-document OCR) → 0.922; aborted documents 2 → 0; omitted pages 13 → 0. | upstream (1) |
-| #6 | Sandboxed LibreOffice renditions for legacy Office, OpenDocument, RTF and Visio. | Those files become searchable on the user's machine, opt-in and pinned by hash. | 21 files +853/-42 | Medium (new sandboxed subprocess; opt-in) | `office-render`: 10 of 11 formats refused → admitted; conversion 0/5 → 5/5 for `.docm`, `.odp`. | upstream (2a) |
-| #7 | Detect MHTML and Confluence `.doc` archives and extract their text locally. | Web archives become searchable without a hosted provider; active content is dropped. | 20 files +1197/-27 | Medium (new parser; bounded) | `mhtml`: `.doc`, `.mht`, `.mhtml` admitted 0 → 8 each on a synthetic corpus. | upstream (2a, with #9, #11, #20) |
-| #8 | Office and PDF share one page reader; memory or time limits become retryable. | A big converted document no longer fails permanently on a transient limit. | 3 files +99/-49 | Low | `readpage`: same outcomes for all cases except page-read RSS and deadline, `policy_rejected` → `capacity`. | upstream (2b; depends on #6) |
-| #9 | Lexer-based CSS reference check for MHTML. | `url()` inside a comment no longer raises a false external-reference warning. | 6 files +266/-301 | Low | `mhtml`: archives needing the warning that got it 26/28 → 28/28. | upstream (2a) |
-| #10 | One status connection; one shared MCP allowlist check. | Fewer daemon connections for `daemon status`; one validator. | 6 files +44/-46 | Low | `substrate`: connections 2 → 1; output identical. | redesign first, folded into series 4 |
-| #11 | MHTML uses the catalog `local_only` flag and shares the EPUB test matrix and budget. | One budget type, one table-driven test; no behavior change. | 6 files +70/-37 | Low | `mhtml`: 224 budget cases identical; catalog `local_only` gains `mhtml`. | upstream (2a) |
-| #12 | One `min_similarity` validator and one degradation derivation. | One place decides the degradation label; a media-source hybrid search reports `semantic_index_building` correctly. | 7 files +83/-61 | Low | `search-floor`: only the media-source label changes. | upstream (3, with #3) |
-| #13 | Move every fork eval under `scripts/fork-evals/` behind `docbank_eval`; add `make eval`. | None for upstream; keeps `make test` free of evals. | no code | None | Every eval kept. | fork-only |
-| #14 | `local-text` profile routes PDF, email, web archive, EPUB and Office through local readers, with rendition warnings. | One built-in profile indexes every local format with no hosted provider and no consent grant; hits say when text came from conversion or OCR. | 22 files +802/-25 | Medium | `local-text`: 21 synthetic files admitted 6 → 21, searchable 6 → 15, warnings correct 3 → 15. | upstream (2b) |
-| #15 | Carry consent across the local-text identity change; scope warnings to cited builds. | An upgrade keeps semantic search; a name-only hit no longer claims a warning. | 10 files +248/-75 | Medium (consent) | `local-text-upgrade`: consent kept after revoke and re-approve no → yes; name hits with warnings 8 → 0. | upstream (2b) |
-| #16 | Bind an origin fact to the version an upload creates; receipt lookup. | Origin and version are written together, so a crash cannot leave a version without its origin. | 15 files +593/-103 | Medium (write path; pg index migration) | `provenance`: versions with receipt and origin bound 0% → 100%; writes left without the fact 8 → 0. | upstream (3; guide made neutral by #25) |
-| #17 | Source fences and rendition reads reach retained versions of live files. | A caller can read, plan and cite the exact version it saw after the file changed. | 15 files +223/-75 | Medium (fence semantics) | `retained-version`: failed reads and starts of version 1 per operation 12 → 0. | upstream (3) |
-| #18 | Eval for the #15 fixes. | None; test tooling. | no code | None | `local-text-upgrade`. | fork-only |
-| #19 | Single-attempt OCR option; smaller local OCR interface. | A smaller seam, same behavior and retry counts. | 5 files +47/-89 | Low | `pdf-ocr`: identical across six scenarios. | upstream (1, folded into #5) |
-| #20 | Decode an MHTML HTML part's charset once so inspect and render agree. | The same file gets the same verdict from preflight and renderer. | 5 files +121/-132 | Low | `mhtml`: inspect/render disagreements 5 → 0 of 15. | upstream (2a) |
-| #21 | Build the Office runtime once; drop the global runtime map. | Removes a global and a test seam. | 5 files +59/-90 | Low | `office-render`: startup logs and conversions identical. | upstream (2b) |
-| #22 | Heading-path section anchors, line spans and content hashes for retained text. | Agents can cite a section by name and detect that its text changed; fixes a bogus "envelope" heading. | 15 files +728/-132 | Medium (new grammar, versioned) | `section-anchors`: envelope read as a heading 7 of 7 → 0; anchors 0% → 100%. | upstream (3) |
-| #23 | `page-<n>` anchors, Setext-safe trim, unit cap. | Fixes review findings in #22. | 7 files +134/-26 | Low | Golden fixtures and the `section-anchors` benchmark. | upstream (3, folded into #22) |
-| #24 | Citations fail closed when the text changed or is gone. | A saved section citation never returns different text. | 8 files +100/-27 | Low | `section-citations`: changed or missing sections failing closed 35.9% → 100%; wrong-section reads 25 → 0. | upstream (3) |
-| #25 | Source-neutral upload provenance guide; supersede lookup test. | Docs and tests only. | no code | None | None needed. | upstream (3, folded in) |
-| #26 | Split substrate mode into `[intake] api_only` and `[mcp] tools`. | Either limit works alone; the MCP list no longer needs intake disabled. | 12 files +138/-143 | Medium (breaking config key) | `restrictions`: all four combinations. | upstream (4, with #2 and #10 squashed) |
-| #27 | Section locators on search hits; `granularity: "section"`. | Citable hits and sections ranked apart; no schema change. | 23 files +717/-68 | Medium | `section-search` (open PR). | hold (open; unreviewed) |
-| #28 | Search fence up to 65,536 versions (was 4,096). | One ranked result over a large exact-version set. | 12 files +58/-28 | Low | `large-fence`: HTTP 422 → 200 for a 27,000-version fence. | hold (open; unreviewed) |
-| 8vam | This ledger; local-text eval moved behind `docbank_eval`; three stale tests fixed. | None for upstream; fork bookkeeping. | no code | None | `local-text`: see the PR. | fork-only |
+- **Items changed**: concise list of packages, endpoints, config keys, or migrations touched.
+- **Why**: required for every feature, API/config/schema change, refactor, docs/eval change, or sync; omitted (`—`) only when the change is purely a performance gain or stability/security hardening.
+
+| PR (commit) | Kind | Items changed | Why | Series / status |
+| --- | --- | --- | --- | --- |
+| #1 (`7df2d8e0`) | stability | `internal/daemonconn`: write daemon runtime record `0600` in `0700` vault dir (protected DACL on Windows). | — (stability / security hardening) | upstream (1) |
+| #2 (`95beeb53`) | feature | `internal/config`, `internal/api`, `internal/mcp`, `cmd/docbank`: add `substrate` mode disabling built-in intake and limiting MCP tools (`GET /api/v1/substrate`). | Run docbank as an API-only content substrate with a minimal MCP surface for qualifying callers (superseded by #26). | redesign first, done by #26 (4) |
+| #3 (`9ed649b2`) | feature | `internal/retrieval`, `internal/api`, `internal/mcp`: expose `lexical_score`, `semantic_score`, `min_similarity`, `requested_mode`, `actual_mode`, `degradations`. | Let callers distinguish strong matches from nearest-neighbor noise and detect degraded search modes. | upstream (3) |
+| #4 (`ba54e070`) | test | `scripts/fork-evals` (`search-floor`): synthetic before/after search-floor evaluation harness. | Quantify absent-topic precision vs. recall tradeoff for #3 without polluting upstream tests. | fork-only |
+| #5 (`bc27594e`) | stability | `document/pdftext`: per-page embedded-text-else-OCR fallback, per-page OCR retry, and failed-page placeholders. | — (stability hardening) | upstream (1) |
+| #6 (`3f3748a1`) | feature | `document/renderpdf`, `internal/config`, `cmd/docbank`: opt-in `[office_pdf]` hash-pinned sandboxed LibreOffice renditions for legacy Office, OpenDocument, RTF, and Visio. | Index legacy Office/ODF/RTF/Visio formats locally without hosted providers. | upstream (2a) |
+| #7 (`ee45b43b`) | feature | `document/mhtml`, `document/internal/mhtmlparse`, `document/media`: byte-detect `.mhtml`/`.mht` and Confluence `.doc` MIME archives; extract local Markdown and drop active content. | Index saved web pages and Confluence Word exports locally without external network fetches. | upstream (2a, with #9, #11, #20) |
+| #8 (`28ad4999`) | stability | `document/renderpdf`, `document/pdftext`: share PDF page reader; classify page-read RSS/deadline hits as retryable `capacity` instead of permanent `policy_rejected`. | — (stability hardening) | upstream (2b; depends on #6) |
+| #9 (`c897eced`) | stability | `document/internal/cssrefs`, `document/mhtml`: lexer-based CSS reference scan ignoring `url()` inside CSS comments. | — (stability hardening) | upstream (2a) |
+| #10 (`780f4e63`) | perf | `cmd/docbank`, `internal/mcp`: reuse one connection for `daemon status`; deduplicate MCP allowlist validation. | — (performance) | redesign first, folded into series 4 |
+| #11 (`856de854`) | refactor | `document`, `document/mhtml`, `document/epub`: add catalog `local_only` flag; share EPUB/MHTML archive budget type and 224-case test matrix. | Eliminate duplicated archive budget structs and keep format admission metadata in the catalog. | upstream (2a) |
+| #12 (`2b0b5811`) | refactor | `internal/retrieval`, `internal/api`: unify `min_similarity` validation and search degradation derivation; always project name score. | Remove 4 duplicate validators and fix `semantic_index_building` reporting on media-source hybrid searches. | upstream (3, with #3) |
+| #13 (`ee89eaea`) | test | `scripts/fork-evals/`, `Makefile` (`eval`), `.golangci.yml`, `docs/internal/development.md`: isolate all fork evals behind `docbank_eval` build tag. | Keep `make test` fast and keep fork-only evaluation harnesses cleanly separable from upstream patches. | fork-only |
+| #14 (`9d8dbd80`) | feature | `internal/processing`, `document/localtext`, `internal/retrieval`: route built-in `local-text` profile across PDF, email, web archive, EPUB, and Office; surface rendition `warnings`. | Index all local document formats under one zero-consent local profile while flagging OCR/converted text to callers. | upstream (2b) |
+| #15 (`b8397769`) | stability | `internal/processing`, `document/localtext`: preserve vault consent across `local-text` profile identity upgrade; scope search warnings to cited rendition builds. | — (stability hardening) | upstream (2b) |
+| #16 (`f16b6ec1`) | feature | `internal/store`, `internal/api`, `db/postgres/migrations`: write `X-Docbank-Provenance` origin atomically with version creation; add `GET /api/v1/provenance/versions` receipt lookup and index. | Prevent crash/retry gaps between upload and provenance recording, and resolve active/superseded versions by receipt. | upstream (3; guide made neutral by #25) |
+| #17 (`f0b1fb82`) | feature | `internal/processing`, `internal/retrieval`, `internal/api`: allow source fences (`source-fences/resolve`) and rendition reads to target retained non-current versions of live nodes. | Let callers read, cite, and search exact historical versions even after a file is updated. | upstream (3) |
+| #18 (`e0b2972e`) | stability | `scripts/fork-evals` (`local-text-upgrade`), `internal/processing`: replay interrupted `local-text` jobs and regression-test consent carry-over + warning scoping. | — (stability hardening) | fork-only (eval) / upstream (2b fixes) |
+| #19 (`170c54ed`) | refactor | `document/pdftext`: narrow local OCR interface to two methods and add single-attempt option. | Shrink internal OCR test/provider surface ahead of upstreaming #5 while keeping identical retry counts. | upstream (1, folded into #5) |
+| #20 (`e79fdf03`) | stability | `document/internal/mhtmlparse`, `document/mhtml`: decode HTML part charset in one shared path across preflight inspection and rendering. | — (stability hardening) | upstream (2a) |
+| #21 (`93eeaa2e`) | refactor | `document/renderpdf`, `cmd/docbank`: construct Office runtime once at daemon startup; delete package-global runtime map and unused status API. | Remove mutable global state and dead API surface before upstreaming #6/#14. | upstream (2b) |
+| #22 (`c24d02e9`) | feature | `internal/processing`, `document`, `internal/api`, `internal/mcp`: add `docbank-section-anchor/v1` heading-path anchors, line spans, content SHA-256, and `/api/v1/text-citations/{outline,resolve,section}`. | Give agents stable section-level citations and outlines over retained document text. | upstream (3) |
+| #23 (`05ecb992`) | stability | `document`, `internal/processing`: add `page-<n>` anchors, Setext-safe heading trim, section unit cap, and frontmatter envelope exclusion. | — (stability hardening) | upstream (3, folded into #22) |
+| #24 (`59513c08`) | stability | `internal/processing`, `internal/api`, `internal/mcp`: enforce `expected_content_sha256` on `/text-citations/section`, failing closed with `section_stale` (409) or `section_missing` (404). | — (stability hardening) | upstream (3) |
+| #25 (`827cb938`) | docs/test | `docs/usage/upload-provenance.md`, `internal/api`: replace product-specific examples with neutral `example.receipt/v1` and add superseding-revision lookup test. | Keep provenance docs and tests consumer-neutral so Series 3 can be upstreamed cleanly. | upstream (3, folded in) |
+| #26 (`7087382c`) | refactor | `internal/config`, `internal/api`, `internal/mcp`, `cmd/docbank`: replace `[substrate]` + `/api/v1/substrate` with independent `[intake] api_only`, `[mcp] tools`, and `GET /api/v1/restrictions` (protocol `148`). | Decouple API-only intake from MCP tool filtering so operators can enable either control independently. | upstream (4, with #2 and #10 squashed) |
+| #27 (`open`) | feature | `internal/retrieval`, `internal/processing`, `internal/api`: return section locators on search hits and add `granularity: "section"` ranking (protocol `149`). | Rank and cite matching document sections directly from search without a second outline pass. | hold (open; unreviewed) |
+| #28 (`open`) | feature | `internal/api`, `internal/retrieval`, `internal/processing`: raise exact-version search fence limit from `4,096` to `65,536` versions (protocol `150`). | Support single-query search across large qualified corpora (e.g., 27k+ pinned versions) without sharding requests. | hold (open; unreviewed) |
+| #29 (`32136461`) | docs/test | `FORK.md`, `scripts/fork-evals/`: add fork ledger, record `upstream-candidate/*` series, gate `local-text` eval behind `docbank_eval`, and fix 3 stale tests. | Track fork client contract, patch boundaries, and upstream readiness in one fork-only ledger. | fork-only |
+| #30 (`47fc3f8a`) | upstream-sync | Merge `kenn-io/docbank:main` (`b114747e`, `v0.21.0`, SQLite schema `v51`); renumber fork PG migration `000008` → `000009_ingest_source_lookup` with v51 schema contract. | Stay current with upstream `v0.21.0` / Kit stores and resolve PostgreSQL migration `000008` collision (`vector_store_index`). | sync |
+| #31 (`76660db6`) | refactor | `document/{mhtml,pdftext,renderpdf,localtext,media}`, `document/internal/{mhtmlparse,cssrefs}`, `internal/processing`, `internal/store`, `cmd/docbank`: extract `RenditionSourceLimiter`, `mhtmlparse` MIME helpers, `htmlMarkdownCursor`, `earlierLocalTextBuilder`, and single-purpose helpers across 21 fork-touched files. | Eliminate duplicate MIME/limit/config code, long methods, and mutable closure state in fork-owned code prior to cherry-picking upstream series. | upstream (folds into 1, 2a, 2b, 3) |
+| #32 (`9d8b2d4b`) | stability | `.gitattributes`, `.github/workflows/render-pdf*.yml`, `scripts/render-pdf-owner-proof.sh`, `frontend/src/uploadMediaType.*`, fork Go/eval lint & Windows path fixes: clear all 66 `golangci-lint` findings, fix MHTML media-type test, pin LF on golden files, and build `render-pdf` image in CI without touching upstream registry. | — (stability / CI hardening) | upstream (lint/test fixes) + fork-only (CI/eval) |
+| #33 (`pending`) | docs | `FORK.md`: replace prose patch table with strict changelog (`#1`–`#33`), update schema version to `51`, and require `Why` on all non-perf/non-stability entries. | Maintain a strict, low-noise audit trail of fork changes and rationale for future `kenn-io/docbank` cherry-picks. | fork-only |
 
 Fork-only paths, excluded from every series: `FORK.md`, `scripts/fork-evals/`,
 the `eval` target in `Makefile`, the `docbank_eval` lines in `.golangci.yml`
@@ -166,14 +173,16 @@ and the "Fork evals" section (plus its two cross-references) in
 
 ## Curated series
 
-Squashed patches on `upstream/main` (`33151ac2`, 2026-12-16), kept as branches
-named `upstream-candidate/*` in this fork. Per-PR cherry-picks do not apply on
-their own, so each series is built in dependency order and carries only the
-commits it needs. None contains a fork-only path, a consumer product name or
-real data. Each is lint-clean with `-new-from-rev=upstream/main`, and `go test
--tags fts5 ./...` fails only the environmental tests that also fail on
-`upstream/main` here (daemon, sandbox and trafilatura tests that need a
-sandbox and sockets).
+Snapshot branches built on `upstream/main` (`33151ac2`, 2026-12-16) and kept as
+`upstream-candidate/*` in this fork; later fork merges (`#30` upstream `v0.21.0`
+sync, `#31` fork refactoring cleanup, `#32` lint/Windows/CI fixes) live on `main`
+and will be folded in when cherry-picking onto `kenn-io/docbank:main`. Per-PR
+cherry-picks do not apply on their own, so each series is built in dependency
+order and carries only the commits it needs. None contains a fork-only path, a
+consumer product name or real data. Each is lint-clean with
+`-new-from-rev=upstream/main`, and `go test -tags fts5 ./...` fails only the
+environmental tests that also fail on `upstream/main` here (daemon, sandbox and
+trafilatura tests that need a sandbox and sockets).
 
 | Branch | Fork PRs | Commits | Size (all files / non-test Go) | Protocol | Needs |
 | --- | --- | --- | --- | --- | --- |
