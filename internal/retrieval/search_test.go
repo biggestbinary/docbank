@@ -832,7 +832,10 @@ func TestValidateMinSimilarity(t *testing.T) {
 
 func TestSearcherRejectsMinVectorScoreOutsideVectorModes(t *testing.T) {
 	t.Parallel()
-	searcher, _, _, _ := retrievalSearcherFixture(t, true, 1)
+	searcher, backend, provider, descriptor := retrievalSearcherFixture(t, true, 1)
+	require.NotNil(t, backend)
+	require.NotNil(t, provider)
+	require.NotEmpty(t, descriptor.ID)
 	for _, mode := range []Mode{ModeLexical, ModeAuto, ""} {
 		_, err := searcher.Search(t.Context(), Query{Text: "query", Mode: mode, Limit: 5, MinVectorScore: new(0.4)})
 		require.ErrorIs(t, err, ErrInvalidSearchRequest, "mode %q", mode)

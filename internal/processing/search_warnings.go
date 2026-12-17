@@ -21,26 +21,42 @@ func (service *Service) annotateRenditionWarnings(ctx context.Context, report *r
 		result := &report.Results[index]
 		result.Warnings = nil
 		for _, evidence := range result.Evidence {
-			if evidence.BuildID == "" {
-				continue
+			warnings, err := service.cachedRenditionWarnings(ctx, cache, evidence.BuildID)
+			if err != nil {
+				return err
 			}
-			warnings, seen := cache[evidence.BuildID]
-			if !seen {
-				build, err := service.catalog.RenditionBuild(ctx, evidence.BuildID)
-				if err != nil && !errors.Is(err, store.ErrNotFound) {
-					return err
-				}
-				if err == nil {
-					warnings = build.Warnings
-				}
-				cache[evidence.BuildID] = warnings
-			}
-			for _, warning := range warnings {
-				if !slices.Contains(result.Warnings, warning) {
-					result.Warnings = append(result.Warnings, warning)
-				}
-			}
+			result.Warnings = appendUniqueWarnings(result.Warnings, warnings)
 		}
 	}
 	return nil
+}
+
+func (service *Service) cachedRenditionWarnings(
+	ctx context.Context, cache map[string][]string, buildID string,
+) ([]string, error) {
+	if buildID == "" {
+		return nil, nil
+	}
+	if warnings, seen := cache[buildID]; seen {
+		return warnings, nil
+	}
+	build, err := service.catalog.RenditionBuild(ctx, buildID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	var warnings []string
+	if err == nil {
+		warnings = build.Warnings
+	}
+	cache[buildID] = warnings
+	return warnings, nil
+}
+
+func appendUniqueWarnings(existing, additions []string) []string {
+	for _, warning := range additions {
+		if !slices.Contains(existing, warning) {
+			existing = append(existing, warning)
+		}
+	}
+	return existing
 }

@@ -3251,13 +3251,14 @@ func checkSearchContentFirstContentVersions(t *testing.T, open func(*testing.T) 
 			}
 			hits, _, err := s.SearchExplainedLexicalCandidates(t.Context(), "mercury", 1, SearchOptions{ContentVersionIDs: []string{fenced}}, true)
 			require.NoError(t, err)
-			if state == "pruned" {
+			switch state {
+			case "pruned":
 				require.Empty(t, hits)
-			} else if state == "historical" {
+			case "historical":
 				require.Len(t, hits, 1, "a fence reaches a retained version of a live file")
 				require.Equal(t, original, hits[0].Node.CurrentVersionID)
 				require.Equal(t, "content_blob", hits[0].EvidenceKind)
-			} else {
+			default:
 				require.Len(t, hits, 1)
 				require.Equal(t, node.CurrentVersionID, hits[0].Node.CurrentVersionID)
 				require.Equal(t, "content_blob", hits[0].EvidenceKind)

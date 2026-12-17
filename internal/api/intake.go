@@ -40,10 +40,10 @@ func intakeRefused(r *http.Request) bool {
 			return true
 		}
 	}
-	switch {
-	case path == "/api/v1/uploads":
+	switch path {
+	case "/api/v1/uploads":
 		return r.Method == http.MethodPost && r.Header.Get("X-Docbank-Url-Fetch") != ""
-	case path == "/api/v1/settings/watches":
+	case "/api/v1/settings/watches":
 		return r.Method != http.MethodGet && r.Method != http.MethodHead
 	}
 	return false

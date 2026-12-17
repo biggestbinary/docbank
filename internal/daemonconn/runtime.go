@@ -98,7 +98,7 @@ func WriteRecord(root string, rec kitdaemon.RuntimeRecord) (string, error) {
 	store := RuntimeStore(root)
 	path, err := store.Path(rec.PID)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("resolving daemon runtime path: %w", err)
 	}
 	if err := safefileio.EnsurePrivateDir(root); err != nil {
 		return "", fmt.Errorf("prepare runtime dir: %w", err)

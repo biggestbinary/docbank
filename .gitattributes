@@ -52,3 +52,6 @@ internal/mcp/assets/*.png binary
 # Embedded guidance keeps canonical bytes across platforms.
 internal/mcp/agentguide/*.md text eol=lf
 internal/mcp/agentguide/*.txt text eol=lf
+
+# Section anchor goldens bind byte offsets and hashes; checkouts must not rewrite line endings.
+document/testdata/anchors/golden-v1/* -text

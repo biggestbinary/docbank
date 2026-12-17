@@ -3,13 +3,17 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+
+	"go.kenn.io/kit/embedlocal"
 
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/document/localtext"
 	"go.kenn.io/docbank/document/renderpdf"
 	"go.kenn.io/docbank/internal/config"
 	"go.kenn.io/docbank/internal/jobs"
+	"go.kenn.io/docbank/internal/processing"
 )
 
 // newOfficeRuntime builds the sandboxed LibreOffice renderer once at daemon
@@ -17,7 +21,7 @@ import (
 // qualification state. It returns nil when [office_pdf] is absent.
 func newOfficeRuntime(cfg config.Config) (*renderpdf.Runtime, error) {
 	if cfg.OfficePDF == nil {
-		return nil, nil
+		return nil, nil //nolint:nilnil // An omitted opt-in configuration intentionally has no runtime.
 	}
 	return renderpdf.NewRuntime(renderpdf.RuntimeConfig{
 		Executable: cfg.OfficePDF.LibreOffice, ExecutableSHA256: cfg.OfficePDF.LibreOfficeSHA256,
@@ -78,4 +82,78 @@ func configureLocalTextRendition(cfg config.Config, runtime *renderpdf.Runtime) 
 		profile.Office = office
 	}
 	return localtext.New(profile)
+}
+
+// earlierLocalTextBuilder constructs processing services for earlier
+// built-in local-text identities so active consent carries across format-reader
+// upgrades instead of dropping when the profile fingerprint changes.
+type earlierLocalTextBuilder struct {
+	configs      []config.Config
+	savedTargets config.LocalTextConfig
+	newService   func(map[string]processing.ProfileConfig) (*processing.Service, error)
+	addCleanup   func(func(context.Context))
+	logger       *slog.Logger
+	local        func(config.Config, string, string, string) (map[string]processing.ProfileConfig, config.Config, error)
+	server       func(config.Config, processing.LocalTextTarget, string) (map[string]processing.ProfileConfig, config.Config, []processing.LocalTextRetained, error)
+}
+
+func newEarlierLocalTextBuilder(
+	baseConfig config.Config,
+	savedTargets config.LocalTextConfig,
+	newService func(map[string]processing.ProfileConfig) (*processing.Service, error),
+	addCleanup func(func(context.Context)),
+	logger *slog.Logger,
+	local func(config.Config, string, string, string) (map[string]processing.ProfileConfig, config.Config, error),
+	server func(config.Config, processing.LocalTextTarget, string) (map[string]processing.ProfileConfig, config.Config, []processing.LocalTextRetained, error),
+) (*earlierLocalTextBuilder, error) {
+	configs, err := baseConfig.EarlierLocalTextConfigs()
+	if err != nil {
+		return nil, fmt.Errorf("configuring earlier local text identities: %w", err)
+	}
+	return &earlierLocalTextBuilder{
+		configs: configs, savedTargets: savedTargets, newService: newService,
+		addCleanup: addCleanup, logger: logger, local: local, server: server,
+	}, nil
+}
+
+func (b *earlierLocalTextBuilder) appendService(
+	services []*processing.Service, profiles map[string]processing.ProfileConfig,
+) []*processing.Service {
+	service, err := b.newService(profiles)
+	if err != nil {
+		b.logger.Warn("configure earlier local text identity; its consent will not carry over", "error", err)
+		return services
+	}
+	b.addCleanup(func(context.Context) { service.Stop() })
+	return append(services, service)
+}
+
+func (b *earlierLocalTextBuilder) localServices(server, profile string) []*processing.Service {
+	var services []*processing.Service
+	for _, earlier := range b.configs {
+		for _, model := range []string{embedlocal.TextModel, embedlocal.Granite30MModel} {
+			if profiles, _, err := b.local(earlier, server, profile, model); err == nil {
+				services = b.appendService(services, profiles)
+			}
+		}
+	}
+	return services
+}
+
+func (b *earlierLocalTextBuilder) targetServices() []*processing.Service {
+	saved, ok := b.savedTargets.Targets[config.LocalTextProfile]
+	if !ok {
+		return nil
+	}
+	target := processing.LocalTextTarget{
+		EmbeddingServer: saved.Target.Server, EmbeddingModel: saved.Target.Model,
+		EmbeddingDimensions: saved.Target.Dimensions,
+	}
+	var services []*processing.Service
+	for _, earlier := range b.configs {
+		if profiles, _, _, err := b.server(earlier, target, config.LocalTextProfile); err == nil {
+			services = b.appendService(services, profiles)
+		}
+	}
+	return services
 }

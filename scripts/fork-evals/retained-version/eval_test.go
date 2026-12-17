@@ -29,6 +29,7 @@ import (
 	"encoding/hex"
 	"encoding/json/v2"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -78,11 +79,10 @@ func (d *doc) text2() string {
 }
 
 type env struct {
-	t      *testing.T
-	ctx    context.Context
-	d      *evalkit.Daemon
-	vault  string
-	status int
+	t     *testing.T
+	ctx   context.Context
+	d     *evalkit.Daemon
+	vault string
 }
 
 // call sends one request and returns the status and decoded JSON object.
@@ -118,9 +118,7 @@ func names(body map[string]any, version string) bool {
 
 func (e *env) search(query string, extra map[string]any) (int, map[string]any) {
 	body := map[string]any{"query": query, "mode": "lexical", "profile": profile, "limit": 10}
-	for k, v := range extra {
-		body[k] = v
-	}
+	maps.Copy(body, extra)
 	status, out, _ := e.call(http.MethodPost, "/api/v1/search", body, nil)
 	return status, out
 }
@@ -183,23 +181,25 @@ func (e *env) replace(d *doc) string {
 
 // tool calls an MCP tool, retrying while the embedded index rebuilds.
 func (e *env) tool(m *evalkit.MCP, name string, arguments map[string]any) map[string]any {
-	deadline := time.Now().Add(30 * time.Second)
-	for {
+	ctx, cancel := context.WithTimeout(e.ctx, 30*time.Second)
+	defer cancel()
+	var content map[string]any
+	var failed bool
+	// WaitFor polls the call on the eval kit's clock until the index is ready.
+	_ = evalkit.WaitFor(ctx, "index ready", func() bool {
 		result, err := m.Call("tools/call", map[string]any{"name": name, "arguments": arguments})
 		if err != nil {
-			return nil
+			content, failed = nil, true
+			return true
 		}
-		content, _ := result["structuredContent"].(map[string]any)
-		failed, _ := result["isError"].(bool)
-		if failed && (content["code"] == "index_unavailable" || content["code"] == "stale_index") && time.Now().Before(deadline) {
-			time.Sleep(time.Second)
-			continue
-		}
-		if failed {
-			return nil
-		}
-		return content
+		content, _ = result["structuredContent"].(map[string]any)
+		failed, _ = result["isError"].(bool)
+		return !failed || (content["code"] != "index_unavailable" && content["code"] != "stale_index")
+	})
+	if failed {
+		return nil
 	}
+	return content
 }
 
 // read tries every fenced operation against version 1 and reports which worked.
