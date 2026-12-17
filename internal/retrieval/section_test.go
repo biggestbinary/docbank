@@ -394,7 +394,7 @@ func (fixture sectionedChunkFixture) pages(size int) []store.SemanticSearchResol
 	return pages
 }
 
-func sectionedSearcher(t *testing.T, mode Mode, limit, vectorLimit int) (*Searcher, *retrievalBackendStub, sectionedChunkFixture, Query, *int) {
+func sectionedSearcher(t *testing.T, mode Mode, vectorLimit int) (*Searcher, *retrievalBackendStub, sectionedChunkFixture, Query, *int) {
 	t.Helper()
 	searcher, backend, _, descriptor := retrievalSearcherFixture(t, true, 1)
 	fixture := newSectionedChunkFixture(t, backend.semantic[0], 3, 20)
@@ -411,7 +411,7 @@ func sectionedSearcher(t *testing.T, mode Mode, limit, vectorLimit int) (*Search
 	if mode == ModeHybrid {
 		backend.lexical = []store.ExplainedLexicalCandidate{sectionHit(fixture.anchors[0], 5)}
 	}
-	query := Query{Text: "query", Mode: mode, Limit: limit, VectorLimit: vectorLimit, Granularity: GranularitySection,
+	query := Query{Text: "query", Mode: mode, Limit: 10, VectorLimit: vectorLimit, Granularity: GranularitySection,
 		ProcessingProfileFingerprint: strings.Repeat("a", 64), BindingID: "required",
 		Authorization: retrievalAuthorization(descriptor)}
 	return searcher, backend, fixture, query, verified
@@ -424,7 +424,7 @@ func TestSearcherSemanticSectionsAreNotTruncatedByAnIntermediatePage(t *testing.
 	for _, mode := range []Mode{ModeSemantic, ModeHybrid} {
 		t.Run(string(mode), func(t *testing.T) {
 			t.Parallel()
-			searcher, backend, fixture, query, verified := sectionedSearcher(t, mode, 10, 50)
+			searcher, backend, fixture, query, verified := sectionedSearcher(t, mode, 50)
 			// Fifty chunks fill the first page and reach all three sections; ten remain.
 			backend.semanticPages = fixture.pages(50)
 			report, err := searcher.Search(t.Context(), query)
@@ -449,21 +449,21 @@ func TestSearcherSemanticSectionsStayTruncatedWhenTheLimitCutsThemOff(t *testing
 		t.Run(string(mode), func(t *testing.T) {
 			t.Parallel()
 			// A vector limit of two returns two of the three sections.
-			searcher, backend, fixture, query, _ := sectionedSearcher(t, mode, 10, 2)
+			searcher, backend, fixture, query, _ := sectionedSearcher(t, mode, 2)
 			backend.semanticPages = fixture.pages(50)
 			report, err := searcher.Search(t.Context(), query)
 			require.NoError(t, err)
 			assert.True(t, report.Truncated, "a third section was left unread")
 
 			// The neighbors run out one section short of the limit: complete.
-			searcher, backend, fixture, query, _ = sectionedSearcher(t, mode, 10, 4)
+			searcher, backend, fixture, query, _ = sectionedSearcher(t, mode, 4)
 			backend.semanticPages = fixture.pages(50)
 			report, err = searcher.Search(t.Context(), query)
 			require.NoError(t, err)
 			assert.False(t, report.Truncated)
 
 			// The final page still reports more neighbors than the limit allows.
-			searcher, backend, fixture, query, _ = sectionedSearcher(t, mode, 10, 3)
+			searcher, backend, fixture, query, _ = sectionedSearcher(t, mode, 3)
 			pages := fixture.pages(30)[:2]
 			pages[1].Truncated = true
 			backend.semanticPages = pages
@@ -481,7 +481,7 @@ func TestSearcherSemanticSectionsAtTheLimitIgnoreDuplicateChunks(t *testing.T) {
 	for _, mode := range []Mode{ModeSemantic, ModeHybrid} {
 		t.Run(string(mode), func(t *testing.T) {
 			t.Parallel()
-			searcher, backend, fixture, query, _ := sectionedSearcher(t, mode, 10, 3)
+			searcher, backend, fixture, query, _ := sectionedSearcher(t, mode, 3)
 			backend.semanticPages = fixture.pages(60) // one exhausted page: 20 chunks of each section
 			report, err := searcher.Search(t.Context(), query)
 			require.NoError(t, err)
@@ -495,14 +495,14 @@ func TestSearcherSemanticSectionsAtTheLimitIgnoreDuplicateChunks(t *testing.T) {
 			assert.Equal(t, fixture.anchors, anchors)
 
 			// The same limit with a fourth, distinct section after them is cut off.
-			searcher, backend, fixture, query, _ = sectionedSearcher(t, mode, 10, 2)
+			searcher, backend, fixture, query, _ = sectionedSearcher(t, mode, 2)
 			backend.semanticPages = fixture.pages(60)
 			report, err = searcher.Search(t.Context(), query)
 			require.NoError(t, err)
 			assert.True(t, report.Truncated, "a third distinct section was dropped")
 
 			// An unread backend page after the limit is still truncation, whatever it holds.
-			searcher, backend, fixture, query, _ = sectionedSearcher(t, mode, 10, 3)
+			searcher, backend, fixture, query, _ = sectionedSearcher(t, mode, 3)
 			pages := fixture.pages(60)
 			pages[0].Truncated = true
 			backend.semanticPages = pages
@@ -516,7 +516,7 @@ func TestSearcherSemanticSectionsAtTheLimitIgnoreDuplicateChunks(t *testing.T) {
 // A damaged artifact still marks the search truncated, on any page.
 func TestSearcherSemanticSectionsStayTruncatedWhenAnArtifactIsDamaged(t *testing.T) {
 	t.Parallel()
-	searcher, backend, fixture, query, _ := sectionedSearcher(t, ModeSemantic, 10, 50)
+	searcher, backend, fixture, query, _ := sectionedSearcher(t, ModeSemantic, 50)
 	damaged := fixture.chunks[0]
 	damaged.InputID = "missing"
 	pages := fixture.pages(50)
@@ -531,7 +531,7 @@ func TestSearcherSemanticSectionsStayTruncatedWhenAnArtifactIsDamaged(t *testing
 // once. A unit whose pieces cannot be proven stays unplaced for every chunk.
 func TestSearcherSemanticSectionsProveEachUnitOnceAndStayFailClosed(t *testing.T) {
 	t.Parallel()
-	searcher, backend, fixture, query, verified := sectionedSearcher(t, ModeSemantic, 10, 50)
+	searcher, backend, fixture, query, verified := sectionedSearcher(t, ModeSemantic, 50)
 	backend.units = append([]store.RenditionUnitRecord(nil), fixture.units...)
 	backend.units[1].Checksum = strings.Repeat("0", 64) // a stored piece the raw text does not reproduce
 	backend.semanticPages = fixture.pages(50)
@@ -574,7 +574,7 @@ func BenchmarkLocateChunks(b *testing.B) {
 // chunk of it costs a parse of the raw text.
 func TestSearcherSemanticSectionsSkipVerifyingUnitsWithoutAnchors(t *testing.T) {
 	t.Parallel()
-	searcher, backend, fixture, query, verified := sectionedSearcher(t, ModeSemantic, 10, 50)
+	searcher, backend, fixture, query, verified := sectionedSearcher(t, ModeSemantic, 50)
 	backend.units = append([]store.RenditionUnitRecord(nil), fixture.units...)
 	for i := range backend.units {
 		backend.units[i].Locator.AnchorID = ""

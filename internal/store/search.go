@@ -1592,12 +1592,6 @@ func (s *Store) loadSemanticMemberships(ctx context.Context, tx metadataQuerier,
 	return eligible, rows.Err()
 }
 
-func reduceSemanticCandidates(vaultID, vectorSpaceID string, neighbors []vectorindex.Neighbor,
-	limit int, eligible map[semanticEligibilityKey][]SemanticSearchCandidate, excludedNodes map[int64]struct{},
-) ([]SemanticSearchCandidate, bool, int) {
-	return reduceSemanticCandidatesBy(vaultID, vectorSpaceID, neighbors, limit, eligible, excludedNodes, false)
-}
-
 // reduceSemanticCandidatesBy keeps the best chunk of each document, or with
 // perSection every chunk, so the caller can group them by the section each
 // one sits in. A chunk is one neighbor of one document either way.

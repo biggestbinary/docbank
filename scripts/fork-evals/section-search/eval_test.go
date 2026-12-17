@@ -476,21 +476,21 @@ func TestEval(t *testing.T) {
 	// section for a chunk it cannot place. Sections here are longer than a
 	// chunk, so every chunk lies inside one.
 	lexical, hybrid := result.Groups["quality/lexical/section"], result.Groups["quality/hybrid/section"]
-	require.EqualValues(t, 1, lexical["supported"])
+	require.InDelta(t, 1, lexical["supported"], 0)
 	require.GreaterOrEqual(t, lexical["section_mrr_at_10"], 0.95, "lexical section queries find their own section first")
-	require.EqualValues(t, 1, lexical["section_recall_at_5"])
-	require.EqualValues(t, 1, hybrid["supported"])
+	require.InDelta(t, 1, lexical["section_recall_at_5"], 0)
+	require.InDelta(t, 1, hybrid["supported"], 0)
 	require.GreaterOrEqual(t, hybrid["section_mrr_at_10"], 0.9)
-	require.EqualValues(t, result.Groups["locators/hybrid/section"]["hits"], result.Groups["locators/hybrid/section"]["hits_with_locator"], "every hybrid section hit names its section")
-	require.EqualValues(t, 1, hybrid["section_recall_at_5"])
+	require.InDelta(t, result.Groups["locators/hybrid/section"]["hits"], result.Groups["locators/hybrid/section"]["hits_with_locator"], 0, "every hybrid section hit names its section")
+	require.InDelta(t, 1, hybrid["section_recall_at_5"], 0)
 	for _, name := range []string{"lexical/document", "hybrid/document"} {
 		g := result.Groups["quality/"+name]
 		require.GreaterOrEqual(t, g["document_mrr_at_10"], 0.95, name)
 		require.GreaterOrEqual(t, g["section_mrr_at_10"], 0.95, "%s: the best-matching section is attached to the document hit", name)
 	}
-	require.EqualValues(t, result.Groups["quality/lexical/section"]["absent_queries"], result.Groups["quality/lexical/section"]["absent_with_no_hits"])
-	require.EqualValues(t, 100, validity["pct_complete"])
-	require.EqualValues(t, 100, validity["pct_resolving"], "every section locator resolves")
+	require.InDelta(t, result.Groups["quality/lexical/section"]["absent_queries"], result.Groups["quality/lexical/section"]["absent_with_no_hits"], 0)
+	require.InDelta(t, 100, validity["pct_complete"], 0)
+	require.InDelta(t, 100, validity["pct_resolving"], 0, "every section locator resolves")
 }
 
 func pct(part, whole float64) float64 { return evalkit.Round(100 * part / whole) }

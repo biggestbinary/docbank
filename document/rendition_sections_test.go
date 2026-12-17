@@ -310,15 +310,14 @@ func TestEnvelopeShiftsSectionRuneOffsetsPastTheFrontmatter(t *testing.T) {
 
 // pieceRecords turns the rendition units cut from one evidence unit into what
 // the catalog stores for them.
-func pieceRecords(rendition RenditionV1, evidenceUnitID string) (pieces []RenditionPiece, texts []string) {
+func pieceRecords(rendition RenditionV1, evidenceUnitID string) (pieces []RenditionPiece) {
 	for _, unit := range rendition.Units {
 		if unit.EvidenceUnitID == evidenceUnitID {
 			pieces = append(pieces, RenditionPiece{EvidenceUnitID: unit.EvidenceUnitID, Order: unit.Order,
 				HeadingPath: unit.HeadingPath, Locator: unit.Locator, Checksum: unit.Checksum})
-			texts = append(texts, unit.Text)
 		}
 	}
-	return pieces, texts
+	return pieces
 }
 
 func TestVerifiedUnitCutsTrustOnlyPiecesTheRenditionStored(t *testing.T) {
@@ -353,7 +352,7 @@ func TestVerifiedUnitCutsTrustOnlyPiecesTheRenditionStored(t *testing.T) {
 			require.NoError(t, err)
 			rendition, err := buildRenditionV1(evidence, policy, test.unitCap)
 			require.NoError(t, err)
-			pieces, _ := pieceRecords(rendition, evidence.Units[0].ID)
+			pieces := pieceRecords(rendition, evidence.Units[0].ID)
 			cuts := VerifiedUnitCuts(evidence.Units[0].Text, pieces)
 			assert.Equal(t, test.verified, cuts != nil, "verified")
 			if cuts == nil {
@@ -395,8 +394,11 @@ func TestUnitCutsCountRunesAcrossMultibyteText(t *testing.T) {
 	cuts := runeCuts(text, []int{0, strings.Index(text, "# One"), strings.Index(text, "# Two")})
 	require.Len(t, cuts, 3)
 	runes := []rune(text)
-	for i, cut := range cuts {
-		wantStart := len([]rune(text[:strings.Index(text, []string{"intro", "# One", "# Two"}[i])]))
+	for i, opening := range []string{"intro", "# One", "# Two"} {
+		cut := cuts[i]
+		before, _, found := strings.Cut(text, opening)
+		require.True(t, found, opening)
+		wantStart := len([]rune(before))
 		assert.Equal(t, wantStart, cut.RuneStart, "piece %d starts", i)
 		wantEnd := len(runes)
 		if i+1 < len(cuts) {
@@ -457,7 +459,7 @@ func TestVerifiedUnitCutsRefuseUnitsTheByteBoundTruncated(t *testing.T) {
 			require.NoError(t, err)
 			rendition, err := BuildRenditionV1(evidence, policy)
 			require.NoError(t, err)
-			pieces, _ := pieceRecords(rendition, evidence.Units[0].ID)
+			pieces := pieceRecords(rendition, evidence.Units[0].ID)
 			require.Len(t, pieces, test.pieces)
 			cuts := VerifiedUnitCuts(evidence.Units[0].Text, pieces)
 			assert.Equal(t, test.verified, cuts != nil, "verified")
@@ -518,7 +520,7 @@ func TestVerifiedUnitCutsPlaceOnlyWhatRawCutsReproduce(t *testing.T) {
 			require.NoError(t, err)
 			rendition, err := BuildRenditionV1(evidence, policy)
 			require.NoError(t, err)
-			pieces, _ := pieceRecords(rendition, evidence.Units[0].ID)
+			pieces := pieceRecords(rendition, evidence.Units[0].ID)
 			cuts := VerifiedUnitCuts(evidence.Units[0].Text, pieces)
 			assert.Equal(t, test.verified, cuts != nil, "verified")
 			if cuts != nil {
@@ -547,7 +549,7 @@ func BenchmarkVerifiedUnitCuts(b *testing.B) {
 		require.NoError(b, err)
 		rendition, err := BuildRenditionV1(evidence, policy)
 		require.NoError(b, err)
-		pieces, _ := pieceRecords(rendition, evidence.Units[0].ID)
+		pieces := pieceRecords(rendition, evidence.Units[0].ID)
 		b.Run(strconv.Itoa(sections)+" sections", func(b *testing.B) {
 			for range b.N {
 				if VerifiedUnitCuts(evidence.Units[0].Text, pieces) == nil {
@@ -562,21 +564,18 @@ func BenchmarkVerifiedUnitCuts(b *testing.B) {
 // several-piece claim about it is refused rather than read as "no headings".
 func TestVerifiedUnitCutsRefuseSeveralPiecesOfAnUnnavigableUnit(t *testing.T) {
 	t.Parallel()
-	var text strings.Builder
-	for heading := range MaxTextNavigationHeadings + 1 {
-		text.WriteString("# H" + strconv.Itoa(heading) + "\n\nbody.\n\n")
-	}
+	text := strings.Repeat("# H\n\nbody.\n\n", MaxTextNavigationHeadings+1)
 	evidencePolicy, err := NewEvidencePolicy(64 << 20)
 	require.NoError(t, err)
 	evidence, err := NormalizeEvidenceV1(SourceEvidenceV1{ContractVersion: SourceEvidenceContractV1,
 		Completeness: EvidenceComplete, Family: "text", UnitKind: EvidenceUnitSection,
-		Units: []SourceEvidenceUnitV1{sectionUnit(0, text.String())}}, evidencePolicy)
+		Units: []SourceEvidenceUnitV1{sectionUnit(0, text)}}, evidencePolicy)
 	require.NoError(t, err)
 	policy, err := NewRenditionPolicy(RenditionLimits{MaxDocumentChars: 64 << 20, MaxUnitRunes: 64 << 20, MaxSegmentRunes: 4_000})
 	require.NoError(t, err)
 	rendition, err := BuildRenditionV1(evidence, policy)
 	require.NoError(t, err)
-	pieces, _ := pieceRecords(rendition, evidence.Units[0].ID)
+	pieces := pieceRecords(rendition, evidence.Units[0].ID)
 	require.Len(t, pieces, 1, "a unit too large to navigate stays whole")
 	assert.NotNil(t, VerifiedUnitCuts(evidence.Units[0].Text, pieces), "the whole unit is the one piece")
 	assert.Nil(t, VerifiedUnitCuts(evidence.Units[0].Text, append(pieces, pieces[0])), "two pieces cannot be cut from it")
@@ -593,18 +592,16 @@ func TestVerifiedUnitCutsAreSafeToCallConcurrently(t *testing.T) {
 	require.NoError(t, err)
 	rendition, err := BuildRenditionV1(evidence, policy)
 	require.NoError(t, err)
-	pieces, _ := pieceRecords(rendition, evidence.Units[0].ID)
+	pieces := pieceRecords(rendition, evidence.Units[0].ID)
 	want := VerifiedUnitCuts(evidence.Units[0].Text, pieces)
 	require.NotNil(t, want)
 	var group sync.WaitGroup
 	for range 8 {
-		group.Add(1)
-		go func() {
-			defer group.Done()
+		group.Go(func() {
 			for range 20 {
 				assert.Equal(t, want, VerifiedUnitCuts(evidence.Units[0].Text, pieces))
 			}
-		}()
+		})
 	}
 	group.Wait()
 }

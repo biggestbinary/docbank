@@ -16,11 +16,10 @@ import (
 // of it names its section.
 type hardDoc struct {
 	docSpec
+
 	kind    string
 	markers []string // the query words, one per section that holds text
-	// placeable is true when the section locator of a hit on this document is
-	// expected whenever a stored rendition piece can be proven.
-	sample int // query every sample-th marker
+	sample  int      // query every sample-th marker
 }
 
 var hardMarker int
@@ -37,7 +36,7 @@ func hardCorpus() []hardDoc {
 	hardMarker = 0
 	var docs []hardDoc
 	add := func(kind, text string, markers []string, sample int) {
-		docs = append(docs, hardDoc{docSpec: docSpec{name: "hard-" + kind + ".md", text: text}, kind: kind, markers: markers, sample: sample})
+		docs = append(docs, hardDoc{name: "hard-" + kind + ".md", text: text, kind: kind, markers: markers, sample: sample})
 	}
 	build := func(parts ...string) (string, []string) {
 		var text strings.Builder
