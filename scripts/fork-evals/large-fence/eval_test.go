@@ -36,7 +36,8 @@
 // A binary with the 4,096 cap rejects the single request with HTTP 422. All
 // words are made-up syllables from this file, so no private data is involved.
 // The vault is built through the upload API, so a run takes several minutes.
-// EVAL_FENCE_DOCS (default 27000) scales the qualified population.
+// EVAL_FENCE_DOCS (default 27000) scales the qualified population and
+// EVAL_UNQUALIFIED (default 1000) the unqualified one.
 //
 //	EVAL_LABEL=after  EVAL_OUT=after.json  go test -timeout 60m -tags "fts5 docbank_eval" -run TestEval ./scripts/fork-evals/large-fence
 //	EVAL_LABEL=before EVAL_OUT=before.json EVAL_BIN=/path/to/base/docbank go test -timeout 60m -tags "fts5 docbank_eval" -run TestEval ./scripts/fork-evals/large-fence
@@ -69,17 +70,17 @@ import (
 )
 
 const (
-	profile       = "local-text"
-	defaultDocs   = 27000
-	unqualified   = 1000
-	replaced      = 500
-	shardSize     = 4096
-	topK          = 20
-	waitBudget    = 120 * time.Minute
-	requestBudget = 5 * time.Minute
-	repeats       = 5
-	query         = "zorvan"
-	padding       = 80
+	profile            = "local-text"
+	defaultDocs        = 27000
+	defaultUnqualified = 1000
+	replaced           = 500
+	shardSize          = 4096
+	topK               = 20
+	waitBudget         = 120 * time.Minute
+	requestBudget      = 5 * time.Minute
+	repeats            = 5
+	query              = "zorvan"
+	padding            = 80
 )
 
 var syllables = []string{"bar", "dol", "fen", "gar", "hul", "jin", "kep", "lom", "nar", "pel", "qui", "ros", "sul", "tam", "vor", "wex"}
@@ -255,6 +256,17 @@ func (e *env) replace(d *doc, content string) string {
 	return out.Version.ID
 }
 
+// unqualifiedCount is the number of unqualified documents. EVAL_UNQUALIFIED
+// scales it, so a smoke run need not upload the full default.
+func unqualifiedCount() int {
+	if value := os.Getenv("EVAL_UNQUALIFIED"); value != "" {
+		if n, err := strconv.Atoi(value); err == nil && n >= 1 {
+			return n
+		}
+	}
+	return defaultUnqualified
+}
+
 func docCount() int {
 	if value := os.Getenv("EVAL_FENCE_DOCS"); value != "" {
 		n, err := strconv.Atoi(value)
@@ -268,7 +280,7 @@ func docCount() int {
 func TestEval(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Minute)
 	defer cancel()
-	total := docCount()
+	total, unqualified := docCount(), unqualifiedCount()
 	d := evalkit.NewDaemon(t, evalkit.Binary(t), evalkit.DaemonOptions{})
 	d.ServeEmbedder(t) // a synthetic stand-in: no model install or download
 	require.NoError(t, d.Start(ctx))
@@ -329,7 +341,7 @@ func TestEval(t *testing.T) {
 	// Replace a spread of qualified, low-ranking documents with a
 	// stronger unqualified version. The fence keeps naming the retained v1.
 	var replacements []string
-	for i := 0; i < min(replaced, total/10); i++ {
+	for i := range min(replaced, total/10) {
 		doc := docs[i*10+1]
 		if doc.tf > 3 || doc.v2 != "" {
 			continue
@@ -409,7 +421,7 @@ func TestEval(t *testing.T) {
 	result.Report(t)
 
 	if !evalkit.Legacy() {
-		require.Equal(t, float64(http.StatusOK), single["http_status"], "one request must accept the whole fence")
+		require.InDelta(t, http.StatusOK, single["http_status"], 0, "one request must accept the whole fence")
 		require.InDelta(t, topK, single["recall_at_20"], 0, "the fenced top 20 must be the true top 20")
 		require.InDelta(t, topK, single["rank_exact_at_20"], 0, "the fenced top 20 must be in true rank order")
 		require.Zero(t, single["leaked_hits"])

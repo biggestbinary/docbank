@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -86,12 +88,11 @@ func lexicalVersions(hits []ExplainedLexicalCandidate) []string {
 }
 
 type largeFence struct {
-	fence    []string // In-fence versions; the first top win both lanes.
-	top      int
-	profile  ProcessingProfileRecord
-	record   EmbeddingSetRecord
-	manifest string
-	query    []float32
+	fence   []string // In-fence versions; the first top win both lanes.
+	top     int
+	profile ProcessingProfileRecord
+	record  EmbeddingSetRecord
+	query   []float32
 }
 
 // semantic runs the production semantic path for opts and returns the
@@ -152,7 +153,7 @@ func seedLargeFence(b *testing.B, s *Store) largeFence {
 	var nodeBase int64
 	require.NoError(b, s.db.QueryRowContext(ctx, `SELECT MAX(id)+1000 FROM nodes`).Scan(&nodeBase))
 	require.NoError(b, s.withStorageTx(ctx, func(tx *sql.Tx) error {
-		for i := 0; i < total-1; i++ {
+		for i := range total - 1 {
 			inside := i < MaxSearchSourceFenceIDs
 			hash := fmt.Sprintf("%064x", i+1000)
 			version := uuid.New().String()
@@ -252,6 +253,7 @@ type rowCloner struct {
 }
 
 func newRowCloner(b *testing.B, s *Store, postgres bool) rowCloner {
+	b.Helper()
 	return rowCloner{b: b, s: s, postgres: postgres}
 }
 
@@ -279,38 +281,35 @@ func (c rowCloner) prepare(tx *sql.Tx, record EmbeddingSetRecord) *rowInserts {
 		{"embedding_sets", "embedding_set_id", record.ID},
 		{"embedding_heads", "embedding_set_id", record.ID},
 	} {
-		rows, err := tx.QueryContext(ctx, `SELECT * FROM `+table.name+` WHERE `+table.key+`=$1`, table.value)
-		require.NoError(c.b, err)
-		columns, err := rows.Columns()
-		require.NoError(c.b, err)
-		values := make([]any, len(columns))
-		pointers := make([]any, len(columns))
-		for i := range values {
-			pointers[i] = &values[i]
-		}
-		require.True(c.b, rows.Next(), table.name)
-		require.NoError(c.b, rows.Scan(pointers...))
-		require.NoError(c.b, rows.Close())
+		columns, values := templateRow(c.b, tx, table.name, table.key, table.value)
 		placeholders := make([]string, len(columns))
 		for i := range placeholders {
-			placeholders[i] = fmt.Sprintf("$%d", i+1)
+			placeholders[i] = "$" + strconv.Itoa(i+1)
 		}
-		statement, err := tx.PrepareContext(ctx, `INSERT INTO `+table.name+`(`+join(columns)+`) VALUES(`+join(placeholders)+`)`)
+		statement, err := tx.PrepareContext(ctx, `INSERT INTO `+table.name+`(`+strings.Join(columns, ",")+`) VALUES(`+strings.Join(placeholders, ",")+`)`)
 		require.NoError(c.b, err)
 		inserts.tables[table.name] = &clonedTable{name: table.name, columns: columns, template: values, statement: statement}
 	}
 	return inserts
 }
 
-func join(values []string) string {
-	var out string
-	for i, value := range values {
-		if i != 0 {
-			out += ","
-		}
-		out += value
+// templateRow reads the one published row of table that the clones copy.
+func templateRow(b *testing.B, tx *sql.Tx, table, key, value string) ([]string, []any) {
+	b.Helper()
+	rows, err := tx.QueryContext(b.Context(), `SELECT * FROM `+table+` WHERE `+key+`=$1`, value)
+	require.NoError(b, err)
+	defer func() { require.NoError(b, rows.Close()) }()
+	columns, err := rows.Columns()
+	require.NoError(b, err)
+	values := make([]any, len(columns))
+	pointers := make([]any, len(columns))
+	for i := range values {
+		pointers[i] = &values[i]
 	}
-	return out
+	require.True(b, rows.Next(), table)
+	require.NoError(b, rows.Scan(pointers...))
+	require.NoError(b, rows.Err())
+	return columns, values
 }
 
 func (r *rowInserts) close() {
@@ -347,7 +346,7 @@ func (r *rowInserts) add(ctx context.Context, tx *sql.Tx, version, hash, vectorS
 				args[i] = value
 			}
 		}
-		if _, err := tx.StmtContext(ctx, table.statement).ExecContext(ctx, args...); err != nil {
+		if _, err := table.statement.ExecContext(ctx, args...); err != nil {
 			return fmt.Errorf("cloning %s: %w", name, err)
 		}
 	}
