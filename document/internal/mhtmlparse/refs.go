@@ -44,6 +44,8 @@ func (archive *Archive) HasExternalReference(source []byte) bool {
 			if inStyle && archive.anyExternal(cssRefs(string(tokenizer.Text()))) {
 				return true
 			}
+		case html.CommentToken, html.DoctypeToken:
+			// Neither names a resource.
 		}
 	}
 }
@@ -64,7 +66,7 @@ func (archive *Archive) tokenHasExternalReference(token html.Token) bool {
 }
 
 func (archive *Archive) srcsetHasExternalReference(srcset string) bool {
-	for _, candidate := range strings.Split(srcset, ",") {
+	for candidate := range strings.SplitSeq(srcset, ",") {
 		if fields := strings.Fields(candidate); len(fields) > 0 && archive.isExternal(fields[0]) {
 			return true
 		}
