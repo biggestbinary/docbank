@@ -175,13 +175,19 @@ func unitCuts(text string) []UnitCut {
 // the first section of a unit whose later text a budget dropped is never
 // mistaken for the whole unit: it fails the first shape, and a lone piece never
 // has the several cuts the second shape needs. Anything else returns nil, and a
-// chunk of that unit names no section.
+// chunk of that unit names no section. A unit longer than the sanitizer's byte
+// bound is never placed: its stored pieces cover only the bytes that fit.
 func VerifiedUnitCuts(rawText string, pieces []RenditionPiece) []UnitCut {
 	if len(pieces) == 0 || rawText == "" {
 		return nil
 	}
-	sanitized, _, _, err := sanitizeRenditionMarkdown(rawText, renditionMaxLinkChars, renditionMaxSourceUnitBytes, math.MaxInt32)
-	if err != nil {
+	sanitized, sourceTruncated, _, err := sanitizeRenditionMarkdown(rawText, renditionMaxLinkChars, renditionMaxSourceUnitBytes, math.MaxInt32)
+	if err != nil || sourceTruncated {
+		// The rendition keeps the first renditionMaxSourceUnitBytes of the unit,
+		// but its embeddings cover all of it. The stored pieces then describe
+		// only the start of the raw text, so a chunk past the bound would be
+		// placed in the last stored piece, or in the first when it holds a later
+		// heading nobody rendered.
 		return nil
 	}
 	if len(pieces) == 1 {

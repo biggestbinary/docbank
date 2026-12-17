@@ -416,3 +416,49 @@ func BenchmarkUnitCutsManySections(b *testing.B) {
 		_ = unitCuts(raw)
 	}
 }
+
+// A unit longer than the sanitizer's byte bound is stored from its first bytes
+// only, yet its embeddings cover the whole text. Chunks past the bound sit in
+// text no stored piece holds, so no piece may claim them.
+func TestVerifiedUnitCutsRefuseUnitsTheByteBoundTruncated(t *testing.T) {
+	t.Parallel()
+	const limit = renditionMaxSourceUnitBytes
+	pad := func(prefix, suffix string, total int) string {
+		return prefix + strings.Repeat("filler words\n", (total-len(prefix)-len(suffix))/13) +
+			strings.Repeat("x", (total-len(prefix)-len(suffix))%13) + suffix
+	}
+	for _, test := range []struct {
+		name     string
+		raw      string
+		pieces   int
+		verified bool
+	}{
+		{name: "single piece, hidden later heading", raw: pad("# A\n\n", "\n\n# B\n\nhidden words\n", limit+500), pieces: 1},
+		{name: "single piece at the bound", raw: pad("# A\n\n", "\n", limit), pieces: 1, verified: true},
+		{name: "several pieces, unrendered tail", raw: pad("# A\n\none\n\n# B\n\ntwo\n\n", "\n\ntail words\n", limit+500), pieces: 2},
+		{name: "several pieces at the bound", raw: pad("# A\n\none\n\n# B\n\ntwo\n\n", "\n", limit), pieces: 2, verified: true},
+		{name: "several pieces one byte over", raw: pad("# A\n\none\n\n# B\n\ntwo\n\n", "\n", limit+1), pieces: 2},
+		{name: "multibyte text at the bound", raw: pad("# A\n\n界界界\n\n", "\n", limit-3) + "界", pieces: 1, verified: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			evidencePolicy, err := NewEvidencePolicy(64 << 20)
+			require.NoError(t, err)
+			evidence, err := NormalizeEvidenceV1(SourceEvidenceV1{ContractVersion: SourceEvidenceContractV1,
+				Completeness: EvidenceComplete, Family: "text", UnitKind: EvidenceUnitSection,
+				Units: []SourceEvidenceUnitV1{sectionUnit(0, test.raw)}}, evidencePolicy)
+			require.NoError(t, err)
+			policy, err := NewRenditionPolicy(RenditionLimits{MaxDocumentChars: 64 << 20, MaxUnitRunes: 64 << 20, MaxSegmentRunes: 4_000})
+			require.NoError(t, err)
+			rendition, err := BuildRenditionV1(evidence, policy)
+			require.NoError(t, err)
+			pieces, _ := pieceRecords(rendition, evidence.Units[0].ID)
+			require.Len(t, pieces, test.pieces)
+			cuts := VerifiedUnitCuts(evidence.Units[0].Text, pieces)
+			assert.Equal(t, test.verified, cuts != nil, "verified")
+			if cuts != nil {
+				assert.Equal(t, len([]rune(evidence.Units[0].Text)), cuts[len(cuts)-1].RuneEnd, "an untruncated unit is cut to its end")
+			}
+		})
+	}
+}
