@@ -1,3 +1,5 @@
+//go:build docbank_eval
+
 // Package localtexteval measures which document formats the built-in
 // local-text profile can turn into searchable text, and whether each result
 // carries the right provenance warnings.
@@ -5,9 +7,9 @@
 // Every input is synthetic and generated here. Run it on the PR base commit and
 // on the branch, then compare the JSON results:
 //
-//	LOCAL_TEXT_EVAL_OUT=after.json go test -tags fts5 -run TestEval ./scripts/local-text-eval
-//	LOCAL_TEXT_EVAL_OUT=before.json go test -tags fts5,local_text_eval_before -run TestEval ./scripts/local-text-eval
-//	python3 scripts/local-text-eval/compare.py before.json after.json
+//	LOCAL_TEXT_EVAL_OUT=after.json go test -tags "fts5 docbank_eval" -run TestEval ./scripts/fork-evals/local-text
+//	LOCAL_TEXT_EVAL_OUT=before.json go test -tags "fts5 docbank_eval local_text_eval_before" -run TestEval ./scripts/fork-evals/local-text
+//	python3 scripts/fork-evals/local-text/compare.py before.json after.json
 //
 // The local_text_eval_before tag swaps in the plaintext-only provider the base
 // commit used, so the same package compiles on both commits. Office formats

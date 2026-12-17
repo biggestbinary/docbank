@@ -1,4 +1,4 @@
-//go:build local_text_eval_before
+//go:build docbank_eval && local_text_eval_before
 
 package localtexteval
 

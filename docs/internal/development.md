@@ -161,7 +161,7 @@ type to the plaintext, EML, MHTML, EPUB, PDF-text, or sandboxed Office reader.
 Each reader keeps its own limits and warnings; the composite only rewrites the
 receipt's provider identity. A build retains the provider's provenance warnings
 (`converted_format`, `machine_ocr`, `partial_ocr_failure`) beside its own, and
-search results and rendition windows return them. The `scripts/local-text-eval`
+search results and rendition windows return them. The `scripts/fork-evals/local-text`
 Go test measures admission, searchability and warnings on a synthetic corpus;
 its `local_text_eval_before` build tag swaps in the plaintext-only provider.
 
