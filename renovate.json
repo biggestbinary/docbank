@@ -79,6 +79,14 @@
       "enabled": false
     },
     {
+      "description": [
+        "GLM-OCR freezes the vLLM base image, vLLM version, Dockerfile hash, and deployment fingerprint together across deploy/glmocr and document/glmocr. Update them manually after requalification."
+      ],
+      "matchManagers": ["dockerfile"],
+      "matchFileNames": ["deploy/glmocr/Dockerfile"],
+      "enabled": false
+    },
+    {
       "matchManagers": ["pep621"],
       "groupName": "Python dependencies",
       "groupSlug": "python-dependencies"
@@ -87,11 +95,6 @@
       "matchDepNames": ["golangci-lint", "golangci/golangci-lint"],
       "groupName": "golangci-lint",
       "groupSlug": "golangci-lint"
-    },
-    {
-      "matchDepNames": ["vercel"],
-      "groupName": "JavaScript dependencies",
-      "groupSlug": "javascript-dependencies"
     },
     {
       "description": ["Group kenn-io releases. The shared release-age preset lets them skip the wait and the weekly window."],
@@ -108,16 +111,6 @@
       "datasourceTemplate": "github-releases",
       "depNameTemplate": "golangci/golangci-lint",
       "extractVersionTemplate": "^v(?<version>\\d+\\.\\d+\\.\\d+)$",
-      "versioningTemplate": "semver"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": ["/(^|/)\\.github/workflows/deploy-docs\\.yml$/"],
-      "matchStrings": [
-        "npm install --global vercel@(?<currentValue>\\d+\\.\\d+\\.\\d+)"
-      ],
-      "datasourceTemplate": "npm",
-      "depNameTemplate": "vercel",
       "versioningTemplate": "semver"
     },
     {

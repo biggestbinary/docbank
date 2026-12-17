@@ -3262,6 +3262,12 @@ export interface EmailPDFRequest {
   version_id: string;
 }
 
+export interface EmailPDFRuntimeResponse {
+  /** A URL to the JSON Schema for this object. */
+  readonly $schema?: string;
+  configured: boolean;
+}
+
 export interface EmailPending {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
@@ -3910,6 +3916,8 @@ export interface Job {
   can_cancel?: boolean;
   can_set_concurrency: boolean;
   cancel_requested?: boolean;
+  /** Whether the job is checking its source folder. */
+  checking?: boolean;
   checkout_results?: JobCheckoutResults;
   completed_objects?: number;
   concurrency?: number;
@@ -7030,6 +7038,11 @@ export interface PhotoBrowseRequest {
   facets?: PhotoBrowseRequestFacetsItem[];
   hidden?: boolean;
   /**
+     * Start a Captured, newest first list at this month.
+     * @pattern ^[0-9]{4}-(0[1-9]|1[0-2])$
+     */
+  jump_month?: string;
+  /**
      * Maximum 1000 only with projection: "map"; 250 otherwise.
      * @minimum 1
      * @maximum 1000
@@ -7998,9 +8011,13 @@ export interface ProcessingProfileSummary {
   fingerprint: string;
   media_fallback_bindings?: ProcessingProfileSummaryMediaFallbackBindings;
   name: string;
+  /** Embedding bindings that never see a PDF */
+  pdf_skipping_bindings?: string[];
   query_embedding_bindings: string[];
   rendition: boolean;
   reranking_available?: boolean;
+  /** The profile has no text reader that can read PDFs */
+  text_skips_pdfs?: boolean;
 }
 
 export interface Profile {
@@ -13828,6 +13845,30 @@ export const getGetEmailPDFJobUrl = (jobId: string,) => {
 export const getEmailPDFJob = async (jobId: string, options?: Parameters<typeof sessionJSON>[1]): Promise<EmailPDFJobState> => {
 
   return sessionJSON<EmailPDFJobState>(getGetEmailPDFJobUrl(jobId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+export const getEmailPDFRuntimeUrl = () => {
+
+
+
+
+  return `/api/v1/email-pdf/runtime`
+}
+
+/**
+ * @summary Report whether email PDF rendering is configured
+ */
+export const emailPDFRuntime = async ( options?: Parameters<typeof sessionJSON>[1]): Promise<EmailPDFRuntimeResponse> => {
+
+  return sessionJSON<EmailPDFRuntimeResponse>(getEmailPDFRuntimeUrl(),
   {
     ...options,
     method: 'GET'

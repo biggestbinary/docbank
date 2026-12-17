@@ -533,8 +533,8 @@ a profile with an original-file rendition. Only the matching family's rendition
 is queued, and unmapped families get baseline extraction only. The Docbank
 Docling document adapter accepts PDF, PPTX, XLSX, plain text, Markdown, PNG, and
 JPEG; other files in those families are ineligible. Docbank's Docling ASR v1
-adapter accepts MP3 and WAV, v2 adds M4A, and v3 adds MP4 sound tracks; MOV
-files in `audio_video` remain ineligible. Photo descriptions and image embeddings continue to use vault-wide
+adapter accepts MP3 and WAV, v2 adds M4A, v3 adds MP4 sound tracks, and v4 adds
+QuickTime (`.mov`) movies; other files in `audio_video` remain ineligible. Photo descriptions and image embeddings continue to use vault-wide
 consent, independently of watches.
 
 The rendition stage requires current consent for that profile configuration.
@@ -560,9 +560,7 @@ Unchanged rescans add no work.
 You can also let a routed profile embed published text, including ASR
 transcripts. Run `docbank processing plan <path-or-id> --profile <name>` to
 review the embedding providers and the watch scope. Use the displayed watch
-embedding fingerprint to opt in.
-
-Not in the latest release yet.
+embedding fingerprint to opt in:
 
 ```bash
 docbank processing consent-watch-embeddings <path-or-id> --profile <name> \
@@ -597,7 +595,9 @@ Watchers run as jobs named `watch:<name>`. `docbank watch list` and
 destination, tags, capture mode (`settled` or `prompt`), settle window, minimum
 source age, scan interval, and exclusion policy. JSON output reports
 `capture_on_change` as a boolean. `docbank watch list` shows a waiting watcher
-as `idle` and an ingesting watcher as `running`. `EXCLUDES` counts both literal
+as `idle` and an ingesting watcher as `running`. While a watcher waits to read
+its folder, it shows `checking`. If access is refused, the failure explains how
+to allow access and restart Docbank. `EXCLUDES` counts both literal
 and glob rules, including the default patterns unless `default_excludes = false`.
 When an agent needs the separate `exclude` and `exclude_patterns` lists, pass
 `--json`. `docbank jobs` and `GET /api/v1/jobs` remain the all-task view. A
@@ -2150,7 +2150,7 @@ results. Name and folder matches count as results. Errors, refreshes, saved
 searches, hidden photo searches, bare API calls, and embedded library calls
 create no record.
 
-Not in the latest release yet: manage and export retained receipts with
+Manage and export retained receipts with
 `docbank miss-log list`, `label <id>`, `export <file>`, `delete <id>`, and
 `purge`. Management requires the master API credential and stays available when
 recording is disabled. Browser sessions can only submit misses, and MCP has no

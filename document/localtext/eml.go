@@ -13,10 +13,10 @@ import (
 	"net/mail"
 	"net/textproto"
 	"strings"
-	"time"
 
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/document/internal/providerutil"
+	"go.kenn.io/docbank/internal/recordtime"
 	"golang.org/x/net/html/charset"
 )
 
@@ -67,7 +67,7 @@ func (r *emlRenderer) Render(ctx context.Context, upload document.AuthorizedUplo
 		return document.RenditionResult{}, emlProvider.Classified(document.RenditionErrorPolicyRejected,
 			"email exceeds the byte limit", nil)
 	}
-	started := time.Now().UTC()
+	started := recordtime.Now().UTC()
 	data, err := providerutil.ReadAuthorizedUpload(ctx, upload, metadata, string(emlProvider))
 	if err != nil {
 		return document.RenditionResult{}, err
@@ -92,7 +92,7 @@ func (r *emlRenderer) Render(ctx context.Context, upload document.AuthorizedUplo
 	}
 	receipt, err := providerutil.NewReceipt(emlProvider, providerutil.Receipt{
 		Descriptor: r.descriptor, Authorization: authorization, SourceSHA256: metadata.SHA256,
-		OperationID: "eml-" + authorization.RenditionRequestFingerprint, StartedAt: started, CompletedAt: time.Now().UTC(),
+		OperationID: "eml-" + authorization.RenditionRequestFingerprint, StartedAt: started, CompletedAt: recordtime.Now().UTC(),
 		Usage: document.RenditionUsage{Requests: 1, InputBytes: int64(len(data)),
 			OutputBytes: int64(len(text)), Units: max(1, providerutil.VirtualUnits(text))},
 	})
