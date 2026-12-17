@@ -109,8 +109,8 @@ func TestFuseReciprocalRankKeepsSectionsApart(t *testing.T) {
 
 func TestSearcherRejectsAnUnknownGranularity(t *testing.T) {
 	t.Parallel()
-	searcher, _, _, _ := retrievalSearcherFixture(t, true, 1)
-	_, err := searcher.Search(t.Context(), Query{Text: "query", Mode: ModeLexical, Granularity: "paragraph"})
+	searcher, _, _, descriptor := retrievalSearcherFixture(t, true, 1)
+	_, err := searcher.Search(t.Context(), Query{Text: "query", Mode: ModeLexical, Granularity: "paragraph", Authorization: retrievalAuthorization(descriptor)})
 	require.ErrorIs(t, err, ErrInvalidSearchRequest)
 	require.NoError(t, ValidateGranularity(""))
 	require.NoError(t, ValidateGranularity(GranularitySection))
@@ -289,4 +289,205 @@ func TestSearcherRevalidationDoesNotReviveAStaleSiblingSection(t *testing.T) {
 	report, err = searcher.Search(t.Context(), query)
 	require.NoError(t, err)
 	assert.Empty(t, report.Results)
+}
+
+// sectionedChunkFixture is one evidence unit of three top-level sections holding
+// twenty chunks each, as the stored rendition and the embedding generation of a
+// real build describe it. Chunk n of section k lies inside section k.
+type sectionedChunkFixture struct {
+	artifacts store.SearchMediaEvidence
+	chunks    []store.SemanticSearchCandidate
+	inputs    map[string]mediaEvidenceInput
+	units     []store.RenditionUnitRecord
+	anchors   []string
+}
+
+func newSectionedChunkFixture(t *testing.T, template store.SemanticSearchCandidate, sections, perSection int) sectionedChunkFixture {
+	t.Helper()
+	var text strings.Builder
+	type span struct{ start, end int }
+	spans := make([][]span, sections)
+	runes := 0
+	write := func(piece string) (int, int) {
+		start := runes
+		text.WriteString(piece)
+		runes += len([]rune(piece))
+		return start, runes
+	}
+	for section := range sections {
+		write("# Section " + strconv.Itoa(section) + "\n\n")
+		for chunk := range perSection {
+			start, end := write("chunk " + strconv.Itoa(section) + "-" + strconv.Itoa(chunk) + " words\n\n")
+			spans[section] = append(spans[section], span{start, end})
+		}
+	}
+	units, evidence := builtUnits(t, text.String())
+	require.Len(t, units, sections)
+	fixture := sectionedChunkFixture{inputs: map[string]mediaEvidenceInput{}, units: units,
+		artifacts: store.SearchMediaEvidence{BuildID: "build", GenerationBlobHash: "generation", GenerationEncodedSize: 100,
+			GenerationChecksum: "checksum", EvidenceFingerprint: "evidence", EvidenceEncodedSize: 100, InputCount: sections * perSection}}
+	for section := range sections {
+		fixture.anchors = append(fixture.anchors, units[section].Locator.AnchorID)
+		for chunk, place := range spans[section] {
+			id := "c" + strconv.Itoa(section) + "-" + strconv.Itoa(chunk)
+			candidate := template
+			candidate.NodeID, candidate.ContentVersionID, candidate.Path = 8, "version-8", "/guide.md"
+			candidate.InputKind, candidate.InputID, candidate.MediaEvidence = document.EmbeddingInputRenditionChunk, id, fixture.artifacts
+			// Best first: every chunk of section 0, then of section 1, then of section 2.
+			candidate.Score = 1 - float64(len(fixture.chunks))/1000
+			fixture.chunks = append(fixture.chunks, candidate)
+			fixture.inputs[id] = mediaEvidenceInput{excerpt: id, evidenceUnitID: evidence[0].ID, rawText: evidence[0].Text,
+				runeStart: place.start, runeEnd: place.end}
+		}
+	}
+	return fixture
+}
+
+// pages splits the chunks into resolution pages of size, every page but the
+// last reporting that more neighbors remain, as the store does at its limit.
+// The vector fixture indexes three rows, so each page resumes one row on.
+func (fixture sectionedChunkFixture) pages(size int) []store.SemanticSearchResolution {
+	var pages []store.SemanticSearchResolution
+	for start := 0; start < len(fixture.chunks); start += size {
+		end := min(start+size, len(fixture.chunks))
+		pages = append(pages, store.SemanticSearchResolution{
+			Candidates: fixture.chunks[start:end], Truncated: end < len(fixture.chunks), NextNeighbor: 1})
+	}
+	return pages
+}
+
+func sectionedSearcher(t *testing.T, mode Mode, limit, vectorLimit int) (*Searcher, *retrievalBackendStub, sectionedChunkFixture, Query, *int) {
+	t.Helper()
+	searcher, backend, _, descriptor := retrievalSearcherFixture(t, true, 1)
+	fixture := newSectionedChunkFixture(t, backend.semantic[0], 3, 20)
+	searcher.mediaEvidence = &MediaEvidenceResolver{blobs: missingMediaBlobs{},
+		cache: map[store.SearchMediaEvidence]map[string]mediaEvidenceInput{fixture.artifacts: fixture.inputs}}
+	backend.units = fixture.units
+	backend.semantic = fixture.chunks
+	verified := new(int)
+	searcher.verifyUnitCuts = func(raw string, pieces []document.RenditionPiece) []document.UnitCut {
+		*verified++
+		return document.VerifiedUnitCuts(raw, pieces)
+	}
+	backend.lexical = nil
+	if mode == ModeHybrid {
+		backend.lexical = []store.ExplainedLexicalCandidate{sectionHit(fixture.anchors[0], 5)}
+	}
+	query := Query{Text: "query", Mode: mode, Limit: limit, VectorLimit: vectorLimit, Granularity: GranularitySection,
+		ProcessingProfileFingerprint: strings.Repeat("a", 64), BindingID: "required",
+		Authorization: retrievalAuthorization(descriptor)}
+	return searcher, backend, fixture, query, verified
+}
+
+// Reading every neighbor of a document to find all of its sections is not a
+// truncated search: nothing the query could have returned is left unread.
+func TestSearcherSemanticSectionsAreNotTruncatedByAnIntermediatePage(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []Mode{ModeSemantic, ModeHybrid} {
+		t.Run(string(mode), func(t *testing.T) {
+			t.Parallel()
+			searcher, backend, fixture, query, verified := sectionedSearcher(t, mode, 10, 50)
+			// Fifty chunks fill the first page and reach all three sections; ten remain.
+			backend.semanticPages = fixture.pages(50)
+			report, err := searcher.Search(t.Context(), query)
+			require.NoError(t, err)
+			assert.False(t, report.Truncated, "the last page exhausts the neighbors")
+			require.Empty(t, backend.semanticPages, "the search read every page")
+			var anchors []string
+			for _, result := range report.Results {
+				if result.SemanticRank != 0 {
+					anchors = append(anchors, result.Document.AnchorID)
+				}
+			}
+			assert.Equal(t, fixture.anchors, anchors, "all three sections come back, best chunk first")
+			assert.Equal(t, 1, *verified, "sixty chunks of one unit are proven once")
+		})
+	}
+}
+
+func TestSearcherSemanticSectionsStayTruncatedWhenTheLimitCutsThemOff(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []Mode{ModeSemantic, ModeHybrid} {
+		t.Run(string(mode), func(t *testing.T) {
+			t.Parallel()
+			// A vector limit of two returns two of the three sections.
+			searcher, backend, fixture, query, _ := sectionedSearcher(t, mode, 10, 2)
+			backend.semanticPages = fixture.pages(50)
+			report, err := searcher.Search(t.Context(), query)
+			require.NoError(t, err)
+			assert.True(t, report.Truncated, "a third section was left unread")
+
+			// The neighbors run out one section short of the limit: complete.
+			searcher, backend, fixture, query, _ = sectionedSearcher(t, mode, 10, 4)
+			backend.semanticPages = fixture.pages(50)
+			report, err = searcher.Search(t.Context(), query)
+			require.NoError(t, err)
+			assert.False(t, report.Truncated)
+
+			// The final page still reports more neighbors than the limit allows.
+			searcher, backend, fixture, query, _ = sectionedSearcher(t, mode, 10, 3)
+			pages := fixture.pages(30)[:2]
+			pages[1].Truncated = true
+			backend.semanticPages = pages
+			report, err = searcher.Search(t.Context(), query)
+			require.NoError(t, err)
+			assert.True(t, report.Truncated, "the lane stopped at its limit with neighbors left")
+		})
+	}
+}
+
+// A damaged artifact still marks the search truncated, on any page.
+func TestSearcherSemanticSectionsStayTruncatedWhenAnArtifactIsDamaged(t *testing.T) {
+	t.Parallel()
+	searcher, backend, fixture, query, _ := sectionedSearcher(t, ModeSemantic, 10, 50)
+	damaged := fixture.chunks[0]
+	damaged.InputID = "missing"
+	pages := fixture.pages(50)
+	pages[0].Candidates = append([]store.SemanticSearchCandidate{damaged}, pages[0].Candidates[1:]...)
+	backend.semanticPages = pages
+	report, err := searcher.Search(t.Context(), query)
+	require.NoError(t, err)
+	assert.True(t, report.Truncated)
+}
+
+// Each chunk of a unit reads the same stored pieces, so a search proves them
+// once. A unit whose pieces cannot be proven stays unplaced for every chunk.
+func TestSearcherSemanticSectionsProveEachUnitOnceAndStayFailClosed(t *testing.T) {
+	t.Parallel()
+	searcher, backend, fixture, query, verified := sectionedSearcher(t, ModeSemantic, 10, 50)
+	backend.units = append([]store.RenditionUnitRecord(nil), fixture.units...)
+	backend.units[1].Checksum = strings.Repeat("0", 64) // a stored piece the raw text does not reproduce
+	backend.semanticPages = fixture.pages(50)
+	report, err := searcher.Search(t.Context(), query)
+	require.NoError(t, err)
+	assert.Equal(t, 1, *verified)
+	require.Len(t, report.Results, 1, "unplaced chunks of one document share one section-less result")
+	assert.Nil(t, report.Results[0].Locator)
+}
+
+// BenchmarkLocateChunks measures placing the 60 chunks of one sectioned unit:
+// "per chunk" proves the stored pieces for every chunk, as a search did before,
+// "per unit" proves them once and shares the result.
+func BenchmarkLocateChunks(b *testing.B) {
+	fixture := newSectionedChunkFixture(&testing.T{}, store.SemanticSearchCandidate{}, 3, 20)
+	b.Run("per chunk", func(b *testing.B) {
+		for range b.N {
+			for _, input := range fixture.inputs {
+				_ = input.locate(fixture.units)
+			}
+		}
+	})
+	b.Run("per unit", func(b *testing.B) {
+		for range b.N {
+			placements := map[string]*unitPlacement{}
+			for _, input := range fixture.inputs {
+				placement := placements[input.evidenceUnitID]
+				if placement == nil {
+					placement = newUnitPlacement(input.evidenceUnitID, input.rawText, fixture.units, document.VerifiedUnitCuts)
+					placements[input.evidenceUnitID] = placement
+				}
+				_ = placement.locate(input.runeStart, input.runeEnd)
+			}
+		}
+	})
 }

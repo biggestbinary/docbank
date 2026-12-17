@@ -7,6 +7,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,12 +23,14 @@ import (
 //
 //	go test -tags "fts5 docbank_eval" ./internal/store -run TestSectionSearchLatency -v
 func TestSectionSearchLatency(t *testing.T) {
+	t.Parallel()
 	backends := map[string]func(*testing.T) *Store{"sqlite": newTestStore}
 	if os.Getenv("DOCBANK_TEST_POSTGRES_DSN") != "" {
 		backends["postgres"] = newPostgresQueryStore
 	}
 	for name, open := range backends {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			s := open(t)
 			words := seedLatencyCorpus(t, s)
 			for _, granularity := range []string{"document", "section"} {
@@ -73,33 +76,33 @@ func seedLatencyCorpus(t *testing.T, s *Store) []string {
 		node, err := s.CreateFile(t.Context(), s.RootID(), fmt.Sprintf("doc-%02d.md", doc), sourceHash, 100, "text/markdown")
 		require.NoError(t, err)
 
-		real := catalogRenditionBuild(s, realProfile)
-		real.ID, real.SourceSHA256 = seed("b", 0), sourceHash
-		real.Units, real.LexicalSegments = nil, nil
-		legacyText := ""
+		sectioned := catalogRenditionBuild(s, realProfile)
+		sectioned.ID, sectioned.SourceSHA256 = seed("b", 0), sourceHash
+		sectioned.Units, sectioned.LexicalSegments = nil, nil
+		var legacyText strings.Builder
 		for section := range 6 {
 			word := fmt.Sprintf("term%dx%d", doc, section)
 			words = append(words, word)
 			text := fmt.Sprintf("## Part %d\nthe filler reading covers %s and the filler notes", section, word)
-			legacyText += text + "\n"
+			legacyText.WriteString(text + "\n")
 			unitID := "rendition_unit_" + seed("c", section)
-			real.Units = append(real.Units, RenditionUnitRecord{ID: unitID, EvidenceUnitID: "unit_" + seed("d", section), Order: section,
+			sectioned.Units = append(sectioned.Units, RenditionUnitRecord{ID: unitID, EvidenceUnitID: "unit_" + seed("d", section), Order: section,
 				Checksum: seed("e", section), HeadingPath: []string{"Ledger", fmt.Sprintf("Part %d", section)},
 				Locator: document.EvidenceLocatorV1{Kind: document.EvidenceLocatorSection, IndexOrigin: document.EvidenceIndexOriginNone,
 					AnchorID: fmt.Sprintf("ledger/part-%d", section), ContentSHA256: testSHA256([]byte(text)),
 					LineStart: 3*section + 1, LineEnd: 3*section + 2, RuneStart: 100 * section, RuneEnd: 100*section + len(text)}})
-			real.LexicalSegments = append(real.LexicalSegments, RenditionLexicalSegmentRecord{ID: "lexical_segment_" + seed("f", section),
+			sectioned.LexicalSegments = append(sectioned.LexicalSegments, RenditionLexicalSegmentRecord{ID: "lexical_segment_" + seed("f", section),
 				UnitID: unitID, Order: section, CharEnd: len([]rune(text)), Checksum: testSHA256([]byte(text)), Text: text})
 		}
-		real.LexicalSegments[0].CharStart = 0
-		require.NoError(t, s.StageRenditionBuild(t.Context(), real))
+		sectioned.LexicalSegments[0].CharStart = 0
+		require.NoError(t, s.StageRenditionBuild(t.Context(), sectioned))
 
-		legacy := legacyShadowBuild(t, s, legacyProfile, legacyText)
+		legacy := legacyShadowBuild(t, s, legacyProfile, legacyText.String())
 		legacy.ID, legacy.SourceSHA256 = seed("1", 0), sourceHash
 		require.NoError(t, s.StageRenditionBuild(t.Context(), legacy))
 
 		for index, attachment := range []RenditionAttachmentRecord{
-			{ID: seed("2", 0), BuildID: real.ID, Profile: realProfile},
+			{ID: seed("2", 0), BuildID: sectioned.ID, Profile: realProfile},
 			{ID: seed("3", 0), BuildID: legacy.ID, Profile: legacyProfile},
 		} {
 			attachment.VaultID, attachment.ContentVersionID, attachment.AttachedAt = s.VaultID(), node.CurrentVersionID, embeddingCatalogTime

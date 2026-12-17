@@ -135,14 +135,22 @@ func unitCuts(text string) []UnitCut {
 	if len(cuts) == 0 {
 		return []UnitCut{{RuneStart: 0, RuneEnd: utf8.RuneCountInString(text)}}
 	}
+	// Cuts ascend, so each rune boundary is counted from the previous one
+	// instead of from the start of the text.
 	result := make([]UnitCut, len(cuts))
+	offset, runes := 0, 0
+	advance := func(to int) int {
+		runes += utf8.RuneCountInString(text[offset:to])
+		offset = to
+		return runes
+	}
 	for i, cut := range cuts {
 		end := len(text)
 		if i+1 < len(cuts) {
 			end = cuts[i+1].start
 		}
-		result[i] = UnitCut{RuneStart: utf8.RuneCountInString(text[:cut.start]),
-			RuneEnd: utf8.RuneCountInString(text[:end])}
+		result[i].RuneStart = advance(cut.start)
+		result[i].RuneEnd = advance(end)
 	}
 	return result
 }

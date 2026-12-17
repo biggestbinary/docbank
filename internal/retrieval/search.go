@@ -73,6 +73,9 @@ type Searcher struct {
 	expansion     ExpansionConfig
 	reranking     RerankingConfig
 	mediaEvidence *MediaEvidenceResolver
+	// verifyUnitCuts proves a unit's stored pieces against its raw text; a test
+	// replaces it to count the proofs one search pays for.
+	verifyUnitCuts func(string, []document.RenditionPiece) []document.UnitCut
 }
 
 func NewSearcher(config SearcherConfig) (*Searcher, error) {
@@ -94,7 +97,7 @@ func NewSearcher(config SearcherConfig) (*Searcher, error) {
 	if config.Clock == nil {
 		config.Clock = time.Now
 	}
-	return &Searcher{backend: config.Backend, encoders: config.Encoders, owner: config.Owner,
+	return &Searcher{verifyUnitCuts: document.VerifiedUnitCuts, backend: config.Backend, encoders: config.Encoders, owner: config.Owner,
 		leaseDuration: config.LeaseDuration, clock: config.Clock, expansion: config.Expansion,
 		reranking: config.Reranking, mediaEvidence: config.MediaEvidence}, nil
 }
@@ -536,7 +539,8 @@ func (searcher *Searcher) semantic(ctx context.Context, query Query) (_ []Candid
 		anchor string
 	}
 	seenSections := make(map[sectionChunk]struct{})
-	units := make(map[string][]store.RenditionUnitRecord)
+	placements := &chunkPlacements{builds: make(map[string][]store.RenditionUnitRecord),
+		units: make(map[placementKey]*unitPlacement)}
 	pageLimit := query.VectorLimit
 	for {
 		seenBefore := len(seen) + len(seenSections)
@@ -555,7 +559,6 @@ func (searcher *Searcher) semantic(ctx context.Context, query Query) (_ []Candid
 		if resolution.SourceManifestChecksum != stored.SourceManifestChecksum {
 			return nil, coverage, false, store.ErrVectorIndexSourceStale
 		}
-		truncated = truncated || resolution.Truncated
 		for _, item := range resolution.Candidates {
 			if len(candidates) == query.VectorLimit {
 				truncated = true
@@ -587,7 +590,7 @@ func (searcher *Searcher) semantic(ctx context.Context, query Query) (_ []Candid
 				}
 				item.Excerpt = input.excerpt
 				reference.TimeSpan = input.span
-				locator, err = searcher.locateChunk(ctx, units, item.MediaEvidence.BuildID, input)
+				locator, err = searcher.locateChunk(ctx, placements, item.MediaEvidence, input)
 				if err != nil {
 					return nil, coverage, false, err
 				}
@@ -612,7 +615,14 @@ func (searcher *Searcher) semantic(ctx context.Context, query Query) (_ []Candid
 				Excerpt: item.Excerpt, Evidence: []EvidenceReference{reference}, photoBlobHash: photoFusionBlob(query.Scope, item.BlobHash),
 				Locator: locator})
 		}
-		if len(candidates) == query.VectorLimit || !resolution.Truncated {
+		// A page that stopped early only matters when the search stops there too:
+		// a later page that exhausts the neighbors leaves nothing unread, however
+		// many chunks it took to reach the last section.
+		if len(candidates) == query.VectorLimit {
+			truncated = truncated || resolution.Truncated
+			break
+		}
+		if !resolution.Truncated {
 			break
 		}
 		if resolution.NextNeighbor < 0 || resolution.NextNeighbor >= len(neighbors) ||
@@ -625,28 +635,45 @@ func (searcher *Searcher) semantic(ctx context.Context, query Query) (_ []Candid
 	return candidates, coverage, truncated, nil
 }
 
-// locateChunk resolves the section of one chunk, reading each build's rendition
-// units once per search. A build whose units cannot be read leaves the chunk
-// without a section; it never fails the search.
-func (searcher *Searcher) locateChunk(ctx context.Context, cache map[string][]store.RenditionUnitRecord,
-	buildID string, input mediaEvidenceInput,
+// chunkPlacements is what one semantic search has learned about renditions: the
+// stored units of each build, read once, and the proven placement of each
+// evidence unit, computed once however many of its chunks are hits.
+type chunkPlacements struct {
+	builds map[string][]store.RenditionUnitRecord
+	units  map[placementKey]*unitPlacement
+}
+
+type placementKey struct {
+	evidence, build, unit string
+}
+
+// locateChunk resolves the section of one chunk. A build whose units cannot be
+// read leaves the chunk without a section; it never fails the search.
+func (searcher *Searcher) locateChunk(ctx context.Context, cache *chunkPlacements,
+	artifacts store.SearchMediaEvidence, input mediaEvidenceInput,
 ) (*Locator, error) {
 	backend, ok := searcher.backend.(RenditionUnitBackend)
-	if !ok || buildID == "" {
+	if !ok || artifacts.BuildID == "" {
 		return nil, nil //nolint:nilnil // Absence is the truthful result without a unit reader.
 	}
-	units, cached := cache[buildID]
+	key := placementKey{evidence: artifacts.EvidenceFingerprint, build: artifacts.BuildID, unit: input.evidenceUnitID}
+	placement, cached := cache.units[key]
 	if !cached {
-		var err error
-		if units, err = backend.RenditionUnits(ctx, buildID); err != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
+		units, read := cache.builds[artifacts.BuildID]
+		if !read {
+			var err error
+			if units, err = backend.RenditionUnits(ctx, artifacts.BuildID); err != nil {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				units = nil
 			}
-			units = nil
+			cache.builds[artifacts.BuildID] = units
 		}
-		cache[buildID] = units
+		placement = newUnitPlacement(input.evidenceUnitID, input.rawText, units, searcher.verifyUnitCuts)
+		cache.units[key] = placement
 	}
-	return input.locate(units), nil
+	return placement.locate(input.runeStart, input.runeEnd), nil
 }
 
 func normalizeQuery(query Query) (Query, error) {

@@ -1,6 +1,8 @@
 package document
 
 import (
+	"bytes"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -268,7 +270,7 @@ func TestSectionLocatorsSkipUnitsThatSpanSiblingSections(t *testing.T) {
 		{Text: "# A\n\none\n\n# B\n\ntwo", Locator: EvidenceLocatorV1{Kind: EvidenceLocatorSection}},
 		{Text: "# B\n\ntwo", Locator: EvidenceLocatorV1{Kind: EvidenceLocatorSection}},
 	}
-	annotateSectionLocators(units, []int{0, strings.Index(string(markdown), "# B")}, markdown)
+	annotateSectionLocators(units, []int{0, bytes.Index(markdown, []byte("# B"))}, markdown)
 	assert.Empty(t, units[0].Locator.AnchorID, "one section cannot stand for a unit that holds two")
 	assert.Equal(t, "b", units[1].Locator.AnchorID)
 }
@@ -381,4 +383,35 @@ func TestPieceOfChunkNamesNoPieceForAnEvenStraddle(t *testing.T) {
 	assert.Equal(t, -1, PieceOfChunk(cuts, 5, 15), "an even straddle names no piece")
 	assert.Equal(t, -1, PieceOfChunk(cuts, 30, 40))
 	assert.Equal(t, -1, PieceOfChunk(cuts, 3, 3))
+}
+
+// Rune offsets count characters, not bytes, however many multibyte characters
+// precede a heading.
+func TestUnitCutsCountRunesAcrossMultibyteText(t *testing.T) {
+	t.Parallel()
+	const text = "intro é界🙂\n\n# One é\n\nbody 界\n\n# Two 🙂\n\nend\n"
+	cuts := unitCuts(text)
+	require.Len(t, cuts, 3)
+	runes := []rune(text)
+	for i, cut := range cuts {
+		wantStart := len([]rune(text[:strings.Index(text, []string{"intro", "# One", "# Two"}[i])]))
+		assert.Equal(t, wantStart, cut.RuneStart, "piece %d starts", i)
+		wantEnd := len(runes)
+		if i+1 < len(cuts) {
+			wantEnd = cuts[i+1].RuneStart
+		}
+		assert.Equal(t, wantEnd, cut.RuneEnd, "piece %d ends where the next begins", i)
+	}
+}
+
+func BenchmarkUnitCutsManySections(b *testing.B) {
+	var text strings.Builder
+	for section := range 400 {
+		text.WriteString("# Section " + strconv.Itoa(section) + " é\n\n" + strings.Repeat("body 界 words ", 40) + "\n\n")
+	}
+	raw := text.String()
+	b.ResetTimer()
+	for range b.N {
+		_ = unitCuts(raw)
+	}
 }

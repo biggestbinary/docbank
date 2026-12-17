@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -111,10 +112,10 @@ func TestRenditionCatalogAcceptsSectionLocators(t *testing.T) {
 	}
 }
 
-// legacyShadowFixture publishes one version with a real sectioned rendition and,
+// legacyShadowFixture publishes one version with a sectioned rendition and,
 // under a second profile, the unsectioned plain-text build the legacy migration
 // leaves behind. Both hold the query word.
-func legacyShadowFixture(t *testing.T, s *Store, withReal bool) (versions []string, real RenditionBuildRecord) {
+func legacyShadowFixture(t *testing.T, s *Store, withReal bool) (versions []string, sectioned RenditionBuildRecord) {
 	t.Helper()
 	versions = seedRenditionCatalogVersions(t, s)
 	realProfile := catalogProcessingProfile(t, false)
@@ -128,15 +129,15 @@ func legacyShadowFixture(t *testing.T, s *Store, withReal bool) (versions []stri
 	if !withReal {
 		return versions, RenditionBuildRecord{}
 	}
-	real = sectionSearchBuild(s, realProfile)
-	require.NoError(t, s.StageRenditionBuild(t.Context(), real))
+	sectioned = sectionSearchBuild(s, realProfile)
+	require.NoError(t, s.StageRenditionBuild(t.Context(), sectioned))
 	generation, err := s.StageLexicalGeneration(t.Context(), fakeHash("d3"))
 	require.NoError(t, err)
 	require.NoError(t, s.PublishRenditionAndLexicalHeads(t.Context(), RenditionAttachmentRecord{ID: catalogAttachmentFirst,
-		VaultID: s.VaultID(), ContentVersionID: versions[0], BuildID: real.ID, Profile: realProfile, AttachedAt: embeddingCatalogTime},
+		VaultID: s.VaultID(), ContentVersionID: versions[0], BuildID: sectioned.ID, Profile: realProfile, AttachedAt: embeddingCatalogTime},
 		RenditionHeadRecord{ContentVersionID: versions[0], ProcessingProfileFingerprint: realProfile.Fingerprint,
 			AttachmentID: catalogAttachmentFirst, PublishedAt: embeddingCatalogTime}, generation.ID))
-	return versions, real
+	return versions, sectioned
 }
 
 func checkSectionSearchSuppressesLegacyShadow(t *testing.T, open func(*testing.T) *Store) {
@@ -147,7 +148,7 @@ func checkSectionSearchSuppressesLegacyShadow(t *testing.T, open func(*testing.T
 	for _, contentFirst := range []bool{false, true} {
 		hits, _, err := s.SearchExplainedLexicalCandidates(t.Context(), "mercury", 10, SearchOptions{PerSection: true}, contentFirst)
 		require.NoError(t, err)
-		require.Len(t, hits, 2, "only the two real sections match; the legacy plain-text build is a shadow of them")
+		require.Len(t, hits, 2, "only the two sections of the rendition match; the legacy plain-text build is a shadow of them")
 		for _, hit := range hits {
 			require.NotEmpty(t, hit.Locator.AnchorID, "every section result names its section")
 			require.NotEqual(t, "legacy:0", hit.SegmentID)
@@ -166,7 +167,7 @@ func checkSectionSearchKeepsLegacyFallback(t *testing.T, open func(*testing.T) *
 	_, _ = legacyShadowFixture(t, s, false)
 	hits, _, err := s.SearchExplainedLexicalCandidates(t.Context(), "mercury", 10, SearchOptions{PerSection: true}, true)
 	require.NoError(t, err)
-	require.Len(t, hits, 1, "a version with no real rendition keeps its plain-text hit as the fallback")
+	require.Len(t, hits, 1, "a version with no sectioned rendition keeps its plain-text hit as the fallback")
 	require.Empty(t, hits[0].Locator.AnchorID)
 }
 
@@ -196,7 +197,7 @@ func legacyShadowBuild(t *testing.T, s *Store, profile ProcessingProfileRecord, 
 	t.Helper()
 	build := lexicalSearchBuild(s, profile, fakeHash("1e"), text)
 	policy := legacyPlainTextCapturedPolicy
-	build.CapturedArtifactPolicy = append(policy[:0:0], policy...)
+	build.CapturedArtifactPolicy = slices.Clone(policy)
 	build.CapturedArtifactPolicyFingerprint = testSHA256(policy)
 	build.ProviderOperationID = legacyPlainTextProvider
 	build.Artifacts, build.DeclaredArtifactCount = nil, 0
