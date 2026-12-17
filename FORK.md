@@ -164,7 +164,8 @@ Authoritative chronological ledger of every change on `biggestbinary/docbank` re
 | #30 (`47fc3f8a`) | upstream-sync | Merge `kenn-io/docbank:main` (`b114747e`, `v0.21.0`, SQLite schema `v51`); renumber fork PG migration `000008` → `000009_ingest_source_lookup` with v51 schema contract. | Stay current with upstream `v0.21.0` / Kit stores and resolve PostgreSQL migration `000008` collision (`vector_store_index`). | sync |
 | #31 (`76660db6`) | refactor | `document/{mhtml,pdftext,renderpdf,localtext,media}`, `document/internal/{mhtmlparse,cssrefs}`, `internal/processing`, `internal/store`, `cmd/docbank`: extract `RenditionSourceLimiter`, `mhtmlparse` MIME helpers, `htmlMarkdownCursor`, `earlierLocalTextBuilder`, and single-purpose helpers across 21 fork-touched files. | Eliminate duplicate MIME/limit/config code, long methods, and mutable closure state in fork-owned code prior to cherry-picking upstream series. | upstream (folds into 1, 2a, 2b, 3) |
 | #32 (`9d8b2d4b`) | stability | `.gitattributes`, `.github/workflows/render-pdf*.yml`, `scripts/render-pdf-owner-proof.sh`, `frontend/src/uploadMediaType.*`, fork Go/eval lint & Windows path fixes: clear all 66 `golangci-lint` findings, fix MHTML media-type test, pin LF on golden files, and build `render-pdf` image in CI without touching upstream registry. | — (stability / CI hardening) | upstream (lint/test fixes) + fork-only (CI/eval) |
-| #33 (`pending`) | docs | `FORK.md`: replace prose patch table with strict changelog (`#1`–`#33`), update schema version to `51`, and require `Why` on all non-perf/non-stability entries. | Maintain a strict, low-noise audit trail of fork changes and rationale for future `kenn-io/docbank` cherry-picks. | fork-only |
+| #33 (`d7c29ff0`) | docs | `FORK.md`: replace prose patch table with strict changelog (`#1`–`#33`), update schema version to `51`, and require `Why` on all non-perf/non-stability entries. | Maintain a strict, low-noise audit trail of fork changes and rationale for future `kenn-io/docbank` cherry-picks. | fork-only |
+| #34 (this PR) | docs | `FORK.md`: describe landed changes (#30 to #33) separately from the candidate series; point at `upstream-candidate-r2/*` rebuilt on `b114747e`; record series validation, protocol `144`/`145` split and owner-review checklist (kata `8vam`). | Keep the cherry-pick plan current after the upstream sync and resolve the series 3/4 protocol collision. | fork-only |
 
 Fork-only paths, excluded from every series: `FORK.md`, `scripts/fork-evals/`,
 the `eval` target in `Makefile`, the `docbank_eval` lines in `.golangci.yml`
@@ -173,24 +174,57 @@ and the "Fork evals" section (plus its two cross-references) in
 
 ## Curated series
 
-Snapshot branches built on `upstream/main` (`33151ac2`, 2026-12-16) and kept as
-`upstream-candidate/*` in this fork; later fork merges (`#30` upstream `v0.21.0`
-sync, `#31` fork refactoring cleanup, `#32` lint/Windows/CI fixes) live on `main`
-and will be folded in when cherry-picking onto `kenn-io/docbank:main`. Per-PR
-cherry-picks do not apply on their own, so each series is built in dependency
-order and carries only the commits it needs. None contains a fork-only path, a
-consumer product name or real data. Each is lint-clean with
-`-new-from-rev=upstream/main`, and `go test -tags fts5 ./...` fails only the
-environmental tests that also fail on `upstream/main` here (daemon, sandbox and
-trafilatura tests that need a sandbox and sockets).
+Two things are easy to confuse, so keep them apart:
 
-| Branch | Fork PRs | Commits | Size (all files / non-test Go) | Protocol | Needs |
+- **Landed on fork `main`.** Every merged entry in the [Strict changelog](#strict-changelog),
+  including #30 (merge of `upstream/main` `b114747e`, v0.21.0, storage schema 51;
+  fork `main` `47fc3f8a`) and #31 to #33. #27 and #28 are still open and are not
+  landed. #31 and #32 are fork cleanups whose code fixes are upstream-bound; #33
+  is fork-only. Nothing here has gone to `kenn-io/docbank`.
+- **Upstream candidates.** Curated, squashed series on `upstream/main`
+  (`b114747e`), the only thing a later cherry-pick would use. They contain no
+  fork-only path, consumer product name or real data.
+
+The first generation, `upstream-candidate/*` (built on `33151ac2`, 2026-12-16),
+is kept unchanged for history. The current generation is
+`upstream-candidate-r2/*`, rebuilt on `b114747e` (2026-12-17) for 8vam. Neither
+generation has been sent upstream.
+
+| Branch (`upstream-candidate-r2/`) | Fork PRs | Commits | Size (all files / non-test Go) | Protocol | Needs |
 | --- | --- | --- | --- | --- | --- |
-| `upstream-candidate/1-security-resilience` | #1, #5, #19 | 2 | 17 files +1218/-50 / 8 files +505/-48 | 143 | none |
-| `upstream-candidate/2a-office-and-web-archives` | #6, #7, #9, #11, #20 | 2 | 78 files +4279/-384 / 32 files +2236/-264 | 143 | none |
-| `upstream-candidate/3-search-provenance` | #3, #12, #16, #17, #22, #23, #24, #25 | 7 | 136 files +5351/-478 / 53 files +2004/-387 | 144 | none |
-| `upstream-candidate/2b-local-text-routing` | #8, #14, #15, #21 (plus 1 and 2a) | 9 | 252 files +12842/-1034 / 101 files +5736/-761 | 144 | 1, 2a, 3 |
-| `upstream-candidate/4-deployment-controls` | #2, #10, #26 | 1 | 25 files +948/-22 / 11 files +292/-18 | 144 | none |
+| `1-security-resilience` | #1, #5, #19 | 2 | 17 files +1218/-50 / 8 files +505/-48 | 143 | none |
+| `2a-office-and-web-archives` | #6, #7, #9, #11, #20 | 4 | 80 files +4303/-385 / 32 files +2236/-264 | 143 | none |
+| `3-search-provenance` | #3, #12, #16, #17, #22, #23, #24, #25 | 11 | 137 files +5479/-483 / 54 files +2118/-392 | 144 | none |
+| `2b-local-text-routing` | #8, #14, #15, #21 (plus 1, 2a and 3) | 23 | 255 files +12876/-1040 / 102 files +5850/-766 | 144 | 1, 2a, 3 |
+| `4-deployment-controls` | #2, #10, #26 | 2 | 25 files +948/-22 / 12 files +343/-18 | 145 | none |
+
+Protocol revisions: upstream is `143`. Series 3 takes `144` (series 2b inherits
+it) and series 4 takes `145`, so the two no longer collide and merging both gives
+`145`. Send them in the order below and re-check the number against
+`upstream/main` first; whichever series goes second must renumber if upstream has
+moved. The fork's own `148` to `150` are history and never carry over.
+
+Validation on `upstream/main` `b114747e` (2026-12-17, `CGO_ENABLED=0`, because
+this host has no SQLite headers for the cgo build):
+
+| Check | Result |
+| --- | --- |
+| `make lint-ci` | 0 issues on every series, on the merge of 2b and 4, and on `upstream/main` itself. |
+| `make test` | Every series, the 2b + 4 merge and unmodified `upstream/main` fail the same 19 tests, all of which need Unix sockets or a sandbox this host's temp path cannot provide (`bind: invalid argument`; `document/internal/providerutil/sandbox`, `document/trafilatura`, `cmd/docbank` daemon lifecycle). That is the baseline, not a series defect. |
+| `python3 docs/scripts/check_markdown_sources.py` | Passes on every series. |
+| `npm test -- src/uploadMediaType.test.ts` | Passes in series 2a and 2b. |
+
+Reproducible series defects found by this run and fixed in the r2 branches:
+series 3 and 2b failed lint on current `main` (`goconst` x6, `recvcheck`) and the
+docs check (missing `llms.txt` entry); series 2a and 2b had an unused `nolint`;
+series 2a and 2b typed `.mhtml`/`.mht` uploads wrongly in the web app; series 3
+had anchor golden files that Windows checkouts rewrite (CRLF); series 2b had a
+POSIX-only Office test path; series 3 and 4 both used protocol `144`. Windows
+runs themselves have not been done here.
+
+Land them in this order: 1, 2a, 3, 2b, then 4. Series 3 adds one SQLite index
+and one PostgreSQL migration (`000009_ingest_source_lookup`) with its schema
+contract file, which also lifts the schema contract test.
 
 How this differs from the starting classification: #8 moved from series 1 to
 2b because it needs #6's Office renderer; #19 was folded into #5; #9, #11 and
@@ -198,22 +232,28 @@ How this differs from the starting classification: #8 moved from series 1 to
 series because #22 to #24 depend on #1, #3, #14 and #16; and the
 "deployment controls" series is the redesigned #26 state, not the original #2.
 
-Land them in this order: 1, 2a, 3, 2b, then 4. Series 3 and series 4 both
-move the protocol revision from 143 to 144 (the fork's `148` to `150` are
-fork-history numbers and do not carry over) and series 2b stacks on 3, so the
-later of 3 and 4 must renumber when both are sent; verify every revision
-against `upstream/main` before sending. Series 3 adds one SQLite index and one
-PostgreSQL migration (`000009_ingest_source_lookup`) with its schema contract
-file, which also lifts the fork's schema version contract test.
-
 Dependencies found while building (for reordering): #19 needs #5; #11 needs #6,
 #7 and #9; #14 needs #3, #5, #6, #7, #11 and #12; #15 needs #14; #17 sits on
 #3 and #12; #22 needs #1, #3, #14 and #16; #23 needs #22; #24 needs #1, #14,
 #22 and #23; #10 needs #2; #8 needs #6.
 
 To rebuild a series after upstream moves, rebase the branch onto the new
-`upstream/main` (series 2b onto series 3), re-run lint with
-`--new-from-rev=upstream/main`, and update the sizes above.
+`upstream/main` (series 2b onto series 3), re-run lint, and update the sizes
+above. Kata `pw9w` (fork CI) stays separate from this ledger.
+
+## Owner review
+
+Nothing below is approved. Review is yours alone; no one else can sign it off.
+
+1. Read each series' paragraph under [Patch notes](#patch-notes). Is the problem
+   real for any docbank user, and is the risk stated fairly?
+2. Series 4 renames a config key and adds `/api/v1/restrictions`; decide whether
+   upstream should see that or only the fork.
+3. Series 2b is the largest (23 commits) and depends on 1, 2a and 3; decide
+   whether to send it at all, or split it.
+4. Confirm the paragraphs name no consumer product (a grep over the diffs found
+   none).
+5. Windows and PostgreSQL runs were not done for the series.
 
 ## Patch notes
 
