@@ -196,18 +196,29 @@ func (w *walker) part(part *multipart.Part, depth int) error {
 		w.archive.Parts = append(w.archive.Parts, leaf)
 		return nil
 	}
-	remaining := w.limits.MaxExpandedBytes - w.archive.ExpandedBytes
-	limit := min(w.limits.MaxPartBytes, remaining)
+	if err := w.readLeafBody(part, decoded, &leaf); err != nil {
+		return err
+	}
+	w.archive.ExpandedBytes += leaf.Size
+	w.archive.MaxPartBytes = max(w.archive.MaxPartBytes, leaf.Size)
+	w.archive.Parts = append(w.archive.Parts, leaf)
+	return nil
+}
+
+// readLeafBody streams one leaf part within the archive byte budgets and marks
+// malformed leaf encodings or invalid HTML UTF-8 as undecodable.
+func (w *walker) readLeafBody(part *multipart.Part, decoded io.Reader, leaf *Part) error {
+	limit := min(w.limits.MaxPartBytes, w.limits.MaxExpandedBytes-w.archive.ExpandedBytes)
+	keepBody := w.keep != nil && w.keep(leaf.MediaType)
 	var buffer bytes.Buffer
-	keepBody := w.keep != nil && w.keep(mediaType)
 	var sink io.Writer = io.Discard
 	if keepBody {
 		sink = &buffer
 	}
-	// A kept HTML part is read as text, so every bound counts what a provider reads.
 	var oddUTF16 func() bool
-	if keepBody && IsHTML(mediaType) {
-		if decoded, oddUTF16, err = htmlReader(decoded, params["charset"]); err != nil {
+	if keepBody && IsHTML(leaf.MediaType) {
+		var err error
+		if decoded, oddUTF16, err = htmlReader(decoded, leaf.Params["charset"]); err != nil {
 			leaf.Undecodable = true
 			decoded = strings.NewReader("")
 		}
@@ -220,24 +231,23 @@ func (w *walker) part(part *multipart.Part, depth int) error {
 		return ErrExpandedLimit
 	}
 	if copyErr != nil {
-		// A malformed encoding inside a leaf loses only that leaf.
 		leaf.Undecodable = true
 	}
 	if err := drain(part); err != nil {
 		return fmt.Errorf("%w: %w", ErrNotArchive, err)
 	}
-	if keepBody && IsHTML(mediaType) && !leaf.Undecodable &&
-		(!utf8.Valid(buffer.Bytes()) || bytes.IndexByte(buffer.Bytes(), 0) >= 0 || oddUTF16()) {
+	if keepBody && IsHTML(leaf.MediaType) && !leaf.Undecodable && !validHTMLUTF8(buffer.Bytes(), oddUTF16) {
 		leaf.Undecodable = true
 	}
 	leaf.Size = written
 	if keepBody && !leaf.Undecodable {
 		leaf.Body = buffer.Bytes()
 	}
-	w.archive.ExpandedBytes += written
-	w.archive.MaxPartBytes = max(w.archive.MaxPartBytes, written)
-	w.archive.Parts = append(w.archive.Parts, leaf)
 	return nil
+}
+
+func validHTMLUTF8(body []byte, oddUTF16 func() bool) bool {
+	return utf8.Valid(body) && bytes.IndexByte(body, 0) < 0 && !oddUTF16()
 }
 
 // htmlReader converts an HTML part to UTF-8 as a browser would: a byte order
@@ -249,14 +259,7 @@ func (w *walker) part(part *multipart.Part, depth int) error {
 // stream that ended mid-unit.
 func htmlReader(body io.Reader, label string) (io.Reader, func() bool, error) {
 	buffered := bufio.NewReader(body)
-	head, _ := buffered.Peek(3)
-	for bom, bomLabel := range map[string]string{"\xef\xbb\xbf": "utf-8", "\xfe\xff": "utf-16be", "\xff\xfe": "utf-16le"} {
-		if bytes.HasPrefix(head, []byte(bom)) {
-			_, _ = buffered.Discard(len(bom))
-			label = bomLabel
-			break
-		}
-	}
+	label = stripCharsetBOM(buffered, label)
 	notOdd := func() bool { return false }
 	if label == "" {
 		return buffered, notOdd, nil
@@ -271,6 +274,19 @@ func htmlReader(body io.Reader, label string) (io.Reader, func() bool, error) {
 	counted := &countingReader{reader: buffered}
 	odd := func() bool { return (name == "utf-16le" || name == "utf-16be") && counted.n%2 == 1 }
 	return transform.NewReader(counted, encoding.NewDecoder()), odd, nil
+}
+
+func stripCharsetBOM(buffered *bufio.Reader, fallback string) string {
+	head, _ := buffered.Peek(3)
+	for _, bom := range []struct {
+		prefix, label string
+	}{{"\xef\xbb\xbf", "utf-8"}, {"\xfe\xff", "utf-16be"}, {"\xff\xfe", "utf-16le"}} {
+		if bytes.HasPrefix(head, []byte(bom.prefix)) {
+			_, _ = buffered.Discard(len(bom.prefix))
+			return bom.label
+		}
+	}
+	return fallback
 }
 
 type countingReader struct {
