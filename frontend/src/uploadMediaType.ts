@@ -18,6 +18,8 @@ const textExtensions: Readonly<Record<string, string>> = {
   ".log": "text/plain",
   ".markdown": "text/markdown",
   ".md": "text/markdown",
+  ".mht": "multipart/related",
+  ".mhtml": "multipart/related",
   ".ndjson": "application/x-ndjson",
   ".py": "text/x-python",
   ".rst": "text/x-rst",

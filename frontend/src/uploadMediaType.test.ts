@@ -41,6 +41,9 @@ describe("detectMediaType", () => {
     ["notes.custom", "hello\n", "text/x-custom", "text/x-custom"],
     ["payload", '{"ok":true}', "application/json", "application/json"],
     ["mail.eml", "From: a@example.org\r\n\r\nHello.\r\n", "", "message/rfc822"],
+    ["archive.mhtml", "MIME-Version: 1.0\r\n", "", "multipart/related"],
+    ["archive.MHT", "MIME-Version: 1.0\r\n", "text/plain", "multipart/related"],
+    ["archive.mhtml", "", "", "multipart/related"],
   ])("classifies text file %s (browserType=%j) as %s", (name, content, browserType, want) => {
     expect(detectMediaType(name, encode(content), browserType)).toBe(want);
   });
