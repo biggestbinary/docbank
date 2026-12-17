@@ -23,11 +23,12 @@ type headingCut struct {
 
 // headingCuts lists the pieces a unit's Markdown is cut into at its top-level
 // headings: leading text that is not blank, then one piece per heading. It
-// returns nil when the text has no headings or too many.
-func headingCuts(text string) []headingCut {
+// returns no cuts for text without headings, and the scan's error for text with
+// too many, which a caller must not take for text without headings.
+func headingCuts(text string) ([]headingCut, error) {
 	scanned, err := ScanMarkdownHeadings([]byte(text), NewMarkdownSectionParser(), MaxTextNavigationHeadings)
 	if err != nil || len(scanned) == 0 {
-		return nil
+		return nil, err
 	}
 	var cuts []headingCut
 	// Text before the first heading belongs to the heading already open, or to
@@ -42,7 +43,7 @@ func headingCuts(text string) []headingCut {
 		}
 		cuts = append(cuts, headingCut{start: start, heading: &scanned[i]})
 	}
-	return cuts
+	return cuts, nil
 }
 
 // split cuts sanitized unit Markdown at its top-level headings so each piece
@@ -53,8 +54,8 @@ func headingCuts(text string) []headingCut {
 // open headings unchanged, when the unit has no headings or when its pieces
 // would not fit in room units; nothing is entered until the pieces fit.
 func (c *headingContext) split(text string, room int) []renditionSection {
-	cuts := headingCuts(text)
-	if len(cuts) == 0 || len(cuts) > room {
+	cuts, err := headingCuts(text)
+	if err != nil || len(cuts) == 0 || len(cuts) > room {
 		return nil
 	}
 	sections := make([]renditionSection, len(cuts))

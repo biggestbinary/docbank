@@ -127,7 +127,13 @@ func newUnitPlacement(evidenceUnitID, rawText string, units []store.RenditionUni
 			placement.pieces = append(placement.pieces, unit)
 		}
 	}
-	if len(placement.pieces) == 0 {
+	// Without an anchor on any stored piece there is nothing to name, so the raw
+	// text need not be parsed to prove which piece holds a chunk.
+	anchored := false
+	for _, piece := range placement.pieces {
+		anchored = anchored || piece.Locator.AnchorID != ""
+	}
+	if !anchored {
 		return placement
 	}
 	stored := make([]document.RenditionPiece, len(placement.pieces))
@@ -142,7 +148,7 @@ func newUnitPlacement(evidenceUnitID, rawText string, units []store.RenditionUni
 // locate names the heading section holding the chunk's rune range, or nil when
 // no stored piece provably holds most of it.
 func (placement *unitPlacement) locate(runeStart, runeEnd int) *Locator {
-	if len(placement.pieces) == 0 || placement.cuts == nil {
+	if placement.cuts == nil {
 		return nil
 	}
 	index := document.PieceOfChunk(placement.cuts, runeStart, runeEnd)

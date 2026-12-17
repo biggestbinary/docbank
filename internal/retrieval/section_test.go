@@ -570,3 +570,21 @@ func BenchmarkLocateChunks(b *testing.B) {
 		}
 	})
 }
+
+// A unit whose stored pieces carry no section anchor (text outside every
+// heading, or a rendition built before locators) has nothing to name, so no
+// chunk of it costs a parse of the raw text.
+func TestSearcherSemanticSectionsSkipVerifyingUnitsWithoutAnchors(t *testing.T) {
+	t.Parallel()
+	searcher, backend, fixture, query, verified := sectionedSearcher(t, ModeSemantic, 10, 50)
+	backend.units = append([]store.RenditionUnitRecord(nil), fixture.units...)
+	for i := range backend.units {
+		backend.units[i].Locator.AnchorID = ""
+	}
+	backend.semanticPages = fixture.pages(50)
+	report, err := searcher.Search(t.Context(), query)
+	require.NoError(t, err)
+	assert.Zero(t, *verified, "no stored piece has an anchor to name")
+	require.Len(t, report.Results, 1)
+	assert.Nil(t, report.Results[0].Locator)
+}

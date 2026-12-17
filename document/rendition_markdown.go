@@ -20,27 +20,79 @@ import (
 // sanitizeRenditionMarkdown applies the normalizer's frozen text rules plus
 // removes the body of active HTML elements from a durable rendition.
 func sanitizeRenditionMarkdown(markdown string, maxLinkChars, maxSourceBytes, maxRunes int) (string, bool, bool, error) {
+	text, sourceTruncated, renditionTruncated, _, err := sanitizeRenditionMarkdownProved(markdown, maxLinkChars, maxSourceBytes, maxRunes)
+	return text, sourceTruncated, renditionTruncated, err
+}
+
+// renditionHeadingProof says where each heading of a sanitized rendition came
+// from, so a caller can prove which raw text a rendered section holds.
+type renditionHeadingProof struct {
+	// source holds the first source line and level of every top-level Markdown
+	// heading of the input, in document order.
+	source []renditionSourceHeading
+	// rendered lists every top-level heading block of the rendition in order:
+	// the source heading it came from, or -1 when raw HTML or a promoted
+	// blockquote or list line made it, and its level.
+	rendered []renditionRenderedHeading
+}
+
+type renditionSourceHeading struct {
+	offset, level int
+}
+
+type renditionRenderedHeading struct {
+	source, level int
+}
+
+// aligned reports whether the rendition's headings are exactly the Markdown
+// headings of its input, each rendered once and in order. A heading the
+// sanitizer dropped, or one it made out of other text, breaks the match.
+func (proof renditionHeadingProof) aligned() bool {
+	if len(proof.rendered) != len(proof.source) {
+		return false
+	}
+	for i, heading := range proof.rendered {
+		if heading.source != proof.source[i].offset || heading.level != proof.source[i].level {
+			return false
+		}
+	}
+	return true
+}
+
+// sanitizeRenditionMarkdownProved is sanitizeRenditionMarkdown that also reports
+// the origin of every heading it rendered. The origin comes from the same parse
+// that produced the rendition, so it costs no second parse.
+func sanitizeRenditionMarkdownProved(markdown string, maxLinkChars, maxSourceBytes, maxRunes int,
+) (string, bool, bool, renditionHeadingProof, error) {
+	var proof renditionHeadingProof
 	if markdown == "" {
-		return "", false, false, nil
+		return "", false, false, proof, nil
 	}
 	if !utf8.ValidString(markdown) {
-		return "", false, false, errors.New("provider Markdown is invalid UTF-8")
+		return "", false, false, proof, errors.New("provider Markdown is invalid UTF-8")
 	}
 	markdown, sourceTruncated := truncateUTF8Bytes(markdown, maxSourceBytes)
 	var rendered bytes.Buffer
 	listTightness := make(map[int]bool)
+	headingSources := make(map[int]int)
 	rawSpans := make([]renditionRawSpan, 0)
-	recorder := &renditionHTMLRenderer{output: &rendered, tightness: listTightness, rawSpans: &rawSpans}
+	recorder := &renditionHTMLRenderer{output: &rendered, tightness: listTightness, rawSpans: &rawSpans,
+		headingSources: headingSources, sourceHeadings: &proof.source}
 	if err := renderProviderMarkdown(&rendered, []byte(markdown), recorder.decorators()); err != nil {
-		return "", false, false, fmt.Errorf("parse provider Markdown: %w", err)
+		return "", false, false, proof, fmt.Errorf("parse provider Markdown: %w", err)
 	}
-	writer := renditionHTMLWriter{maxLinkChars: maxLinkChars, listTightness: listTightness}
+	writer := renditionHTMLWriter{maxLinkChars: maxLinkChars, listTightness: listTightness, headingSources: headingSources}
 	if err := writer.consumeFragments(rendered.Bytes(), rawSpans); err != nil {
-		return "", false, false, err
+		return "", false, false, proof, err
+	}
+	for _, block := range writer.blocks {
+		if block.kind == renditionHeading {
+			proof.rendered = append(proof.rendered, renditionRenderedHeading{source: block.sourceHeading - 1, level: block.level})
+		}
 	}
 	text, renditionTruncated := serializeRenditionBlocks(writer.blocks, maxRunes)
 	renditionTruncated = renditionTruncated || writer.linkDepthTruncated
-	return text, sourceTruncated, renditionTruncated, nil
+	return text, sourceTruncated, renditionTruncated, proof, nil
 }
 
 // renditionHTMLRenderer records parser-derived list tightness and hard
@@ -51,6 +103,11 @@ type renditionHTMLRenderer struct {
 	output    *bytes.Buffer
 	tightness map[int]bool
 	rawSpans  *[]renditionRawSpan
+	// headingSources maps the rendered offset of each top-level Markdown
+	// heading's tag to the byte offset of its first source line, and
+	// sourceHeadings lists those source offsets in order.
+	headingSources map[int]int
+	sourceHeadings *[]renditionSourceHeading
 }
 
 type renditionRawSpan struct {
@@ -68,6 +125,7 @@ type renditionRawSpan struct {
 func (r *renditionHTMLRenderer) decorators() goldmarkhtml.Option {
 	return goldmarkhtml.WithNodeRendererDecorators(map[goldmarkast.NodeKind]goldmarkhtml.NodeRendererDecorator{
 		goldmarkast.KindList:      r.decorateList,
+		goldmarkast.KindHeading:   r.decorateHeading,
 		goldmarkast.KindHTMLBlock: r.decorateRawHTML(false),
 		goldmarkast.KindRawHTML:   r.decorateRawHTML(true),
 	})
@@ -88,6 +146,26 @@ func (r *renditionHTMLRenderer) decorateList(next goldmarkhtml.NodeRenderer) gol
 		}
 		if entering {
 			r.tightness[r.offset()] = list.IsTight
+		}
+		return next.Render(writer, source, node, entering, rc)
+	})
+}
+
+func (r *renditionHTMLRenderer) decorateHeading(next goldmarkhtml.NodeRenderer) goldmarkhtml.NodeRenderer {
+	return goldmarkhtml.NodeRendererFunc(func(
+		writer io.Writer, source []byte, node goldmarkast.Node, entering bool, rc renderer.Context,
+	) (goldmarkast.WalkStatus, error) {
+		if entering && node.Parent() != nil && node.Parent().Kind() == goldmarkast.KindDocument {
+			line := node.Pos()
+			for line > 0 && source[line-1] != '\n' {
+				line--
+			}
+			r.headingSources[r.offset()] = line
+			level := 0
+			if heading, ok := node.(*goldmarkast.Heading); ok {
+				level = heading.Level
+			}
+			*r.sourceHeadings = append(*r.sourceHeadings, renditionSourceHeading{offset: line, level: level})
 		}
 		return next.Render(writer, source, node, entering, rc)
 	})
@@ -139,13 +217,16 @@ type renditionInline struct {
 const maxRenditionInlineDepth = 64
 
 type renditionBlock struct {
-	kind     renditionBlockKind
-	level    int
-	inlines  []renditionInline
-	language string
-	code     string
-	rows     [][][]renditionInline
-	list     *renditionList
+	kind  renditionBlockKind
+	level int
+	// sourceHeading is 1 plus the source offset of the Markdown heading this
+	// heading block was rendered from, or 0 when no such heading made it.
+	sourceHeading int
+	inlines       []renditionInline
+	language      string
+	code          string
+	rows          [][][]renditionInline
+	list          *renditionList
 }
 
 type renditionList struct {
@@ -174,9 +255,11 @@ type renditionHTMLWriter struct {
 	rawFragment    bool
 	blocks         []renditionBlock
 	listTightness  map[int]bool
+	headingSources map[int]int
 	renderedOffset int
 	currentKind    renditionBlockKind
 	currentLevel   int
+	currentSource  int
 	current        []renditionInline
 	pendingSpace   bool
 
@@ -606,6 +689,11 @@ func (w *renditionHTMLWriter) startTag(token html.Token, tokenOffset int, suppre
 		}
 	case "h1", "h2", "h3", "h4", "h5", "h6":
 		w.startBlock(renditionHeading, int(tag[1]-'0'))
+		if !w.inTable {
+			if source, ok := w.headingSources[tokenOffset]; ok {
+				w.currentSource = source + 1
+			}
+		}
 	case "li":
 		if w.inTable {
 			w.pendingSpace = true
@@ -928,11 +1016,12 @@ func (w *renditionHTMLWriter) startBlockBoundary() {
 func (w *renditionHTMLWriter) finishBlock() {
 	w.flushPendingSpace()
 	if len(w.current) > 0 {
-		w.appendBlock(renditionBlock{kind: w.currentKind, level: w.currentLevel, inlines: w.current})
+		w.appendBlock(renditionBlock{kind: w.currentKind, level: w.currentLevel, sourceHeading: w.currentSource, inlines: w.current})
 	}
 	w.current = nil
 	w.currentKind = renditionParagraph
 	w.currentLevel = 0
+	w.currentSource = 0
 	w.pendingSpace = false
 }
 

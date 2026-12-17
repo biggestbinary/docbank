@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -391,7 +392,7 @@ func TestPieceOfChunkNamesNoPieceForAnEvenStraddle(t *testing.T) {
 func TestUnitCutsCountRunesAcrossMultibyteText(t *testing.T) {
 	t.Parallel()
 	const text = "intro é界🙂\n\n# One é\n\nbody 界\n\n# Two 🙂\n\nend\n"
-	cuts := unitCuts(text)
+	cuts := runeCuts(text, []int{0, strings.Index(text, "# One"), strings.Index(text, "# Two")})
 	require.Len(t, cuts, 3)
 	runes := []rune(text)
 	for i, cut := range cuts {
@@ -413,7 +414,11 @@ func BenchmarkUnitCutsManySections(b *testing.B) {
 	raw := text.String()
 	b.ResetTimer()
 	for range b.N {
-		_ = unitCuts(raw)
+		starts := make([]int, 0, 400)
+		for offset := 0; offset < len(raw); offset += len(raw) / 400 {
+			starts = append(starts, offset)
+		}
+		_ = runeCuts(raw, starts)
 	}
 }
 
@@ -483,7 +488,16 @@ func TestVerifiedUnitCutsNeedRawAndRenderedSectionsToAlign(t *testing.T) {
 			raw: "# A\n\nintro\n\n> # B\n> quoted body\n\n<form>\n\n# B\n\nform body\n\n</form>\n"},
 		{name: "several pieces, heading level differs after sanitizing",
 			raw: "# A\n\nintro\n\n> ## B\n> quoted body\n\n## B\n\nreal body\n"},
+		{name: "single piece, dropped heading then a promoted same-title quoted heading",
+			raw: "# <button>Guide</button>\n\n<form>hidden words</form>\n\n> # Guide\n> quoted body\n"},
+		{name: "several pieces, dropped heading then a promoted same-title quoted heading",
+			raw: "# A\n\nintro\n\n# <button>B</button>\n\n<form>hidden words</form>\n\n> # B\n> quoted body\n\n# C\n\nlast\n"},
 		// Verified: the raw text is what the rendition holds.
+		{name: "emphasis in headings", raw: "# The _Guide_\n\nBody.\n\n## Using *both* kinds\n\nMore.\n", verified: true},
+		{name: "entities in headings", raw: "# Fish &amp; Chips &copy; 2026\n\nBody.\n\n## Less &lt; More\n\nMore.\n", verified: true},
+		{name: "autolink in a heading", raw: "# See <https://example.com/docs>\n\nBody.\n\n## Mail <someone@example.com>\n\nMore.\n", verified: true},
+		{name: "nested url parentheses in a heading", raw: "# [Func](https://example.com/a_(b)_(c)) docs\n\nBody.\n\n## Next [x](https://example.com/p(q))\n\nMore.\n", verified: true},
+		{name: "setext and atx mixed with a preamble", raw: "Lead words.\n\nTitle\n=====\n\nBody.\n\n### Deep *one*\n\nEnd.\n", verified: true},
 		{name: "headingless unit", raw: "Plain words.\n\nMore plain words.\n", verified: true},
 		{name: "single section", raw: "# Guide\n\nBody words, with punctuation.\n", verified: true},
 		{name: "several sections", raw: "# A\n\none.\n\n## B\n\ntwo.\n\n## C\n\nthree.\n", verified: true},
@@ -533,4 +547,69 @@ func BenchmarkVerifiedUnitCuts(b *testing.B) {
 			}
 		})
 	}
+}
+
+// A unit with more headings than can be navigated is stored as one piece with
+// no section anchors, and the scan's failure must not read as "no headings".
+func TestVerifiedUnitCutsRefuseUnitsWithTooManyHeadings(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name     string
+		headings int
+		verified bool
+	}{
+		{name: "at the navigable bound", headings: MaxTextNavigationHeadings, verified: true},
+		{name: "one past the bound", headings: MaxTextNavigationHeadings + 1},
+		{name: "far past the bound", headings: 2 * MaxTextNavigationHeadings},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			var text strings.Builder
+			for heading := range test.headings {
+				text.WriteString("# H" + strconv.Itoa(heading) + "\n\nbody.\n\n")
+			}
+			evidencePolicy, err := NewEvidencePolicy(64 << 20)
+			require.NoError(t, err)
+			evidence, err := NormalizeEvidenceV1(SourceEvidenceV1{ContractVersion: SourceEvidenceContractV1,
+				Completeness: EvidenceComplete, Family: "text", UnitKind: EvidenceUnitSection,
+				Units: []SourceEvidenceUnitV1{sectionUnit(0, text.String())}}, evidencePolicy)
+			require.NoError(t, err)
+			policy, err := NewRenditionPolicy(RenditionLimits{MaxDocumentChars: 64 << 20, MaxUnitRunes: 64 << 20, MaxSegmentRunes: 4_000})
+			require.NoError(t, err)
+			rendition, err := BuildRenditionV1(evidence, policy)
+			require.NoError(t, err)
+			pieces, _ := pieceRecords(rendition, evidence.Units[0].ID)
+			if !test.verified {
+				require.Len(t, pieces, 1, "a unit too large to navigate stays whole")
+			}
+			assert.Equal(t, test.verified, VerifiedUnitCuts(evidence.Units[0].Text, pieces) != nil)
+		})
+	}
+}
+
+// Verifying units keeps no shared parser state, so concurrent searches may
+// verify the same unit at once.
+func TestVerifiedUnitCutsAreSafeToCallConcurrently(t *testing.T) {
+	t.Parallel()
+	evidence := normalizeRenditionEvidence(t, SourceEvidenceV1{ContractVersion: SourceEvidenceContractV1,
+		Completeness: EvidenceComplete, Family: "text", UnitKind: EvidenceUnitSection,
+		Units: []SourceEvidenceUnitV1{sectionUnit(0, "# A\n\none *two*.\n\n## B\n\nthree.\n")}})
+	policy, err := NewRenditionPolicy(testRenditionLimits(100_000))
+	require.NoError(t, err)
+	rendition, err := BuildRenditionV1(evidence, policy)
+	require.NoError(t, err)
+	pieces, _ := pieceRecords(rendition, evidence.Units[0].ID)
+	want := VerifiedUnitCuts(evidence.Units[0].Text, pieces)
+	require.NotNil(t, want)
+	var group sync.WaitGroup
+	for range 8 {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			for range 20 {
+				assert.Equal(t, want, VerifiedUnitCuts(evidence.Units[0].Text, pieces))
+			}
+		}()
+	}
+	group.Wait()
 }
