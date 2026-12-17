@@ -223,21 +223,19 @@ func TestMediaEvidenceInputNamesNoSectionWhenPiecesDoNotMatchTheRawText(t *testi
 	})
 }
 
-// The sanitizer can leave stored pieces that agree with the raw text in count
-// and checksum but not in position. A chunk of such a unit names no section,
-// while the same text without the discrepancy still does.
-func TestMediaEvidenceInputRefusesUnitsWhoseRenderedSectionsDoNotAlign(t *testing.T) {
+// A chunk of a unit whose stored pieces its raw headings do not reproduce names
+// no section, while the same text without the discrepancy still does.
+func TestMediaEvidenceInputRefusesUnitsWhoseRawHeadingsDoNotReproduceThePieces(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct {
 		raw    string
 		chunk  string
 		placed bool
 	}{
-		"comment before the heading":    {raw: "<!-- note -->\n\n# Guide\n\nBody words.\n", chunk: "Body words."},
-		"lone blockquoted heading":      {raw: "> # Guide\n> quoted body\n", chunk: "quoted body"},
-		"quoted heading and a form":     {raw: "# A\n\nintro\n\n> # B\n> quoted body\n\n<form>\n\n# B\n\nform body\n\n</form>\n", chunk: "form body"},
-		"a plain single section":        {raw: "# Guide\n\nBody words.\n", chunk: "Body words.", placed: true},
-		"plain sections and a preamble": {raw: "Preamble.\n\n# A\n\none.\n\n# B\n\ntwo.\n", chunk: "two.", placed: true},
+		"quoted heading between real ones": {raw: "# A\n\none.\n\n> # B\n> quoted body\n\n# C\n\ntwo.\n", chunk: "two."},
+		"cross-section reference":          {raw: "# A\n\nSee [b section][b].\n\n# B\n\nbody words.\n\n[b]: https://example.com/b\n", chunk: "body words."},
+		"plain sections and a preamble":    {raw: "Preamble.\n\n# A\n\none.\n\n# B\n\ntwo.\n", chunk: "two.", placed: true},
+		"a plain single section":           {raw: "# Guide\n\nBody words.\n", chunk: "Body words.", placed: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

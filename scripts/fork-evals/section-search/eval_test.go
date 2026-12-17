@@ -19,6 +19,13 @@
 //   - the share of absent-topic queries that return no lexical hit;
 //   - the ordered paths of every document-granularity query, so a before and an
 //     after run show whether document rankings moved;
+//   - a hard corpus of documents whose raw Markdown and rendition disagree or
+//     are hard to cut (dropped and promoted headings, duplicate titles, formatted
+//     headings, cross-section reference links, a large document), where every
+//     hit that names a section is checked by reading that section back: its text
+//     must contain the marker word the hit matched. A hit whose section does not
+//     is a wrong placement and must never happen; a hit with no locator is a lost
+//     locator, which is acceptable where placement cannot be proven;
 //   - end-to-end search latency p50 and p95 on SQLite (store-level SQLite and PostgreSQL latency is in internal/store/search_section_latency_test.go).
 //
 // A binary that predates granularity answers 4xx to granularity "section" and
@@ -139,6 +146,7 @@ type locator struct {
 
 type hit struct {
 	Path    string   `json:"path"`
+	Excerpt string   `json:"excerpt"`
 	Locator *locator `json:"locator"`
 }
 
@@ -234,8 +242,20 @@ func (l *lab) load(spec docSpec) *imported {
 			doc.byTitle[strings.TrimSpace(strings.TrimLeft(s.Title, "# "))] = s
 		}
 	}
-	require.Len(l.t, doc.byTitle, sections, "outline of %s", spec.name)
 	return doc
+}
+
+// readback returns the text a section locator reads back to.
+func (l *lab) readback(doc *imported, anchor string) string {
+	var page struct {
+		Text string `json:"text"`
+	}
+	status, _ := l.post("/api/v1/text-citations/section", map[string]any{"citation": doc.citation,
+		"anchor_id": anchor, "offset": 0, "max_chars": 16000}, &page)
+	if status != http.StatusOK {
+		return ""
+	}
+	return page.Text
 }
 
 func (l *lab) search(text, mode, granularity string) (int, report, time.Duration) {
@@ -316,6 +336,12 @@ func TestEval(t *testing.T) {
 	loaded := map[string]*imported{}
 	for _, spec := range specs {
 		loaded[spec.name] = l.load(spec)
+		require.Len(t, loaded[spec.name].byTitle, sections, "outline of %s", spec.name)
+	}
+	hard := hardCorpus()
+	hardLoaded := make([]*imported, len(hard))
+	for i, spec := range hard {
+		hardLoaded[i] = l.load(spec.docSpec)
 	}
 	all := queries(specs)
 	// Semantic and hybrid hits need the embedding index of every document.
@@ -323,7 +349,7 @@ func TestEval(t *testing.T) {
 		for _, q := range all {
 			status, rep, _ := l.search(q.text, "hybrid", "")
 			if status != http.StatusOK || rep.ActualMode != "hybrid" ||
-				rep.Coverage.ScopedDocuments != len(specs) || rep.Coverage.CompleteDocuments != len(specs) {
+				rep.Coverage.ScopedDocuments != len(specs)+len(hard) || rep.Coverage.CompleteDocuments != len(specs)+len(hard) {
 				return false
 			}
 		}
@@ -396,6 +422,9 @@ func TestEval(t *testing.T) {
 			sectionTally.add(secRank)
 			hits := result.Group("locators/" + name)
 			for _, h := range rep.Results {
+				if strings.HasPrefix(path.Base(h.Path), "hard-") {
+					continue // the hard corpus is measured on its own terms
+				}
 				hits["hits"]++
 				if h.Locator == nil {
 					continue
@@ -432,10 +461,16 @@ func TestEval(t *testing.T) {
 		validity["pct_complete"] = pct(validity["complete"], validity["hits_with_locator"])
 		validity["pct_resolving"] = pct(validity["resolving"], validity["hits_with_locator"])
 	}
+	hardMetrics(l, result, hard, hardLoaded)
 	result.Report(t)
 
 	if evalkit.Legacy() {
 		return
+	}
+	for name, g := range result.Groups {
+		if strings.HasPrefix(name, "hard/") {
+			require.Zero(t, g["wrong_placements"], "%s: no hit may name a section that does not hold its text", name)
+		}
 	}
 	// The semantic lane names the section holding most of a chunk, and no
 	// section for a chunk it cannot place. Sections here are longer than a

@@ -468,31 +468,32 @@ func TestVerifiedUnitCutsRefuseUnitsTheByteBoundTruncated(t *testing.T) {
 	}
 }
 
-// Raw text and its sanitized rendition must agree section by section. A heading
-// count or title that merely matches is not proof: the sanitizer can drop a
-// comment or an HTML block, promote a blockquoted line, or leave a heading that
-// sat in a form. Every such unit is refused, and ordinary Markdown still places.
-func TestVerifiedUnitCutsNeedRawAndRenderedSectionsToAlign(t *testing.T) {
+// A chunk is placed only when the raw text, cut at its own headings and
+// sanitized piece by piece, reproduces every stored piece. Whatever the
+// sanitizer drops, promotes or rewrites in a way that moves a heading changes a
+// piece count or a piece's text, so the unit places nothing. Units that cannot
+// be proven lose their locator; none is given a wrong one.
+func TestVerifiedUnitCutsPlaceOnlyWhatRawCutsReproduce(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
 		name     string
 		raw      string
 		verified bool
 	}{
-		// Refused: the raw text and the rendition disagree.
-		{name: "single piece, comment before the heading", raw: "<!-- note -->\n\n# Guide\n\nBody words.\n"},
-		{name: "single piece, second heading dropped as html", raw: "# Guide\n\nBody.\n\n<h2>Two</h2>\n\nMore body.\n"},
-		{name: "single piece, lone blockquoted heading promoted", raw: "> # Guide\n> quoted body\n"},
-		{name: "single piece, lone html heading", raw: "<h1>Guide</h1>\n\nBody words.\n"},
-		{name: "several pieces, quoted heading masks a heading in a removed form",
+		// Refused: the raw headings and the stored pieces disagree.
+		{name: "second heading dropped as html", raw: "# Guide\n\nBody.\n\n<h2>Two</h2>\n\nMore body.\n"},
+		{name: "quoted heading promoted between real ones", raw: "# A\n\nintro\n\n> # B\n> quoted body\n\n# C\n\nlast\n"},
+		{name: "quoted heading masks a heading in a removed form",
 			raw: "# A\n\nintro\n\n> # B\n> quoted body\n\n<form>\n\n# B\n\nform body\n\n</form>\n"},
-		{name: "several pieces, heading level differs after sanitizing",
+		{name: "heading level differs after sanitizing",
 			raw: "# A\n\nintro\n\n> ## B\n> quoted body\n\n## B\n\nreal body\n"},
-		{name: "single piece, dropped heading then a promoted same-title quoted heading",
-			raw: "# <button>Guide</button>\n\n<form>hidden words</form>\n\n> # Guide\n> quoted body\n"},
-		{name: "several pieces, dropped heading then a promoted same-title quoted heading",
-			raw: "# A\n\nintro\n\n# <button>B</button>\n\n<form>hidden words</form>\n\n> # B\n> quoted body\n\n# C\n\nlast\n"},
-		// Verified: the raw text is what the rendition holds.
+		{name: "html heading between real ones", raw: "# A\n\none.\n\n<h2>B</h2>\n\ntwo.\n\n# C\n\nthree.\n"},
+		{name: "preamble comment moves the first cut", raw: "<!-- note -->\n\n# Guide\n\nBody words.\n\n# Next\n\nMore.\n"},
+		{name: "cross-section reference link", raw: "# A\n\nSee [the b section][b].\n\n# B\n\nbody.\n\n[b]: https://example.com/b\n"},
+		// Verified: every raw piece reproduces its stored piece.
+		{name: "stripped text stays in its own section",
+			raw: "# A\n\nintro\n\n# <button>B</button>\n\n<form>hidden words</form>\n\n> # B\n> quoted body\n\n# C\n\nlast\n", verified: true},
+		{name: "duplicate heading titles", raw: "# Notes\n\none.\n\n# Notes\n\ntwo.\n\n# Notes\n\nthree.\n", verified: true},
 		{name: "emphasis in headings", raw: "# The _Guide_\n\nBody.\n\n## Using *both* kinds\n\nMore.\n", verified: true},
 		{name: "entities in headings", raw: "# Fish &amp; Chips &copy; 2026\n\nBody.\n\n## Less &lt; More\n\nMore.\n", verified: true},
 		{name: "autolink in a heading", raw: "# See <https://example.com/docs>\n\nBody.\n\n## Mail <someone@example.com>\n\nMore.\n", verified: true},
@@ -500,9 +501,11 @@ func TestVerifiedUnitCutsNeedRawAndRenderedSectionsToAlign(t *testing.T) {
 		{name: "setext and atx mixed with a preamble", raw: "Lead words.\n\nTitle\n=====\n\nBody.\n\n### Deep *one*\n\nEnd.\n", verified: true},
 		{name: "headingless unit", raw: "Plain words.\n\nMore plain words.\n", verified: true},
 		{name: "single section", raw: "# Guide\n\nBody words, with punctuation.\n", verified: true},
+		{name: "lone html heading is the whole unit", raw: "<h1>Guide</h1>\n\nBody words.\n", verified: true},
 		{name: "several sections", raw: "# A\n\none.\n\n## B\n\ntwo.\n\n## C\n\nthree.\n", verified: true},
 		{name: "preamble then sections", raw: "Preamble words.\n\n# A\n\none.\n\n# B\n\ntwo.\n", verified: true},
 		{name: "list, code and inline link", raw: "# A\n\n- one\n- two\n\n```go\nx := 1 // # not a heading\n```\n\n[docs](https://example.com/page)\n\n## B\n\nText with *emphasis* and `code`.\n", verified: true},
+		{name: "inline reference link defined in its own section", raw: "# A\n\nSee [docs][d] and [d].\n\n[d]: https://example.com/d\n\n# B\n\nbody.\n", verified: true},
 		{name: "setext headings", raw: "A title\n=======\n\nBody.\n\nSub title\n---------\n\nMore.\n", verified: true},
 		{name: "table", raw: "# A\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n# B\n\nafter.\n", verified: true},
 	} {
@@ -518,12 +521,18 @@ func TestVerifiedUnitCutsNeedRawAndRenderedSectionsToAlign(t *testing.T) {
 			pieces, _ := pieceRecords(rendition, evidence.Units[0].ID)
 			cuts := VerifiedUnitCuts(evidence.Units[0].Text, pieces)
 			assert.Equal(t, test.verified, cuts != nil, "verified")
+			if cuts != nil {
+				// A placed unit cuts the raw text where each stored piece begins.
+				assert.Len(t, cuts, len(pieces))
+				assert.Zero(t, cuts[0].RuneStart)
+				assert.Equal(t, len([]rune(evidence.Units[0].Text)), cuts[len(cuts)-1].RuneEnd)
+			}
 		})
 	}
 }
 
 func BenchmarkVerifiedUnitCuts(b *testing.B) {
-	for _, sections := range []int{3, 100, 400} {
+	for _, sections := range []int{3, 100, 400, 1500} {
 		var text strings.Builder
 		for section := range sections {
 			text.WriteString("# Section " + strconv.Itoa(section) + "\n\n" + strings.Repeat("body words and more body words. ", 30) + "\n\n")
@@ -549,42 +558,28 @@ func BenchmarkVerifiedUnitCuts(b *testing.B) {
 	}
 }
 
-// A unit with more headings than can be navigated is stored as one piece with
-// no section anchors, and the scan's failure must not read as "no headings".
-func TestVerifiedUnitCutsRefuseUnitsWithTooManyHeadings(t *testing.T) {
+// A unit with more headings than can be navigated is stored whole, so a
+// several-piece claim about it is refused rather than read as "no headings".
+func TestVerifiedUnitCutsRefuseSeveralPiecesOfAnUnnavigableUnit(t *testing.T) {
 	t.Parallel()
-	for _, test := range []struct {
-		name     string
-		headings int
-		verified bool
-	}{
-		{name: "at the navigable bound", headings: MaxTextNavigationHeadings, verified: true},
-		{name: "one past the bound", headings: MaxTextNavigationHeadings + 1},
-		{name: "far past the bound", headings: 2 * MaxTextNavigationHeadings},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-			var text strings.Builder
-			for heading := range test.headings {
-				text.WriteString("# H" + strconv.Itoa(heading) + "\n\nbody.\n\n")
-			}
-			evidencePolicy, err := NewEvidencePolicy(64 << 20)
-			require.NoError(t, err)
-			evidence, err := NormalizeEvidenceV1(SourceEvidenceV1{ContractVersion: SourceEvidenceContractV1,
-				Completeness: EvidenceComplete, Family: "text", UnitKind: EvidenceUnitSection,
-				Units: []SourceEvidenceUnitV1{sectionUnit(0, text.String())}}, evidencePolicy)
-			require.NoError(t, err)
-			policy, err := NewRenditionPolicy(RenditionLimits{MaxDocumentChars: 64 << 20, MaxUnitRunes: 64 << 20, MaxSegmentRunes: 4_000})
-			require.NoError(t, err)
-			rendition, err := BuildRenditionV1(evidence, policy)
-			require.NoError(t, err)
-			pieces, _ := pieceRecords(rendition, evidence.Units[0].ID)
-			if !test.verified {
-				require.Len(t, pieces, 1, "a unit too large to navigate stays whole")
-			}
-			assert.Equal(t, test.verified, VerifiedUnitCuts(evidence.Units[0].Text, pieces) != nil)
-		})
+	var text strings.Builder
+	for heading := range MaxTextNavigationHeadings + 1 {
+		text.WriteString("# H" + strconv.Itoa(heading) + "\n\nbody.\n\n")
 	}
+	evidencePolicy, err := NewEvidencePolicy(64 << 20)
+	require.NoError(t, err)
+	evidence, err := NormalizeEvidenceV1(SourceEvidenceV1{ContractVersion: SourceEvidenceContractV1,
+		Completeness: EvidenceComplete, Family: "text", UnitKind: EvidenceUnitSection,
+		Units: []SourceEvidenceUnitV1{sectionUnit(0, text.String())}}, evidencePolicy)
+	require.NoError(t, err)
+	policy, err := NewRenditionPolicy(RenditionLimits{MaxDocumentChars: 64 << 20, MaxUnitRunes: 64 << 20, MaxSegmentRunes: 4_000})
+	require.NoError(t, err)
+	rendition, err := BuildRenditionV1(evidence, policy)
+	require.NoError(t, err)
+	pieces, _ := pieceRecords(rendition, evidence.Units[0].ID)
+	require.Len(t, pieces, 1, "a unit too large to navigate stays whole")
+	assert.NotNil(t, VerifiedUnitCuts(evidence.Units[0].Text, pieces), "the whole unit is the one piece")
+	assert.Nil(t, VerifiedUnitCuts(evidence.Units[0].Text, append(pieces, pieces[0])), "two pieces cannot be cut from it")
 }
 
 // Verifying units keeps no shared parser state, so concurrent searches may

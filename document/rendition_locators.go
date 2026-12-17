@@ -153,90 +153,60 @@ func runeCuts(text string, starts []int) []UnitCut {
 // VerifiedUnitCuts returns the rune range in an evidence unit's raw text of each
 // stored piece, or nil when the correspondence cannot be proven.
 //
-// BuildRenditionV1 sanitizes the raw text and then cuts the result at its
-// headings, so the stored pieces are not substrings of the raw text: the
-// sanitizer can drop a heading or an HTML block, strip a comment, promote a
-// blockquoted or HTML heading, and a limit can truncate the unit or keep only
-// the start of it. Titles and counts that happen to agree prove nothing, so this
-// proves where the headings came from. The raw text is sanitized once, by the
-// same parse that built the rendition, and that parse reports the source line
-// and level of every top-level Markdown heading and of every heading block it
-// rendered. The cut is accepted only when
+// BuildRenditionV1 sanitizes the raw text and cuts the result at its headings,
+// so a stored piece is rendered text, not a substring of the raw text. The raw
+// text is cut at its own top-level headings and each raw piece is sanitized by
+// itself; the cut is accepted only when there are as many raw pieces as stored
+// ones and every sanitized raw piece reproduces the checksum of the stored piece
+// at its position. A single stored piece is the whole unit, however many
+// headings it has, and is proved by sanitizing the whole raw text. The checksum covers the piece's exact text, so a chunk in
+// raw piece i lies in stored piece i, and nothing is inferred from titles or
+// counts alone.
 //
-//  1. the rendered headings are exactly the source headings, one each, in order,
-//     at the same level: none was dropped, and none was made out of other text;
-//  2. the sanitized text, cut at its headings, has the same headings and the
-//     same text before the first one as the raw text does, and
-//  3. the stored pieces are those cuts, one each, or the whole unit as one piece
-//     (a unit without headings, or one a split limit kept whole), and each
-//     reproduces the checksum of the sanitized text it stands for.
-//
-// Titles are not compared: a rendered title is the sanitizer's own rendering of
-// the source one (emphasis, entities, links), and the stored anchors derive from
-// it. The raw text between two headings is the text rendered between them
-// because rendering keeps source order. Anything else, including a unit longer
-// than the sanitizer's byte bound or one with too many headings to navigate,
-// returns nil, and a chunk of that unit names no section. The work is one parse
-// of the raw text and one heading scan of the result, once per unit per search.
+// Whatever cannot be proven this way places no chunk: a heading the sanitizer
+// dropped, promoted or made out of HTML changes the piece count or a piece's
+// text, and so does text that renders differently alone than in context, such as
+// a reference-style link defined in another section. A unit longer than the
+// sanitizer's byte bound, or with more headings than can be navigated, is never
+// placed. A missing locator is the cost; a wrong one is not accepted. The work is
+// one heading scan of the raw text and one sanitizing pass over its pieces.
 func VerifiedUnitCuts(rawText string, pieces []RenditionPiece) []UnitCut {
-	if len(pieces) == 0 || rawText == "" {
+	if len(pieces) == 0 || rawText == "" || len(rawText) > renditionMaxSourceUnitBytes {
+		// The rendition keeps only the bytes within the bound, but its
+		// embeddings cover all of the unit.
 		return nil
 	}
-	sanitized, sourceTruncated, _, proof, err := sanitizeRenditionMarkdownProved(rawText, renditionMaxLinkChars, renditionMaxSourceUnitBytes, math.MaxInt32)
-	if err != nil || sourceTruncated || !proof.aligned() {
-		// A truncated unit stores only the bytes that fit, but its embeddings
-		// cover all of it.
-		return nil
-	}
-	cleanCuts, err := headingCuts(sanitized)
-	if err != nil {
-		return nil
-	}
-	rawPreamble := len(proof.source) > 0 && proof.source[0].offset > 0 && strings.TrimSpace(rawText[:proof.source[0].offset]) != ""
-	cleanPreamble := len(cleanCuts) > 0 && cleanCuts[0].heading == nil
-	if rawPreamble != cleanPreamble || len(cleanCuts) != len(proof.source)+boolToInt(cleanPreamble) {
-		return nil
-	}
-	for i, cut := range cleanCuts {
-		if cut.heading != nil && cut.heading.Level != proof.rendered[i-boolToInt(cleanPreamble)].level {
+	// One stored piece is the whole unit; several are cut at its headings.
+	starts := []int{0}
+	if len(pieces) > 1 {
+		cuts, err := headingCuts(rawText)
+		if err != nil || len(cuts) != len(pieces) {
 			return nil
 		}
+		starts = make([]int, len(cuts))
+		for i, cut := range cuts {
+			starts[i] = cut.start
+		}
 	}
-	checksum := func(piece RenditionPiece, text string) bool {
-		return renditionUnitChecksum(piece.EvidenceUnitID, piece.Order, text, piece.HeadingPath, piece.Locator) == piece.Checksum
-	}
-	if len(pieces) == 1 {
-		if !checksum(pieces[0], sanitized) {
+	for i, piece := range pieces {
+		end := len(rawText)
+		if i+1 < len(starts) {
+			end = starts[i+1]
+		}
+		text, _, _, err := sanitizeRenditionMarkdown(rawText[starts[i]:end], renditionMaxLinkChars, renditionMaxSourceUnitBytes, math.MaxInt32)
+		if err != nil {
 			return nil
 		}
-		return []UnitCut{{RuneStart: 0, RuneEnd: utf8.RuneCountInString(rawText)}}
-	}
-	if len(pieces) != len(cleanCuts) {
-		return nil
-	}
-	starts := make([]int, len(cleanCuts))
-	for i, cut := range cleanCuts {
-		end := len(sanitized)
-		if i+1 < len(cleanCuts) {
-			end = cleanCuts[i+1].start
+		if i+1 < len(starts) {
+			// Cut out of the whole unit, a piece keeps the newline that separates
+			// it from the heading after it; sanitized alone it has none.
+			text += "\n"
 		}
-		if !checksum(pieces[i], sanitized[cut.start:end]) {
+		if renditionUnitChecksum(piece.EvidenceUnitID, piece.Order, text, piece.HeadingPath, piece.Locator) != piece.Checksum {
 			return nil
-		}
-		// Source heading k opens piece k, or k+1 after a preamble; the first
-		// piece starts at the top of the text.
-		if k := i - boolToInt(cleanPreamble); k >= 0 && i > 0 {
-			starts[i] = proof.source[k].offset
 		}
 	}
 	return runeCuts(rawText, starts)
-}
-
-func boolToInt(value bool) int {
-	if value {
-		return 1
-	}
-	return 0
 }
 
 // PieceOfChunk picks the piece that holds more than half of the rune range
