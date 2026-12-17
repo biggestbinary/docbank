@@ -67,21 +67,9 @@ func (s *Store) appendProvenanceTx(
 	recordedAt, bindVersionID string,
 ) (ProvenanceAppendResult, error) {
 	var result ProvenanceAppendResult
-	prior, err := nodeByIDTx(ctx, tx, input.NodeID)
+	prior, err := validateProvenanceTargetTx(ctx, tx, input)
 	if err != nil {
 		return result, err
-	}
-	if prior.IsDir() {
-		return result, fmt.Errorf("node %d: %w", input.NodeID, ErrNotFile)
-	}
-	if input.IfRevision != UnconditionalRev && prior.Revision != input.IfRevision {
-		return result, fmt.Errorf("node %d at revision %d, expected %d: %w",
-			input.NodeID, prior.Revision, input.IfRevision, ErrStaleRevision)
-	}
-	if input.Supersedes != nil {
-		if err := validateProvenancePredecessorTx(ctx, tx, input.NodeID, *input.Supersedes); err != nil {
-			return result, err
-		}
 	}
 	activeAudit, err := auditAuthorityActiveTx(ctx, tx)
 	if err != nil {
@@ -90,50 +78,99 @@ func (s *Store) appendProvenanceTx(
 	if _, err := s.ensureIngestRunTx(ctx, tx, run); err != nil {
 		return result, err
 	}
+	provenance, binding, err := s.insertProvenanceRecordTx(ctx, tx, run.record.ID, input, recordedAt, bindVersionID)
+	if err != nil {
+		return result, err
+	}
+	if err := s.refreshProvenanceTargetTx(ctx, tx, prior, input, run, provenance, recordedAt, bindVersionID, &result); err != nil {
+		return result, err
+	}
+	if !activeAudit {
+		return result, nil
+	}
+	authority, scopes, nodeSequence, err := s.loadAuditedNodeAuthority(ctx, tx, input.NodeID)
+	if err != nil {
+		return result, err
+	}
+	return result, persistAuditedProvenanceAppend(ctx, tx, s.vaultID, run.record.ID,
+		recordedAt, nodeSequence, authority, scopes, prior, result.Node, run.record, provenance, binding)
+}
+
+func validateProvenanceTargetTx(ctx context.Context, tx *sql.Tx, input ProvenanceAppendInput) (Node, error) {
+	prior, err := nodeByIDTx(ctx, tx, input.NodeID)
+	if err != nil {
+		return Node{}, err
+	}
+	if prior.IsDir() {
+		return Node{}, fmt.Errorf("node %d: %w", input.NodeID, ErrNotFile)
+	}
+	if input.IfRevision != UnconditionalRev && prior.Revision != input.IfRevision {
+		return Node{}, fmt.Errorf("node %d at revision %d, expected %d: %w",
+			input.NodeID, prior.Revision, input.IfRevision, ErrStaleRevision)
+	}
+	if input.Supersedes != nil {
+		if err := validateProvenancePredecessorTx(ctx, tx, input.NodeID, *input.Supersedes); err != nil {
+			return Node{}, err
+		}
+	}
+	return prior, nil
+}
+
+func (s *Store) insertProvenanceRecordTx(
+	ctx context.Context, tx *sql.Tx, ingestID string, input ProvenanceAppendInput, recordedAt, bindVersionID string,
+) (metadataProvenance, *ProvenanceVersionBinding, error) {
 	provenance := metadataProvenance{
-		Type: metadataProvenanceType, NodeID: input.NodeID, IngestID: run.record.ID,
+		Type: metadataProvenanceType, NodeID: input.NodeID, IngestID: ingestID,
 		OriginalPath: input.OriginalPath, OriginalMTime: input.OriginalMTime,
 		Supersedes: input.Supersedes,
 	}
+	var err error
 	provenance.Identity, err = provenanceIdentity(provenance)
 	if err != nil {
-		return result, fmt.Errorf("identifying appended provenance: %w", err)
+		return metadataProvenance{}, nil, fmt.Errorf("identifying appended provenance: %w", err)
 	}
 	if err := validateProvenanceRecord(provenance); err != nil {
-		return result, fmt.Errorf("validating appended provenance: %w", err)
+		return metadataProvenance{}, nil, fmt.Errorf("validating appended provenance: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO provenance(
 		identity,node_id,ingest_id,original_path,original_mtime,supersedes)
 		VALUES($1,$2,$3,$4,$5,$6)`, provenance.Identity, provenance.NodeID, provenance.IngestID,
 		storedString(s.postgresSchema != "", provenance.OriginalPath), nullString(provenance.OriginalMTime), nullString(provenance.Supersedes)); err != nil {
-		return result, fmt.Errorf("recording appended provenance: %w", err)
+		return metadataProvenance{}, nil, fmt.Errorf("recording appended provenance: %w", err)
 	}
 	if provenance.Supersedes != nil {
 		if err := s.invalidateSupersededProvenanceEventsTx(ctx, tx, *provenance.Supersedes); err != nil {
-			return result, err
+			return metadataProvenance{}, nil, err
 		}
 	}
-	var binding *ProvenanceVersionBinding
-	if bindVersionID != "" {
-		binding = &ProvenanceVersionBinding{
-			ProvenanceIdentity: provenance.Identity, ContentVersionID: bindVersionID,
-			ObservedAt: recordedAt, BasisRef: provenanceVersionBindingBasis,
-		}
-		if err := s.bindProvenanceVersionTx(ctx, tx, *binding); err != nil {
-			return result, fmt.Errorf("binding appended provenance: %w", err)
-		}
+	if bindVersionID == "" {
+		return provenance, nil, nil
 	}
+	binding := &ProvenanceVersionBinding{
+		ProvenanceIdentity: provenance.Identity, ContentVersionID: bindVersionID,
+		ObservedAt: recordedAt, BasisRef: provenanceVersionBindingBasis,
+	}
+	if err := s.bindProvenanceVersionTx(ctx, tx, *binding); err != nil {
+		return metadataProvenance{}, nil, fmt.Errorf("binding appended provenance: %w", err)
+	}
+	return provenance, binding, nil
+}
+
+func (s *Store) refreshProvenanceTargetTx(
+	ctx context.Context, tx *sql.Tx, prior Node, input ProvenanceAppendInput, run IngestRun,
+	provenance metadataProvenance, recordedAt, bindVersionID string, result *ProvenanceAppendResult,
+) error {
 	if err := bumpRevisionTx(ctx, tx, input.NodeID, recordedAt); err != nil {
-		return result, err
+		return err
 	}
+	var err error
 	result.Node, err = nodeByIDTx(ctx, tx, input.NodeID)
 	if err != nil {
-		return result, err
+		return err
 	}
 	if result.Node.TrashedAt == nil {
-		result.Path, err = pathOf(ctx, tx, input.NodeID)
-		if err != nil {
-			return result, err
+		if result.Path, err = pathOf(ctx, tx, input.NodeID); err != nil {
+			return err
 		}
 	}
 	result.Fact = ProvenanceFact{
@@ -145,21 +182,13 @@ func (s *Store) appendProvenanceTx(
 	}
 	if provenance.Supersedes != nil {
 		if err := s.refreshPhotoTimelineTx(ctx, tx, input.NodeID); err != nil {
-			return result, fmt.Errorf("refreshing corrected photo timeline: %w", err)
+			return fmt.Errorf("refreshing corrected photo timeline: %w", err)
 		}
 	}
 	if err := s.refreshNodePhotoWorkTx(ctx, tx, result.Node, &prior); err != nil {
-		return result, fmt.Errorf("refreshing provenance photo export: %w", err)
+		return fmt.Errorf("refreshing provenance photo export: %w", err)
 	}
-	if !activeAudit {
-		return result, nil
-	}
-	authority, scopes, nodeSequence, err := s.loadAuditedNodeAuthority(ctx, tx, input.NodeID)
-	if err != nil {
-		return result, err
-	}
-	return result, persistAuditedProvenanceAppend(ctx, tx, s.vaultID, run.record.ID,
-		recordedAt, nodeSequence, authority, scopes, prior, result.Node, run.record, provenance, binding)
+	return nil
 }
 
 // validateProvenanceAppendFields checks the caller-supplied fact before any

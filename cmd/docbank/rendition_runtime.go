@@ -83,9 +83,7 @@ func (provider *configuredRenditionProvider) SourceLimit(mediaFamily, mediaType 
 }
 
 func sourceLimit(inner document.RenditionProvider, mediaFamily, mediaType string) int64 {
-	if limiter, ok := inner.(interface {
-		SourceLimit(family, mediaType string) int64
-	}); ok {
+	if limiter, ok := inner.(document.RenditionSourceLimiter); ok {
 		return limiter.SourceLimit(mediaFamily, mediaType)
 	}
 	return 0

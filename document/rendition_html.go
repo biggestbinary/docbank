@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"io"
-	"slices"
 	"unicode/utf8"
 	"unsafe"
 
@@ -25,76 +24,106 @@ func RenditionMarkdownFromHTML(source []byte, maxRunes int) (string, error) {
 	maxRunes = min(maxRunes, maxEvidenceTextBytes)
 	inlineAllocation := int64(unsafe.Sizeof(renditionInline{}))
 	budget := min(int64(100<<20), int64(len(source))+(int64(maxRunes)+1)*(4*inlineAllocation+4))
-	writer := renditionHTMLWriter{maxLinkChars: renditionMaxLinkChars, work: &renditionXHTMLWork{remaining: budget}}
+	cursor := htmlMarkdownCursor{
+		writer: renditionHTMLWriter{maxLinkChars: renditionMaxLinkChars, work: &renditionXHTMLWork{remaining: budget}},
+	}
 	tokenizer := html.NewTokenizer(bytes.NewReader(bytes.TrimPrefix(source, []byte{0xef, 0xbb, 0xbf})))
 	tokenizer.SetMaxBuf(int(min(int64(len(source))+1, 100<<20)))
-	inHead := false
-	var open []string
 	for {
 		tokenType := tokenizer.Next()
 		if tokenType == html.ErrorToken {
 			if errors.Is(tokenizer.Err(), io.EOF) {
-				break
+				return finishRenditionMarkup(&cursor.writer, budget, maxRunes)
 			}
 			return "", errors.New("HTML cannot be tokenized")
 		}
-		if !writer.charge(1) {
-			return "", ErrRenditionXHTMLBudget
-		}
-		switch tokenType {
-		case html.StartTagToken, html.SelfClosingTagToken:
-			token := tokenizer.Token()
-			if tokenType == html.StartTagToken && !isHTMLVoidElement(token.Data) {
-				open = openHTMLElement(open, token.Data)
-				if len(open) > 4*maxRenditionInlineDepth {
-					return "", ErrRenditionXHTMLBudget
-				}
-			}
-			switch token.Data {
-			case "head":
-				inHead = true
-			case "body":
-				inHead = false
-			}
-			if inHead || token.Data == "html" || token.Data == "head" || token.Data == "body" {
-				continue
-			}
-			for _, attr := range token.Attr {
-				if !writer.charge(int64(len(attr.Key)) + int64(len(attr.Val)) + 2*int64(unsafe.Sizeof(html.Attribute{}))) {
-					return "", ErrRenditionXHTMLBudget
-				}
-			}
-			writer.startTag(token, 0, false)
-			if tokenType == html.SelfClosingTagToken {
-				writer.endTag(token.Data)
-			}
-		case html.EndTagToken:
-			tag := tokenizer.Token().Data
-			if tag == "head" {
-				inHead = false
-			}
-			open = closeHTMLElement(open, tag)
-			if inHead || tag == "html" || tag == "head" || tag == "body" {
-				continue
-			}
-			writer.endTag(tag)
-		case html.TextToken:
-			if inHead || writer.skipDepth > 0 {
-				continue
-			}
-			text := tokenizer.Text()
-			if !writer.charge(int64(len(text))) {
-				return "", ErrRenditionXHTMLBudget
-			}
-			writer.writeText(canonicalEvidenceString(string(text)))
-		case html.CommentToken, html.DoctypeToken, html.ErrorToken:
-			// Not searchable evidence; the error token was handled above.
-		}
-		if writer.work.exceeded || writer.linkDepthTruncated {
-			return "", ErrRenditionXHTMLBudget
+		if err := cursor.consume(tokenizer, tokenType); err != nil {
+			return "", err
 		}
 	}
-	return finishRenditionMarkup(&writer, budget, maxRunes)
+}
+
+type htmlMarkdownCursor struct {
+	writer renditionHTMLWriter
+	open   []string
+	inHead bool
+}
+
+func (c *htmlMarkdownCursor) consume(tokenizer *html.Tokenizer, tokenType html.TokenType) error {
+	if !c.writer.charge(1) {
+		return ErrRenditionXHTMLBudget
+	}
+	switch tokenType {
+	case html.StartTagToken, html.SelfClosingTagToken:
+		if err := c.consumeStartTag(tokenizer.Token(), tokenType == html.SelfClosingTagToken); err != nil {
+			return err
+		}
+	case html.EndTagToken:
+		c.consumeEndTag(tokenizer.Token().Data)
+	case html.TextToken:
+		if err := c.consumeText(tokenizer.Text()); err != nil {
+			return err
+		}
+	case html.CommentToken, html.DoctypeToken:
+	}
+	if c.writer.work.exceeded || c.writer.linkDepthTruncated {
+		return ErrRenditionXHTMLBudget
+	}
+	return nil
+}
+
+func (c *htmlMarkdownCursor) consumeStartTag(token html.Token, selfClosing bool) error {
+	if !selfClosing && !isHTMLVoidElement(token.Data) {
+		c.open = openHTMLElement(c.open, token.Data)
+		if len(c.open) > 4*maxRenditionInlineDepth {
+			return ErrRenditionXHTMLBudget
+		}
+	}
+	switch token.Data {
+	case "head":
+		c.inHead = true
+	case "body":
+		c.inHead = false
+	}
+	if c.inHead || isDocumentShellElement(token.Data) {
+		return nil
+	}
+	for _, attr := range token.Attr {
+		if !c.writer.charge(int64(len(attr.Key)) + int64(len(attr.Val)) + 2*int64(unsafe.Sizeof(html.Attribute{}))) {
+			return ErrRenditionXHTMLBudget
+		}
+	}
+	c.writer.startTag(token, 0, false)
+	if selfClosing {
+		c.writer.endTag(token.Data)
+	}
+	return nil
+}
+
+func (c *htmlMarkdownCursor) consumeEndTag(tag string) {
+	if tag == "head" {
+		c.inHead = false
+	}
+	c.open = closeHTMLElement(c.open, tag)
+	if c.inHead || isDocumentShellElement(tag) {
+		return
+	}
+	c.writer.endTag(tag)
+}
+
+func (c *htmlMarkdownCursor) consumeText(text []byte) error {
+	if c.inHead || c.writer.skipDepth > 0 {
+		return nil
+	}
+	if !c.writer.charge(int64(len(text))) {
+		return ErrRenditionXHTMLBudget
+	}
+	c.writer.writeText(canonicalEvidenceString(string(text)))
+	return nil
+}
+
+func isDocumentShellElement(tag string) bool {
+	return tag == "html" || tag == "head" || tag == "body"
 }
 
 // openHTMLElement pushes a start tag after applying the HTML rules that end an
@@ -142,7 +171,7 @@ func endsParagraph(tag string) bool {
 // together with any element left open inside it. An unmatched end tag changes
 // nothing.
 func closeHTMLElement(open []string, tag string) []string {
-	for index := range slices.Backward(open) {
+	for index := len(open) - 1; index >= 0; index-- {
 		if open[index] == tag {
 			return open[:index]
 		}
