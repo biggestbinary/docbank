@@ -127,7 +127,7 @@ func newUnitPlacement(evidenceUnitID, rawText string, units []store.RenditionUni
 			placement.pieces = append(placement.pieces, unit)
 		}
 	}
-	if len(placement.pieces) < 2 {
+	if len(placement.pieces) == 0 {
 		return placement
 	}
 	stored := make([]document.RenditionPiece, len(placement.pieces))
@@ -142,13 +142,7 @@ func newUnitPlacement(evidenceUnitID, rawText string, units []store.RenditionUni
 // locate names the heading section holding the chunk's rune range, or nil when
 // no stored piece provably holds most of it.
 func (placement *unitPlacement) locate(runeStart, runeEnd int) *Locator {
-	switch len(placement.pieces) {
-	case 0:
-		return nil
-	case 1:
-		return LocatorFromEvidence(placement.pieces[0].Locator, placement.pieces[0].HeadingPath)
-	}
-	if placement.cuts == nil {
+	if len(placement.pieces) == 0 || placement.cuts == nil {
 		return nil
 	}
 	index := document.PieceOfChunk(placement.cuts, runeStart, runeEnd)

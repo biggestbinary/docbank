@@ -560,10 +560,6 @@ func (searcher *Searcher) semantic(ctx context.Context, query Query) (_ []Candid
 			return nil, coverage, false, store.ErrVectorIndexSourceStale
 		}
 		for _, item := range resolution.Candidates {
-			if len(candidates) == query.VectorLimit {
-				truncated = true
-				break
-			}
 			if _, duplicate := seen[item.NodeID]; duplicate && !query.Scope.PerSection {
 				continue
 			}
@@ -609,6 +605,12 @@ func (searcher *Searcher) semantic(ctx context.Context, query Query) (_ []Candid
 					continue
 				}
 				seenSections[sectionKey] = struct{}{}
+			}
+			// Only a distinct result beyond the limit is lost; a duplicate of one
+			// already returned leaves nothing unread.
+			if len(candidates) == query.VectorLimit {
+				truncated = true
+				break
 			}
 			candidates = append(candidates, Candidate{Document: identity, Lane: LaneSemantic,
 				Rank: len(candidates) + 1, Score: item.Score, RawScore: new(item.Score), Path: item.Path, VectorSpaceID: item.VectorSpaceID,

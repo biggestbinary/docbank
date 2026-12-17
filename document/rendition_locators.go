@@ -155,27 +155,41 @@ func unitCuts(text string) []UnitCut {
 	return result
 }
 
-// VerifiedUnitCuts returns the rune range of each stored piece in an evidence
-// unit's raw text, or nil when the correspondence cannot be proven.
+// VerifiedUnitCuts returns the rune range in an evidence unit's raw text of each
+// stored piece, or nil when the correspondence cannot be proven.
 //
 // BuildRenditionV1 sanitizes the raw text and then cuts the result at its
 // headings, so the stored pieces are not substrings of the raw text, and the
 // raw text's own headings need not match them: the sanitizer can drop or
-// rewrite a heading, a blockquote or HTML, and a limit can truncate the unit.
-// This repeats the sanitization with the rendition's fixed limits and accepts
-// the cut only when (1) the sanitized cut has as many pieces as were stored and
-// each reproduces the checksum of its stored unit, which covers its exact text,
-// and (2) the raw text has the same number of heading pieces, each with the same
-// heading title as the sanitized one. Piece i of the raw text is then piece i of
-// the stored units. Anything else, including a unit truncated by the document
-// budget, returns nil, and a chunk of that unit names no section.
+// rewrite a heading, a blockquote or HTML, and a limit can truncate the unit or
+// keep only the start of it. This repeats the sanitization with the
+// rendition's fixed limits and accepts the stored pieces in one of two shapes:
+//
+//   - the whole unit, as one stored piece whose checksum is that of the whole
+//     sanitized text (a unit with no headings, or one kept whole), and
+//   - a unit cut at headings, where the raw text has as many heading pieces as
+//     the sanitized text and as were stored, each with the same heading title,
+//     and each stored piece reproduces the checksum of its sanitized piece.
+//
+// The checksum covers a piece's exact text, so a lone stored piece that is only
+// the first section of a unit whose later text a budget dropped is never
+// mistaken for the whole unit: it fails the first shape, and a lone piece never
+// has the several cuts the second shape needs. Anything else returns nil, and a
+// chunk of that unit names no section.
 func VerifiedUnitCuts(rawText string, pieces []RenditionPiece) []UnitCut {
-	if len(pieces) < 2 || rawText == "" {
+	if len(pieces) == 0 || rawText == "" {
 		return nil
 	}
 	sanitized, _, _, err := sanitizeRenditionMarkdown(rawText, renditionMaxLinkChars, renditionMaxSourceUnitBytes, math.MaxInt32)
 	if err != nil {
 		return nil
+	}
+	if len(pieces) == 1 {
+		if renditionUnitChecksum(pieces[0].EvidenceUnitID, pieces[0].Order, sanitized,
+			pieces[0].HeadingPath, pieces[0].Locator) != pieces[0].Checksum {
+			return nil
+		}
+		return []UnitCut{{RuneStart: 0, RuneEnd: utf8.RuneCountInString(rawText)}}
 	}
 	cleanCuts, rawCuts := headingCuts(sanitized), headingCuts(rawText)
 	if len(cleanCuts) != len(pieces) || len(rawCuts) != len(pieces) {

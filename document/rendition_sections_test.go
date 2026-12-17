@@ -336,8 +336,9 @@ func TestVerifiedUnitCutsTrustOnlyPiecesTheRenditionStored(t *testing.T) {
 		{name: "heading in raw html", raw: "# Guide\n\nIntro.\n\n<h2>Removed heading</h2>\n\nBody.\n\n## Kept\n\nKept body.\n", unitCap: maxEvidenceUnits},
 		{name: "heading with inline html", raw: "# Guide\n\nIntro.\n\n## Setup <b>bold</b>\n\nSetup text.\n", unitCap: maxEvidenceUnits, verified: true},
 		{name: "heading made only of removed html", raw: "# Guide\n\nIntro.\n\n## <script>x</script>\n\nBody.\n\n## Last\n\nEnd.\n", unitCap: maxEvidenceUnits},
-		{name: "split limit keeps the unit whole", raw: guide, unitCap: 2},
+		{name: "split limit keeps the unit whole", raw: guide, unitCap: 2, verified: true},
 		{name: "document budget truncates the unit", raw: guide, unitCap: maxEvidenceUnits, maxUnit: 40},
+		{name: "document budget keeps only the first section of two", raw: "# A\n\none\n\n# B\n\ntwo\n", unitCap: maxEvidenceUnits, maxUnit: 10},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			evidence := normalizeRenditionEvidence(t, SourceEvidenceV1{ContractVersion: SourceEvidenceContractV1,
@@ -364,7 +365,7 @@ func TestVerifiedUnitCutsTrustOnlyPiecesTheRenditionStored(t *testing.T) {
 			for i, piece := range pieces {
 				headings, scanErr := ScanMarkdownHeadings([]byte(string(raw[cuts[i].RuneStart:cuts[i].RuneEnd])), NewMarkdownSectionParser(), MaxTextNavigationHeadings)
 				require.NoError(t, scanErr)
-				if len(headings) == 0 {
+				if len(headings) == 0 || len(piece.HeadingPath) == 0 {
 					continue
 				}
 				assert.Equal(t, piece.HeadingPath[len(piece.HeadingPath)-1], headings[0].PlainTitle, "piece %d", i)

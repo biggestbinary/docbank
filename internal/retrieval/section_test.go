@@ -120,6 +120,13 @@ func TestSearcherRejectsAnUnknownGranularity(t *testing.T) {
 // returns the units the catalog would store for it.
 func builtUnits(t *testing.T, units ...string) ([]store.RenditionUnitRecord, []document.NormalizedEvidenceUnitV1) {
 	t.Helper()
+	return builtUnitsWithin(t, 1_000_000, units...)
+}
+
+// builtUnitsWithin is builtUnits under a per-unit rune budget, which keeps only
+// the start of a longer unit, as a document budget does.
+func builtUnitsWithin(t *testing.T, maxUnitRunes int, units ...string) ([]store.RenditionUnitRecord, []document.NormalizedEvidenceUnitV1) {
+	t.Helper()
 	source := document.SourceEvidenceV1{ContractVersion: document.SourceEvidenceContractV1,
 		Completeness: document.EvidenceComplete, Family: "text", UnitKind: document.EvidenceUnitSection}
 	for order, text := range units {
@@ -130,7 +137,7 @@ func builtUnits(t *testing.T, units ...string) ([]store.RenditionUnitRecord, []d
 	require.NoError(t, err)
 	evidence, err := document.NormalizeEvidenceV1(source, evidencePolicy)
 	require.NoError(t, err)
-	policy, err := document.NewRenditionPolicy(document.RenditionLimits{MaxDocumentChars: 100_000, MaxUnitRunes: 1_000_000, MaxSegmentRunes: 4_000})
+	policy, err := document.NewRenditionPolicy(document.RenditionLimits{MaxDocumentChars: 100_000, MaxUnitRunes: maxUnitRunes, MaxSegmentRunes: 4_000})
 	require.NoError(t, err)
 	rendition, err := document.BuildRenditionV1(evidence, policy)
 	require.NoError(t, err)
@@ -192,20 +199,27 @@ func TestMediaEvidenceInputNamesNoSectionWhenPiecesDoNotMatchTheRawText(t *testi
 			}
 		})
 	}
-	t.Run("split limit keeps one stored piece", func(t *testing.T) {
-		source := document.SourceEvidenceV1{ContractVersion: document.SourceEvidenceContractV1,
-			Completeness: document.EvidenceComplete, Family: "text", UnitKind: document.EvidenceUnitSection,
-			Units: []document.SourceEvidenceUnitV1{{Order: 0, Text: "# A\n\none\n\n# B\n\ntwo\n", Locator: document.SourceEvidenceLocatorV1{
-				Kind: document.EvidenceLocatorSection, IndexOrigin: document.EvidenceIndexOriginNone}}}}
-		policy, err := document.NewEvidencePolicy(100_000)
-		require.NoError(t, err)
-		evidence, err := document.NormalizeEvidenceV1(source, policy)
-		require.NoError(t, err)
-		// One stored unit for the whole evidence unit, as when the split limit is reached.
-		records := []store.RenditionUnitRecord{{EvidenceUnitID: evidence.Units[0].ID, Locator: sectionLocator("a"), HeadingPath: []string{"A"}}}
-		got := mediaEvidenceInput{evidenceUnitID: evidence.Units[0].ID, rawText: evidence.Units[0].Text, runeStart: 0, runeEnd: 3}.locate(records)
+	t.Run("a budget that keeps only the first section of two", func(t *testing.T) {
+		t.Parallel()
+		const twoSections = "# A\n\none\n\n# B\n\ntwo\n"
+		// Only the start of the unit is stored: one piece, which is not the whole unit.
+		records, evidence := builtUnitsWithin(t, 10, twoSections)
+		require.Len(t, records, 1)
+		chunk := func(substring string) *Locator {
+			start, end := runeRange(evidence[0].Text, substring)
+			return mediaEvidenceInput{evidenceUnitID: evidence[0].ID, rawText: evidence[0].Text, runeStart: start, runeEnd: end}.locate(records)
+		}
+		assert.Nil(t, chunk("two"), "a chunk of the section that was not retained names no section")
+		assert.Nil(t, chunk("one"), "a retained fragment of a larger unit is not proof of the whole unit")
+	})
+	t.Run("a unit kept whole holds every chunk", func(t *testing.T) {
+		t.Parallel()
+		records, evidence := builtUnits(t, "# Only\n\nbody words\n")
+		require.Len(t, records, 1)
+		start, end := runeRange(evidence[0].Text, "body words")
+		got := mediaEvidenceInput{evidenceUnitID: evidence[0].ID, rawText: evidence[0].Text, runeStart: start, runeEnd: end}.locate(records)
 		require.NotNil(t, got)
-		assert.Equal(t, "a", got.AnchorID, "the whole unit is the one stored section")
+		assert.Equal(t, records[0].Locator.AnchorID, got.AnchorID)
 	})
 }
 
@@ -224,16 +238,16 @@ func TestSearcherSemanticSectionsKeepTheBestChunkAcrossPages(t *testing.T) {
 	}
 	best, worse, usage, other := chunk(8, "c1"), chunk(8, "c22"), chunk(8, "c333"), chunk(9, "c4444")
 	backend.semantic = []store.SemanticSearchCandidate{best, worse, usage, other}
-	input := func(unit string) mediaEvidenceInput {
-		return mediaEvidenceInput{excerpt: unit, evidenceUnitID: unit, runeStart: 0, runeEnd: 10}
+	// Two evidence units, each one stored piece that is the whole unit.
+	records, evidence := builtUnits(t, "# Setup\n\nsetup words\n", "# Usage\n\nusage words\n")
+	require.Len(t, records, 2)
+	input := func(unit int) mediaEvidenceInput {
+		return mediaEvidenceInput{excerpt: evidence[unit].ID, evidenceUnitID: evidence[unit].ID, rawText: evidence[unit].Text, runeStart: 0, runeEnd: 10}
 	}
 	searcher.mediaEvidence = &MediaEvidenceResolver{blobs: missingMediaBlobs{}, cache: map[store.SearchMediaEvidence]map[string]mediaEvidenceInput{
-		artifacts: {"c1": input("setup"), "c22": input("setup"), "c333": input("usage"), "c4444": input("setup")},
+		artifacts: {"c1": input(0), "c22": input(0), "c333": input(1), "c4444": input(0)},
 	}}
-	backend.units = []store.RenditionUnitRecord{
-		{EvidenceUnitID: "setup", Locator: sectionLocator("guide/setup"), HeadingPath: []string{"guide", "setup"}},
-		{EvidenceUnitID: "usage", Locator: sectionLocator("guide/usage"), HeadingPath: []string{"guide", "usage"}},
-	}
+	backend.units = records
 	backend.semanticPages = []store.SemanticSearchResolution{
 		{Candidates: []store.SemanticSearchCandidate{best, worse}, Truncated: true, NextNeighbor: 1},
 		{Candidates: []store.SemanticSearchCandidate{usage, other}},
@@ -244,12 +258,12 @@ func TestSearcherSemanticSectionsKeepTheBestChunkAcrossPages(t *testing.T) {
 		Authorization: retrievalAuthorization(descriptor)})
 	require.NoError(t, err)
 	require.Len(t, report.Results, 3)
-	assert.Equal(t, "guide/setup", report.Results[0].Document.AnchorID)
+	assert.Equal(t, records[0].Locator.AnchorID, report.Results[0].Document.AnchorID)
 	assert.Equal(t, int64(8), report.Results[0].Document.NodeID)
 	assert.Equal(t, best.InputID, report.Results[0].Evidence[0].InputID, "a section keeps its best chunk")
-	assert.Equal(t, "guide/usage", report.Results[1].Document.AnchorID, "another section of the same document ranks apart")
+	assert.Equal(t, records[1].Locator.AnchorID, report.Results[1].Document.AnchorID, "another section of the same document ranks apart")
 	assert.Equal(t, int64(9), report.Results[2].Document.NodeID)
-	assert.Equal(t, "guide/setup", report.Results[2].Locator.AnchorID, "sections of different documents never merge")
+	assert.Equal(t, records[0].Locator.AnchorID, report.Results[2].Locator.AnchorID, "sections of different documents never merge")
 	require.Empty(t, backend.semanticPages)
 }
 
@@ -432,6 +446,45 @@ func TestSearcherSemanticSectionsStayTruncatedWhenTheLimitCutsThemOff(t *testing
 			report, err = searcher.Search(t.Context(), query)
 			require.NoError(t, err)
 			assert.True(t, report.Truncated, "the lane stopped at its limit with neighbors left")
+		})
+	}
+}
+
+// Exactly VectorLimit distinct sections, then more chunks of those sections on
+// a page that exhausts the neighbors, leaves nothing unread.
+func TestSearcherSemanticSectionsAtTheLimitIgnoreDuplicateChunks(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []Mode{ModeSemantic, ModeHybrid} {
+		t.Run(string(mode), func(t *testing.T) {
+			t.Parallel()
+			searcher, backend, fixture, query, _ := sectionedSearcher(t, mode, 10, 3)
+			backend.semanticPages = fixture.pages(60) // one exhausted page: 20 chunks of each section
+			report, err := searcher.Search(t.Context(), query)
+			require.NoError(t, err)
+			assert.False(t, report.Truncated, "the chunks past the third section only repeat returned sections")
+			var anchors []string
+			for _, result := range report.Results {
+				if result.SemanticRank != 0 {
+					anchors = append(anchors, result.Document.AnchorID)
+				}
+			}
+			assert.Equal(t, fixture.anchors, anchors)
+
+			// The same limit with a fourth, distinct section after them is cut off.
+			searcher, backend, fixture, query, _ = sectionedSearcher(t, mode, 10, 2)
+			backend.semanticPages = fixture.pages(60)
+			report, err = searcher.Search(t.Context(), query)
+			require.NoError(t, err)
+			assert.True(t, report.Truncated, "a third distinct section was dropped")
+
+			// An unread backend page after the limit is still truncation, whatever it holds.
+			searcher, backend, fixture, query, _ = sectionedSearcher(t, mode, 10, 3)
+			pages := fixture.pages(60)
+			pages[0].Truncated = true
+			backend.semanticPages = pages
+			report, err = searcher.Search(t.Context(), query)
+			require.NoError(t, err)
+			assert.True(t, report.Truncated, "the backend reports neighbors it did not resolve")
 		})
 	}
 }
