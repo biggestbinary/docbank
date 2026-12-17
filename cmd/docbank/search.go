@@ -424,7 +424,7 @@ func runSimilarSearch(cmd *cobra.Command, c *daemonconn.Connection, selector nod
 	}
 	report, err := c.SimilarDocuments(cmd.Context(), api.DocumentSimilarRequest{
 		Selector: api.ProcessingSelector{NodeID: node.ID, ContentVersionID: version, Profile: options.Profile}, BindingID: binding, Limit: options.Limit,
-		Fence: api.DocumentSourceFence{VaultUID: info.VaultID, ContentVersionIDs: options.ContentVersionIDs}})
+		Fence: api.DocumentSimilarFence{VaultUID: info.VaultID, ContentVersionIDs: options.ContentVersionIDs}})
 	if err != nil {
 		return err
 	}
@@ -566,7 +566,7 @@ func validateDocumentSearchOptions(query string, options documentSearchCLIOption
 		limit = processing.MaxSourceFenceIDs
 	}
 	if len(options.ContentVersionIDs) > limit {
-		return usageError(fmt.Errorf("at most %d --source-version values are allowed", limit))
+		return usageError(fmt.Errorf("at most %d --source-version values are allowed; for long lists, POST /api/v1/search", limit))
 	}
 	seen := make(map[string]struct{}, len(options.ContentVersionIDs))
 	for _, versionID := range options.ContentVersionIDs {
@@ -758,7 +758,7 @@ func init() {
 	searchCmd.Flags().StringVar(&searchBinding, "binding", "",
 		"embedding binding for semantic or hybrid search")
 	searchCmd.Flags().StringSliceVar(&searchSourceVersions, "source-version", nil,
-		"search only these document version UUIDs (repeatable)")
+		"search only these document version UUIDs (repeatable; the daemon accepts 65,536, but the operating system limits the command line, so send long lists over HTTP)")
 	searchCmd.Flags().BoolVar(&searchExplain, "explain", false,
 		"show bounded retrieval stages (no raw vectors)")
 	searchCmd.Flags().BoolVar(&searchRerank, "rerank", false,

@@ -2485,6 +2485,15 @@ export interface DocumentSearchValidationRequest {
   rerank?: boolean;
 }
 
+export interface DocumentSimilarFence {
+  /**
+     * @minItems 1
+     * @maxItems 4096
+     */
+  content_version_ids: string[];
+  vault_uid: string;
+}
+
 export type DocumentSimilarReportState = typeof DocumentSimilarReportState[keyof typeof DocumentSimilarReportState];
 
 
@@ -2553,7 +2562,7 @@ export interface DocumentSimilarRequest {
   readonly $schema?: string;
   /** @maxLength 128 */
   binding_id?: string;
-  fence: DocumentSourceFence;
+  fence: DocumentSimilarFence;
   /**
      * @minimum 1
      * @maximum 100

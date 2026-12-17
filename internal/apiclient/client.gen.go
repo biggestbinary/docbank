@@ -33477,6 +33477,8 @@ type DocumentSearchValidation = api.DocumentSearchValidation
 
 type DocumentSearchValidationRequest = api.DocumentSearchValidationRequest
 
+type DocumentSimilarFence = api.DocumentSimilarFence
+
 type DocumentSimilarReport = api.DocumentSimilarReport
 
 type DocumentSimilarRequest = api.DocumentSimilarRequest

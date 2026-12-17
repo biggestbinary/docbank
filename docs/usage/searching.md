@@ -36,8 +36,8 @@ anchor, and cannot be combined with processing-mode flags or `--similar-to`.
 HTTP search and the document catalog accept `source_present=true` and echo it
 in their responses. Processing search filters accept the same boolean and
 search every matching live file without a version cap, which applies to
-explicit version lists (65,536 for search). Empty scopes still run a normal search, including query
-and profile validation. These observations do not establish that every unmarked
+explicit version lists (65,536 for search). Empty scopes still run a normal
+search, including query and profile validation. These observations do not establish that every unmarked
 source exists. To find other documents holding the same bytes, use
 `GET /api/v1/duplicates`.
 

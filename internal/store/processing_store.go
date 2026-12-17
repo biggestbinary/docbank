@@ -57,6 +57,15 @@ func (s *Store) searchSourceFenceLimit() int {
 	return MaxSearchSourceFenceIDs
 }
 
+// boundResolvedSourceFence rejects a fence above the resolved-fence bound. Coverage
+// and similarity use it, because they return or pairwise score the whole fence.
+func (s *Store) boundResolvedSourceFence(ids []string) error {
+	if limit := s.resolvedSourceFenceLimit(); len(ids) > limit {
+		return fmt.Errorf("%w: source fence exceeds %d content versions", ErrInvalidProcessingSourceFence, limit)
+	}
+	return nil
+}
+
 func (s *Store) resolvedSourceFenceLimit() int {
 	if s.maxSearchSourceFenceIDs > 0 {
 		return s.maxSearchSourceFenceIDs

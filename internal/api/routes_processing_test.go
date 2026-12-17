@@ -13,6 +13,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -171,6 +172,27 @@ func TestProcessingCoverageReportsConfiguredEmbeddingUnavailableBeforeFirstRun(t
 	require.Equal(t, http.StatusOK, response.StatusCode, body)
 	assert.Contains(t, body, `"name":"semantic"`)
 	assert.Contains(t, body, `"state":"unavailable"`)
+}
+
+// Coverage returns counts for every named version, so it keeps the 4,096 bound
+// that search no longer shares.
+func TestProcessingCoverageKeepsResolvedFenceBound(t *testing.T) {
+	t.Parallel()
+	ts, catalog := newTestServer(t, configureProcessingTestService(t))
+	node := createFileWithContent(t, ts, catalog, "/coverage-bound.txt", "synthetic coverage bound\n")
+	query := func(size int) string {
+		values := url.Values{"profile": {"private"}, "vault_uid": {catalog.VaultID()}}
+		values.Add("content_version_id", node.CurrentVersionID)
+		for index := 1; index < size; index++ {
+			values.Add("content_version_id", fmt.Sprintf("00000000-0000-4000-8000-%012d", index))
+		}
+		return "/api/v1/coverage?" + values.Encode()
+	}
+	response, body := get(t, ts, query(processing.MaxSourceFenceIDs), nil)
+	require.Equal(t, http.StatusOK, response.StatusCode, "4096 versions")
+	_ = body
+	response, body = get(t, ts, query(processing.MaxSourceFenceIDs+1), nil)
+	assert.Equal(t, http.StatusUnprocessableEntity, response.StatusCode, body)
 }
 
 func TestProcessingClientReturnsCompletedEmbeddingIDs(t *testing.T) {

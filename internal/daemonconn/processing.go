@@ -510,7 +510,11 @@ func validateDocumentSimilarReport(request api.DocumentSimilarRequest, report ap
 		converted.Results = append(converted.Results, api.DocumentSearchResult{VaultUID: result.VaultUID, NodeID: result.NodeID,
 			ContentVersionID: result.ContentVersionID, Rank: result.Rank, SemanticRank: result.Rank, Score: result.Score, Path: result.Path, Evidence: result.Evidence})
 	}
-	return validateDocumentSearchReport(api.DocumentSearchRequest{Mode: "semantic", Limit: request.Limit, Fence: request.Fence}, converted)
+	if len(request.Fence.ContentVersionIDs) > processing.MaxSourceFenceIDs {
+		return errors.New("request fence identity is invalid")
+	}
+	return validateDocumentSearchReport(api.DocumentSearchRequest{Mode: "semantic", Limit: request.Limit,
+		Fence: api.DocumentSourceFence(request.Fence)}, converted)
 }
 
 func validateDocumentSearchReport(request api.DocumentSearchRequest, report api.DocumentSearchReport) error {
