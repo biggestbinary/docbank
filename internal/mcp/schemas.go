@@ -29,6 +29,7 @@ const (
 	schemaRevisionField       = "revision"
 	schemaLimitField          = "limit"
 	schemaOffsetField         = "offset"
+	schemaNextOffsetField     = "next_offset"
 	schemaCursorField         = "cursor"
 	schemaJobIDField          = "job_id"
 	schemaCreatedAtField      = "created_at"

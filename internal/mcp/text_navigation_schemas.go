@@ -41,11 +41,11 @@ func textOutlineSchemas() (schema, schema) {
 			schemaOffsetField: integerSchema(0, document.MaxTextNavigationHeadings+1),
 		}, "citation", schemaOffsetField), rootObjectSchema(withPrivateCache(schema{
 			"citation": textCitationObjectSchema(), "document_chars": integerSchema(1, math.MaxInt32),
-			"enclosing_section": textSectionRangeSchema(),
-			schemaOffsetField:   integerSchema(0, document.MaxTextNavigationHeadings+1),
-			schemaTotalField:    integerSchema(1, document.MaxTextNavigationHeadings+1),
-			"sections":          arraySchema(entry, document.TextOutlinePageSize),
-			"next_offset":       integerSchema(1, document.MaxTextNavigationHeadings),
+			"enclosing_section":   textSectionRangeSchema(),
+			schemaOffsetField:     integerSchema(0, document.MaxTextNavigationHeadings+1),
+			schemaTotalField:      integerSchema(1, document.MaxTextNavigationHeadings+1),
+			"sections":            arraySchema(entry, document.TextOutlinePageSize),
+			schemaNextOffsetField: integerSchema(1, document.MaxTextNavigationHeadings),
 		}), cacheRequired("citation", "document_chars", "enclosing_section",
 			schemaOffsetField, schemaTotalField, "sections")...)
 }
@@ -56,7 +56,7 @@ func textSectionSchemas() (schema, schema) {
 	pageProperties, identity := sectionIdentityProperties(schema{
 		"citation": textCitationObjectSchema(), "section": textSectionRangeSchema(),
 		schemaOffsetField: integerSchema(0, math.MaxInt32), "actual_start": integerSchema(0, math.MaxInt32),
-		"actual_end": integerSchema(0, math.MaxInt32), "next_offset": integerSchema(0, math.MaxInt32),
+		"actual_end": integerSchema(0, math.MaxInt32), schemaNextOffsetField: integerSchema(0, math.MaxInt32),
 		"complete": booleanSchema(), "text": stringSchema(document.MaxTextSectionChars),
 		"text_sha256": sha256Schema(), "text_bytes": integerSchema(0, 4*document.MaxTextSectionChars),
 		"resolved_by": enumSchema(document.SectionResolvedByRange, document.SectionResolvedByAnchor,
@@ -70,5 +70,5 @@ func textSectionSchemas() (schema, schema) {
 			"max_chars":               integerSchema(1, document.MaxTextSectionChars),
 		}, "citation", schemaOffsetField, "max_chars"), rootObjectSchema(withPrivateCache(pageProperties),
 			cacheRequired(append([]string{"citation", "section", schemaOffsetField, "actual_start", "actual_end",
-				"next_offset", "complete", "text", "text_sha256", "text_bytes", "resolved_by"}, identity...)...)...)
+				schemaNextOffsetField, "complete", "text", "text_sha256", "text_bytes", "resolved_by"}, identity...)...)...)
 }

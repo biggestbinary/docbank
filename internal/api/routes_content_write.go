@@ -34,7 +34,7 @@ func registerContentWriteOpenAPI(api huma.API) {
 				Schema: &huma.Schema{Type: "integer", Format: "int64"}},
 			{Name: "If-Match", In: "header", Required: true, Description: "Quoted or bare current node revision",
 				Schema: &huma.Schema{Type: openAPIStringType}},
-			{Name: ProvenanceHeader, In: "header", Description: provenanceHeaderDescription,
+			{Name: ProvenanceHeader, In: mailboxHeaderLocation, Description: provenanceHeaderDescription,
 				Schema: &huma.Schema{Type: openAPIStringType}},
 			{Name: BlobHashHeader, In: "header", Required: true,
 				Description: "Expected lowercase hexadecimal SHA-256 of the request body",

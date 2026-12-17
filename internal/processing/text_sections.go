@@ -84,7 +84,7 @@ func buildTextSectionIndex(
 }
 
 // describe fills each section's anchor, heading path, content hash and lines.
-func (index *textSectionIndex) describe(data []byte, headings []document.MarkdownHeading) {
+func (index textSectionIndex) describe(data []byte, headings []document.MarkdownHeading) {
 	anchored := make([]document.SectionHeading, len(headings))
 	for i, heading := range headings {
 		anchored[i] = heading.SectionHeading()

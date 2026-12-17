@@ -53,7 +53,7 @@ func registerUploadOpenAPI(api huma.API) {
 			{Name: "name", In: openAPIQueryLocation, Required: true,
 				Description: "Virtual filename; must equal the multipart filename", Schema: &huma.Schema{Type: openAPIStringType, MinLength: new(1)}},
 			{Name: "X-Docbank-URL-Fetch", In: "header", Description: "JSON URL fetch evidence", Schema: &huma.Schema{Type: openAPIStringType}},
-			{Name: ProvenanceHeader, In: "header", Description: provenanceHeaderDescription,
+			{Name: ProvenanceHeader, In: mailboxHeaderLocation, Description: provenanceHeaderDescription,
 				Schema: &huma.Schema{Type: openAPIStringType}},
 			{Name: BlobHashHeader, In: "header", Required: true,
 				Description: "Expected lowercase hexadecimal SHA-256 of the file payload",
