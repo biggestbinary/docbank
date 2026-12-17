@@ -176,10 +176,11 @@ and the "Fork evals" section (plus its two cross-references) in
 
 Two things are easy to confuse, so keep them apart:
 
-- **Landed on fork `main`.** Everything in the [Strict changelog](#strict-changelog),
+- **Landed on fork `main`.** Every merged entry in the [Strict changelog](#strict-changelog),
   including #30 (merge of `upstream/main` `b114747e`, v0.21.0, storage schema 51;
-  fork `main` `47fc3f8a`) and the fork-only cleanups #31 to #33. Nothing here has
-  gone to `kenn-io/docbank`.
+  fork `main` `47fc3f8a`) and #31 to #33. #27 and #28 are still open and are not
+  landed. #31 and #32 are fork cleanups whose code fixes are upstream-bound; #33
+  is fork-only. Nothing here has gone to `kenn-io/docbank`.
 - **Upstream candidates.** Curated, squashed series on `upstream/main`
   (`b114747e`), the only thing a later cherry-pick would use. They contain no
   fork-only path, consumer product name or real data.
