@@ -180,7 +180,7 @@ func (p *Provider) Render(ctx context.Context, upload document.AuthorizedUpload,
 func warnings(filename string, externalReferences bool) []string {
 	var codes []string
 	if strings.EqualFold(filepath.Ext(filename), ".doc") {
-		codes = append(codes, "converted_format")
+		codes = append(codes, document.RenditionWarningConvertedFormat)
 	}
 	if externalReferences {
 		codes = append(codes, "external_references_blocked")

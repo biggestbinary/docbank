@@ -40,7 +40,7 @@ const (
 	// WarningPartialOCRFailure is set when at least one page is a placeholder.
 	WarningPartialOCRFailure = document.RenditionWarningPartialOCRFailure
 	// WarningDegradedProvenance is set with WarningPartialOCRFailure.
-	WarningDegradedProvenance = "degraded_provenance"
+	WarningDegradedProvenance = document.RenditionWarningDegradedProvenance
 
 	defaultOCRDPI         = 300
 	defaultOCRPageTimeout = 2 * time.Minute

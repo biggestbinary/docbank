@@ -3,7 +3,6 @@ package localtext
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +14,7 @@ import (
 	"strings"
 
 	"go.kenn.io/docbank/document"
+	"go.kenn.io/docbank/document/internal/mhtmlparse"
 	"go.kenn.io/docbank/document/internal/providerutil"
 	"go.kenn.io/docbank/internal/recordtime"
 	"golang.org/x/net/html/charset"
@@ -203,7 +203,7 @@ func (w *emlWalker) multipart(mediaType string, params map[string]string, body i
 			return "", err
 		}
 		children = append(children, child{text: text, err: err,
-			contentID: strings.Trim(strings.TrimSpace(part.Header.Get("Content-Id")), "<>")})
+			contentID: mhtmlparse.TrimContentID(part.Header.Get("Content-Id"))})
 	}
 	switch mediaType {
 	case "multipart/alternative":
@@ -221,7 +221,7 @@ func (w *emlWalker) multipart(mediaType string, params map[string]string, body i
 	case "multipart/related":
 		// The root is the start part, else the first; the rest are resources.
 		root := 0
-		if start := strings.Trim(params["start"], "<> "); start != "" {
+		if start := mhtmlparse.TrimContentID(params["start"]); start != "" {
 			for index, c := range children {
 				if c.contentID == start {
 					root = index
@@ -251,7 +251,7 @@ func (w *emlWalker) decodeText(header textproto.MIMEHeader, charsetLabel string,
 	case "quoted-printable":
 		body = quotedprintable.NewReader(body)
 	case "base64":
-		body = base64.NewDecoder(base64.StdEncoding, &whitespaceStripper{reader: body})
+		body = mhtmlparse.NewBase64Reader(body)
 	}
 	if charsetLabel != "" {
 		decoded, err := charset.NewReaderLabel(charsetLabel, body)
@@ -269,19 +269,6 @@ func (w *emlWalker) decodeText(header textproto.MIMEHeader, charsetLabel string,
 	}
 	text := strings.ToValidUTF8(string(raw), "\uFFFD")
 	return []byte(strings.ReplaceAll(text, "\x00", "")), nil
-}
-
-type whitespaceStripper struct{ reader io.Reader }
-
-func (s *whitespaceStripper) Read(p []byte) (int, error) {
-	count, err := s.reader.Read(p)
-	kept := p[:0]
-	for _, b := range p[:count] {
-		if b != '\r' && b != '\n' && b != ' ' && b != '\t' {
-			kept = append(kept, b)
-		}
-	}
-	return len(kept), err
 }
 
 func decodeHeader(value string) string {

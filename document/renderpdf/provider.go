@@ -23,7 +23,7 @@ const (
 	// ProviderID identifies the provider descriptor.
 	ProviderID = "renderpdf.libreoffice-sandbox-v1"
 	// WarningConvertedFormat marks text read from a converted PDF.
-	WarningConvertedFormat = "converted_format"
+	WarningConvertedFormat = document.RenditionWarningConvertedFormat
 
 	renderProvider  = providerutil.Provider("renderpdf")
 	providerVersion = "renderpdf-provider/v1:convert-then-pdf-text;word=pages;other=degraded"

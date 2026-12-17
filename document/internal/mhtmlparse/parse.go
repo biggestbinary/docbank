@@ -117,7 +117,7 @@ func Parse(data []byte, limits Limits, keep func(mediaType string) bool) (*Archi
 	if err != nil || (mediaType != MediaType && mediaType != "application/x-mimearchive") || params["boundary"] == "" {
 		return nil, fmt.Errorf("%w: top-level content type", ErrNotArchive)
 	}
-	archive := &Archive{Start: strings.Trim(strings.TrimSpace(params["start"]), "<>")}
+	archive := &Archive{Start: TrimContentID(params["start"])}
 	walker := walker{archive: archive, limits: limits, keep: keep}
 	if err := walker.multipart(reader.R, params["boundary"], header.Get("Content-Transfer-Encoding"), 1); err != nil {
 		return nil, err
@@ -186,7 +186,7 @@ func (w *walker) part(part *multipart.Part, depth int) error {
 	}
 	leaf := Part{
 		Index: len(w.archive.Parts), MediaType: mediaType, Params: params,
-		ContentID:       strings.Trim(strings.TrimSpace(part.Header.Get("Content-Id")), "<>"),
+		ContentID:       TrimContentID(part.Header.Get("Content-Id")),
 		ContentLocation: strings.TrimSpace(part.Header.Get("Content-Location")),
 	}
 	decoded, err := transferReader(part, part.Header.Get("Content-Transfer-Encoding"))
@@ -289,12 +289,24 @@ func drain(reader io.Reader) error {
 	return err
 }
 
+// TrimContentID strips surrounding ASCII whitespace and angle brackets from a
+// MIME Content-Id or multipart/related start parameter.
+func TrimContentID(value string) string {
+	return strings.TrimSpace(strings.Trim(strings.TrimSpace(value), "<>"))
+}
+
+// NewBase64Reader decodes a MIME base64 stream after stripping folded ASCII
+// whitespace so space-folded or unpadded mail bodies still decode.
+func NewBase64Reader(body io.Reader) io.Reader {
+	return base64.NewDecoder(base64.StdEncoding, &lineStripper{reader: body})
+}
+
 func transferReader(body io.Reader, encoding string) (io.Reader, error) {
 	switch strings.ToLower(strings.TrimSpace(encoding)) {
 	case "", "7bit", "8bit", "binary":
 		return body, nil
 	case "base64":
-		return base64.NewDecoder(base64.StdEncoding, &lineStripper{reader: body}), nil
+		return NewBase64Reader(body), nil
 	case "quoted-printable":
 		return quotedprintable.NewReader(body), nil
 	default:
