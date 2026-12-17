@@ -16,11 +16,22 @@
 //
 //   - whether one request with the whole fence succeeds, and its status;
 //   - the sharded workaround a client needs under a 4,096-version cap: one
-//     request per shard, results merged by the reported score;
+//     request per shard, merged two ways. A lexical-only search fuses a single
+//     lane, so the fused "score" is only 1/(60+rank) inside one shard: every
+//     shard's best hit ties, and a merge by that score cannot order shards.
+//     The raw "lexical_score" (BM25) is the only comparable value, so it is
+//     merged too and reported as the better workaround;
 //   - for each way of asking, how many of the true top 20 it returns (recall)
 //     and how many sit at their true rank (rank_exact);
 //   - leaked hits: results outside the fence, replacement versions included;
-//   - latency p50 and p95 of the single request and of the sharded set.
+//   - latency p50 and p95 of the single request and of each sharded set.
+//
+// Every document is indexed before a measurement starts: the eval searches
+// each seeded, unqualified and replacement version through a fence naming only
+// that version, until the search returns it, so no upload order is assumed.
+// Semantic and hybrid lanes need embeddings for the whole vault, which a
+// stand-in embedder would take hours to build at this size, so they are not
+// measured here; BenchmarkLargeFenceLanes in internal/store covers them.
 //
 // A binary with the 4,096 cap rejects the single request with HTTP 422. All
 // words are made-up syllables from this file, so no private data is involved.
@@ -47,6 +58,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -62,7 +75,7 @@ const (
 	replaced      = 500
 	shardSize     = 4096
 	topK          = 20
-	waitBudget    = 50 * time.Minute
+	waitBudget    = 120 * time.Minute
 	requestBudget = 5 * time.Minute
 	repeats       = 5
 	query         = "zorvan"
@@ -115,9 +128,10 @@ func (e *env) call(method, path string, body any, headers map[string]string) (in
 }
 
 type hit struct {
-	Version string  `json:"content_version_id"`
-	Score   float64 `json:"score"`
-	Rank    int     `json:"rank"`
+	Version string   `json:"content_version_id"`
+	Score   float64  `json:"score"`
+	BM25    *float64 `json:"lexical_score"`
+	Rank    int      `json:"rank"`
 }
 
 func (e *env) search(ids []string) (int, []hit, float64) {
@@ -135,25 +149,88 @@ func (e *env) search(ids []string) (int, []hit, float64) {
 	return status, report.Results, elapsed
 }
 
-// sharded is the client-side workaround under a 4,096-version cap.
+// sharded is the client-side workaround under a 4,096-version cap. It returns
+// every shard's hits and the total request time.
 func (e *env) sharded(ids []string) ([]hit, float64) {
-	var merged []hit
+	var all []hit
 	var elapsed float64
 	for start := 0; start < len(ids); start += shardSize {
 		status, hits, took := e.search(ids[start:min(start+shardSize, len(ids))])
 		require.Equal(e.t, http.StatusOK, status)
-		merged, elapsed = append(merged, hits...), elapsed+took
+		all, elapsed = append(all, hits...), elapsed+took
 	}
+	return all, elapsed
+}
+
+// mergeBy orders hits by a key, best first. A stable sort keeps shard order
+// for equal keys, as a client merging by that key would.
+func mergeBy(hits []hit, key func(hit) float64) []hit {
+	merged := slices.Clone(hits)
 	slices.SortStableFunc(merged, func(a, b hit) int {
 		switch {
-		case a.Score > b.Score:
+		case key(a) > key(b):
 			return -1
-		case a.Score < b.Score:
+		case key(a) < key(b):
 			return 1
 		}
 		return 0
 	})
-	return merged, elapsed
+	return merged
+}
+
+func fused(h hit) float64 { return h.Score }
+func bm25(h hit) float64 {
+	if h.BM25 == nil {
+		return 0
+	}
+	return *h.BM25
+}
+
+// ties counts adjacent top-k hits whose merge key is equal.
+func ties(hits []hit, key func(hit) float64) float64 {
+	var n float64
+	for i := 1; i < min(len(hits), topK); i++ {
+		if key(hits[i]) == key(hits[i-1]) {
+			n++
+		}
+	}
+	return n
+}
+
+// indexed waits until every version is searchable in the exact way the
+// measurement searches it: a fence naming that one version returns it for the
+// query. This replaces upload-order sentinels, which prove nothing about the
+// versions uploaded before them. It runs a few requests at once.
+func (e *env) indexed(ctx context.Context, what string, ids []string) {
+	const workers = 8
+	var (
+		wg     sync.WaitGroup
+		next   atomic.Int64
+		failed atomic.Value
+	)
+	for range workers {
+		wg.Go(func() {
+			for failed.Load() == nil {
+				index := int(next.Add(1)) - 1
+				if index >= len(ids) {
+					return
+				}
+				err := evalkit.WaitFor(ctx, what, func() bool {
+					status, raw, err := e.d.HTTP(ctx, http.MethodPost, "/api/v1/search", map[string]any{
+						"query": query, "mode": "lexical", "profile": profile, "limit": 1,
+						"fence": map[string]any{"vault_uid": e.vault, "content_version_ids": []string{ids[index]}}}, nil)
+					return err == nil && status == http.StatusOK && strings.Contains(raw, ids[index])
+				})
+				if err != nil {
+					failed.CompareAndSwap(nil, err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if err, _ := failed.Load().(error); err != nil {
+		require.NoError(e.t, err)
+	}
 }
 
 func (e *env) upload(name, content string) {
@@ -219,15 +296,6 @@ func TestEval(t *testing.T) {
 	require.NoError(t, d.Refresh(ctx))
 	waitCtx, cancel := context.WithTimeout(ctx, waitBudget)
 	defer cancel()
-	// Lexical search needs only the text rendition, not the embedding backlog.
-	for _, probe := range []string{unique("qual", total-1), unique("unqual", unqualified-1)} {
-		require.NoError(t, evalkit.WaitFor(waitCtx, "lexical index of "+probe, func() bool {
-			status, raw := e.call(http.MethodPost, "/api/v1/search", map[string]any{"query": probe, "mode": "lexical",
-				"profile": profile, "limit": 1, "scope": map[string]any{"kind": "all_live"}}, nil)
-			return status == http.StatusOK && strings.Contains(raw, `"content_version_id"`)
-		}))
-	}
-	t.Logf("lexical index ready in %s", time.Since(started).Round(time.Second))
 	_, raw, err := d.HTTP(ctx, http.MethodGet, "/api/v1/vault", nil, nil)
 	require.NoError(t, err)
 	var vault struct {
@@ -236,41 +304,47 @@ func TestEval(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(raw), &vault))
 	e.vault = vault.ID
 
-	fence := make([]string, 0, total)
-	for _, doc := range docs {
-		_, raw := e.call(http.MethodGet, "/api/v1/path?path="+url.QueryEscape("/eval/"+doc.name), nil, nil)
+	currentVersion := func(name string) (int64, int64, string) {
+		_, raw := e.call(http.MethodGet, "/api/v1/path?path="+url.QueryEscape("/eval/"+name), nil, nil)
 		var node struct {
 			ID       int64  `json:"id"`
 			Revision int64  `json:"revision"`
 			Current  string `json:"current_version_id"`
 		}
 		require.NoError(t, json.Unmarshal([]byte(raw), &node))
-		doc.id, doc.revised, doc.v1 = node.ID, node.Revision, node.Current
+		return node.ID, node.Revision, node.Current
+	}
+	var others []string
+	for i := range unqualified {
+		_, _, version := currentVersion(fmt.Sprintf("u-%06d.txt", i))
+		others = append(others, version)
+	}
+	fence := make([]string, 0, total)
+	for _, doc := range docs {
+		doc.id, doc.revised, doc.v1 = currentVersion(doc.name)
 		fence = append(fence, doc.v1)
 	}
+	e.indexed(waitCtx, "every seeded version searchable", append(slices.Clone(fence), others...))
+	t.Logf("seeded versions indexed in %s", time.Since(started).Round(time.Second))
 	// Replace a spread of qualified, low-ranking documents with a
 	// stronger unqualified version. The fence keeps naming the retained v1.
-	lastReplacement := ""
+	var replacements []string
 	for i := 0; i < min(replaced, total/10); i++ {
 		doc := docs[i*10+1]
 		if doc.tf > 3 || doc.v2 != "" {
 			continue
 		}
 		doc.v2 = e.replace(doc, text(60, "repl", i))
-		lastReplacement = unique("repl", i)
+		replacements = append(replacements, doc.v2)
 	}
+	require.NotEmpty(t, replacements)
 	slices.Sort(fence)
 	member := make(map[string]bool, len(fence))
 	for _, id := range fence {
 		member[id] = true
 	}
-	// The index catches up with the last replacement.
-	require.NotEmpty(t, lastReplacement)
-	require.NoError(t, evalkit.WaitFor(waitCtx, "replacement versions indexed", func() bool {
-		status, raw := e.call(http.MethodPost, "/api/v1/search", map[string]any{"query": lastReplacement, "mode": "lexical",
-			"profile": profile, "limit": 1, "scope": map[string]any{"kind": "all_live"}}, nil)
-		return status == http.StatusOK && strings.Contains(raw, `"content_version_id"`)
-	}))
+	e.indexed(waitCtx, "every replacement version searchable", replacements)
+	t.Logf("replacement versions indexed in %s", time.Since(started).Round(time.Second))
 
 	truth := make([]string, topK)
 	for i := range topK {
@@ -309,20 +383,31 @@ func TestEval(t *testing.T) {
 		single["latency_p50_ms"] = evalkit.Round(evalkit.Percentile(singleLatency, 0.50))
 		single["latency_p95_ms"] = evalkit.Round(evalkit.Percentile(singleLatency, 0.95))
 	}
-	workaround := result.Group("client-side sharding in 4096-version requests")
-	merged, _ := e.sharded(fence)
-	workaround["requests"] = float64((len(fence) + shardSize - 1) / shardSize)
-	workaround["recall_at_20"], workaround["rank_exact_at_20"], workaround["leaked_hits"] = score(merged)
-	var shardedLatency []float64
-	for range repeats {
-		_, took := e.sharded(fence)
-		shardedLatency = append(shardedLatency, took)
+	all, _ := e.sharded(fence)
+	requests := float64((len(fence) + shardSize - 1) / shardSize)
+	for _, way := range []struct {
+		name string
+		key  func(hit) float64
+	}{
+		{"client-side sharding merged by fused score (1/(60+rank))", fused},
+		{"client-side sharding merged by lexical_score (BM25)", bm25},
+	} {
+		group := result.Group(way.name)
+		merged := mergeBy(all, way.key)
+		group["requests"] = requests
+		group["recall_at_20"], group["rank_exact_at_20"], group["leaked_hits"] = score(merged)
+		group["tied_adjacent_in_top_20"] = ties(merged, way.key)
+		var latency []float64
+		for range repeats {
+			_, took := e.sharded(fence)
+			latency = append(latency, took)
+		}
+		group["latency_p50_ms"] = evalkit.Round(evalkit.Percentile(latency, 0.50))
+		group["latency_p95_ms"] = evalkit.Round(evalkit.Percentile(latency, 0.95))
+		require.Zero(t, group["leaked_hits"], "a fence must never return a version outside it")
 	}
-	workaround["latency_p50_ms"] = evalkit.Round(evalkit.Percentile(shardedLatency, 0.50))
-	workaround["latency_p95_ms"] = evalkit.Round(evalkit.Percentile(shardedLatency, 0.95))
 	result.Report(t)
 
-	require.Zero(t, workaround["leaked_hits"], "a fence must never return a version outside it")
 	if !evalkit.Legacy() {
 		require.Equal(t, float64(http.StatusOK), single["http_status"], "one request must accept the whole fence")
 		require.InDelta(t, topK, single["recall_at_20"], 0, "the fenced top 20 must be the true top 20")
