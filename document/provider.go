@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"go.kenn.io/docbank/internal/canonical"
+	"go.kenn.io/docbank/internal/recordtime"
 )
 
 const (
@@ -384,7 +385,7 @@ func RenderRendition(
 	}
 
 	sealed := cloneRenditionAuthorization(authorization)
-	descriptor, metadata, err := validateRenditionProviderRequestAt(time.Now().UTC(), provider, ownedUpload, sealed)
+	descriptor, metadata, err := validateRenditionProviderRequestAt(recordtime.Now().UTC(), provider, ownedUpload, sealed)
 	if err != nil {
 		return RenditionResult{}, err
 	}
@@ -392,7 +393,7 @@ func RenderRendition(
 	if err != nil {
 		return RenditionResult{}, errors.New("authorization expiry must be canonical")
 	}
-	executionCtx, cancelExecution := context.WithDeadline(ctx, expiresAt)
+	executionCtx, cancelExecution := context.WithDeadline(ctx, recordtime.RuntimeDeadline(expiresAt))
 	defer cancelExecution()
 	stopExecutionClose := context.AfterFunc(executionCtx, func() { _ = ownedUpload.Close() })
 	defer stopExecutionClose()
@@ -408,7 +409,7 @@ func RenderRendition(
 	if contextErr := ctx.Err(); contextErr != nil {
 		return RenditionResult{}, contextErr
 	}
-	if err := validateAuthorizationCurrentAt(sealed, time.Now().UTC()); err != nil {
+	if err := validateAuthorizationCurrentAt(sealed, recordtime.Now().UTC()); err != nil {
 		return RenditionResult{}, err
 	}
 	if contextErr := executionCtx.Err(); contextErr != nil {
@@ -427,7 +428,7 @@ func RenderRendition(
 	if contextErr := ctx.Err(); contextErr != nil {
 		return RenditionResult{}, contextErr
 	}
-	if currentErr := validateAuthorizationCurrentAt(sealed, time.Now().UTC()); currentErr != nil {
+	if currentErr := validateAuthorizationCurrentAt(sealed, recordtime.Now().UTC()); currentErr != nil {
 		return RenditionResult{}, currentErr
 	}
 	if err != nil {
@@ -437,7 +438,7 @@ func RenderRendition(
 		if contextErr := ctx.Err(); contextErr != nil {
 			return RenditionResult{}, contextErr
 		}
-		if currentErr := validateAuthorizationCurrentAt(sealed, time.Now().UTC()); currentErr != nil {
+		if currentErr := validateAuthorizationCurrentAt(sealed, recordtime.Now().UTC()); currentErr != nil {
 			return RenditionResult{}, currentErr
 		}
 		if contextErr := executionCtx.Err(); contextErr != nil {
@@ -445,7 +446,7 @@ func RenderRendition(
 		}
 		return RenditionResult{}, err
 	}
-	if err := validateAuthorizationCurrentAt(sealed, time.Now().UTC()); err != nil {
+	if err := validateAuthorizationCurrentAt(sealed, recordtime.Now().UTC()); err != nil {
 		return RenditionResult{}, err
 	}
 	return result, nil
