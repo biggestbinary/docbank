@@ -462,3 +462,75 @@ func TestVerifiedUnitCutsRefuseUnitsTheByteBoundTruncated(t *testing.T) {
 		})
 	}
 }
+
+// Raw text and its sanitized rendition must agree section by section. A heading
+// count or title that merely matches is not proof: the sanitizer can drop a
+// comment or an HTML block, promote a blockquoted line, or leave a heading that
+// sat in a form. Every such unit is refused, and ordinary Markdown still places.
+func TestVerifiedUnitCutsNeedRawAndRenderedSectionsToAlign(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name     string
+		raw      string
+		verified bool
+	}{
+		// Refused: the raw text and the rendition disagree.
+		{name: "single piece, comment before the heading", raw: "<!-- note -->\n\n# Guide\n\nBody words.\n"},
+		{name: "single piece, second heading dropped as html", raw: "# Guide\n\nBody.\n\n<h2>Two</h2>\n\nMore body.\n"},
+		{name: "single piece, lone blockquoted heading promoted", raw: "> # Guide\n> quoted body\n"},
+		{name: "single piece, lone html heading", raw: "<h1>Guide</h1>\n\nBody words.\n"},
+		{name: "several pieces, quoted heading masks a heading in a removed form",
+			raw: "# A\n\nintro\n\n> # B\n> quoted body\n\n<form>\n\n# B\n\nform body\n\n</form>\n"},
+		{name: "several pieces, heading level differs after sanitizing",
+			raw: "# A\n\nintro\n\n> ## B\n> quoted body\n\n## B\n\nreal body\n"},
+		// Verified: the raw text is what the rendition holds.
+		{name: "headingless unit", raw: "Plain words.\n\nMore plain words.\n", verified: true},
+		{name: "single section", raw: "# Guide\n\nBody words, with punctuation.\n", verified: true},
+		{name: "several sections", raw: "# A\n\none.\n\n## B\n\ntwo.\n\n## C\n\nthree.\n", verified: true},
+		{name: "preamble then sections", raw: "Preamble words.\n\n# A\n\none.\n\n# B\n\ntwo.\n", verified: true},
+		{name: "list, code and inline link", raw: "# A\n\n- one\n- two\n\n```go\nx := 1 // # not a heading\n```\n\n[docs](https://example.com/page)\n\n## B\n\nText with *emphasis* and `code`.\n", verified: true},
+		{name: "setext headings", raw: "A title\n=======\n\nBody.\n\nSub title\n---------\n\nMore.\n", verified: true},
+		{name: "table", raw: "# A\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n# B\n\nafter.\n", verified: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			evidence := normalizeRenditionEvidence(t, SourceEvidenceV1{ContractVersion: SourceEvidenceContractV1,
+				Completeness: EvidenceComplete, Family: "text", UnitKind: EvidenceUnitSection,
+				Units: []SourceEvidenceUnitV1{sectionUnit(0, test.raw)}})
+			policy, err := NewRenditionPolicy(testRenditionLimits(100_000))
+			require.NoError(t, err)
+			rendition, err := BuildRenditionV1(evidence, policy)
+			require.NoError(t, err)
+			pieces, _ := pieceRecords(rendition, evidence.Units[0].ID)
+			cuts := VerifiedUnitCuts(evidence.Units[0].Text, pieces)
+			assert.Equal(t, test.verified, cuts != nil, "verified")
+		})
+	}
+}
+
+func BenchmarkVerifiedUnitCuts(b *testing.B) {
+	for _, sections := range []int{3, 100, 400} {
+		var text strings.Builder
+		for section := range sections {
+			text.WriteString("# Section " + strconv.Itoa(section) + "\n\n" + strings.Repeat("body words and more body words. ", 30) + "\n\n")
+		}
+		evidencePolicy, err := NewEvidencePolicy(64 << 20)
+		require.NoError(b, err)
+		evidence, err := NormalizeEvidenceV1(SourceEvidenceV1{ContractVersion: SourceEvidenceContractV1,
+			Completeness: EvidenceComplete, Family: "text", UnitKind: EvidenceUnitSection,
+			Units: []SourceEvidenceUnitV1{sectionUnit(0, text.String())}}, evidencePolicy)
+		require.NoError(b, err)
+		policy, err := NewRenditionPolicy(RenditionLimits{MaxDocumentChars: 64 << 20, MaxUnitRunes: 64 << 20, MaxSegmentRunes: 4_000})
+		require.NoError(b, err)
+		rendition, err := BuildRenditionV1(evidence, policy)
+		require.NoError(b, err)
+		pieces, _ := pieceRecords(rendition, evidence.Units[0].ID)
+		b.Run(strconv.Itoa(sections)+" sections", func(b *testing.B) {
+			for range b.N {
+				if VerifiedUnitCuts(evidence.Units[0].Text, pieces) == nil {
+					b.Fatal("a valid unit must verify")
+				}
+			}
+		})
+	}
+}

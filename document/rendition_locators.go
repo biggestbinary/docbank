@@ -160,23 +160,29 @@ func unitCuts(text string) []UnitCut {
 //
 // BuildRenditionV1 sanitizes the raw text and then cuts the result at its
 // headings, so the stored pieces are not substrings of the raw text, and the
-// raw text's own headings need not match them: the sanitizer can drop or
-// rewrite a heading, a blockquote or HTML, and a limit can truncate the unit or
-// keep only the start of it. This repeats the sanitization with the
-// rendition's fixed limits and accepts the stored pieces in one of two shapes:
+// raw text's own headings need not match them: the sanitizer can drop a heading
+// or an HTML block, strip a comment, or promote a blockquoted line to a heading,
+// and a limit can truncate the unit or keep only the start of it. A heading
+// count or title that happens to agree proves nothing, so the cut is accepted
+// only when every part of the raw text reproduces its stored counterpart:
 //
-//   - the whole unit, as one stored piece whose checksum is that of the whole
-//     sanitized text (a unit with no headings, or one kept whole), and
-//   - a unit cut at headings, where the raw text has as many heading pieces as
-//     the sanitized text and as were stored, each with the same heading title,
-//     and each stored piece reproduces the checksum of its sanitized piece.
+//  1. The sanitized text, cut at its headings, has the same cuts as the raw
+//     text, with the same heading level and title at each: nothing was dropped,
+//     promoted or added in between.
+//  2. Each raw piece, sanitized by itself, is exactly the sanitized piece at its
+//     position, so the text under each heading is the text that was stored.
+//  3. The stored pieces are those cuts, one each, or the whole unit as one stored
+//     piece (a unit with no headings, or one a split limit kept whole). Each
+//     reproduces the checksum of the sanitized text it stands for, which covers
+//     its exact text, so the first section of a unit whose later text a budget
+//     dropped is never mistaken for the whole unit.
 //
-// The checksum covers a piece's exact text, so a lone stored piece that is only
-// the first section of a unit whose later text a budget dropped is never
-// mistaken for the whole unit: it fails the first shape, and a lone piece never
-// has the several cuts the second shape needs. Anything else returns nil, and a
-// chunk of that unit names no section. A unit longer than the sanitizer's byte
-// bound is never placed: its stored pieces cover only the bytes that fit.
+// Anything else returns nil, and a chunk of that unit names no section. That
+// includes a unit longer than the sanitizer's byte bound, whose stored pieces
+// cover only the bytes that fit, and raw text whose pieces do not sanitize
+// alone as they do in context (a reference-style link defined in another
+// section), which is rarer than leaving a chunk unplaced is costly. The work is
+// two linear passes over the unit, once per unit per search.
 func VerifiedUnitCuts(rawText string, pieces []RenditionPiece) []UnitCut {
 	if len(pieces) == 0 || rawText == "" {
 		return nil
@@ -184,11 +190,37 @@ func VerifiedUnitCuts(rawText string, pieces []RenditionPiece) []UnitCut {
 	sanitized, sourceTruncated, _, err := sanitizeRenditionMarkdown(rawText, renditionMaxLinkChars, renditionMaxSourceUnitBytes, math.MaxInt32)
 	if err != nil || sourceTruncated {
 		// The rendition keeps the first renditionMaxSourceUnitBytes of the unit,
-		// but its embeddings cover all of it. The stored pieces then describe
-		// only the start of the raw text, so a chunk past the bound would be
-		// placed in the last stored piece, or in the first when it holds a later
-		// heading nobody rendered.
+		// but its embeddings cover all of it, so a chunk past the bound would be
+		// placed in a piece that never held it.
 		return nil
+	}
+	cleanCuts, rawCuts := headingCuts(sanitized), headingCuts(rawText)
+	if len(cleanCuts) != len(rawCuts) || len(pieces) != 1 && len(pieces) != len(cleanCuts) {
+		return nil
+	}
+	cleanEnd := func(i int) int {
+		if i+1 < len(cleanCuts) {
+			return cleanCuts[i+1].start
+		}
+		return len(sanitized)
+	}
+	rawEnd := func(i int) int {
+		if i+1 < len(rawCuts) {
+			return rawCuts[i+1].start
+		}
+		return len(rawText)
+	}
+	for i := range cleanCuts {
+		clean, raw := cleanCuts[i], rawCuts[i]
+		if (clean.heading == nil) != (raw.heading == nil) ||
+			clean.heading != nil && (clean.heading.Level != raw.heading.Level || clean.heading.PlainTitle != raw.heading.PlainTitle) {
+			return nil
+		}
+		alone, _, _, err := sanitizeRenditionMarkdown(rawText[raw.start:rawEnd(i)], renditionMaxLinkChars, renditionMaxSourceUnitBytes, math.MaxInt32)
+		// A piece but the last ends with the newline that separates it from the next.
+		if err != nil || alone != strings.TrimSuffix(sanitized[clean.start:cleanEnd(i)], "\n") {
+			return nil
+		}
 	}
 	if len(pieces) == 1 {
 		if renditionUnitChecksum(pieces[0].EvidenceUnitID, pieces[0].Order, sanitized,
@@ -197,21 +229,8 @@ func VerifiedUnitCuts(rawText string, pieces []RenditionPiece) []UnitCut {
 		}
 		return []UnitCut{{RuneStart: 0, RuneEnd: utf8.RuneCountInString(rawText)}}
 	}
-	cleanCuts, rawCuts := headingCuts(sanitized), headingCuts(rawText)
-	if len(cleanCuts) != len(pieces) || len(rawCuts) != len(pieces) {
-		return nil
-	}
 	for i, piece := range pieces {
-		clean, raw := cleanCuts[i], rawCuts[i]
-		if (clean.heading == nil) != (raw.heading == nil) ||
-			clean.heading != nil && clean.heading.PlainTitle != raw.heading.PlainTitle {
-			return nil
-		}
-		end := len(sanitized)
-		if i+1 < len(cleanCuts) {
-			end = cleanCuts[i+1].start
-		}
-		if renditionUnitChecksum(piece.EvidenceUnitID, piece.Order, sanitized[clean.start:end], piece.HeadingPath, piece.Locator) != piece.Checksum {
+		if renditionUnitChecksum(piece.EvidenceUnitID, piece.Order, sanitized[cleanCuts[i].start:cleanEnd(i)], piece.HeadingPath, piece.Locator) != piece.Checksum {
 			return nil
 		}
 	}

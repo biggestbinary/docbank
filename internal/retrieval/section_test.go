@@ -223,6 +223,32 @@ func TestMediaEvidenceInputNamesNoSectionWhenPiecesDoNotMatchTheRawText(t *testi
 	})
 }
 
+// The sanitizer can leave stored pieces that agree with the raw text in count
+// and checksum but not in position. A chunk of such a unit names no section,
+// while the same text without the discrepancy still does.
+func TestMediaEvidenceInputRefusesUnitsWhoseRenderedSectionsDoNotAlign(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		raw    string
+		chunk  string
+		placed bool
+	}{
+		"comment before the heading":    {raw: "<!-- note -->\n\n# Guide\n\nBody words.\n", chunk: "Body words."},
+		"lone blockquoted heading":      {raw: "> # Guide\n> quoted body\n", chunk: "quoted body"},
+		"quoted heading and a form":     {raw: "# A\n\nintro\n\n> # B\n> quoted body\n\n<form>\n\n# B\n\nform body\n\n</form>\n", chunk: "form body"},
+		"a plain single section":        {raw: "# Guide\n\nBody words.\n", chunk: "Body words.", placed: true},
+		"plain sections and a preamble": {raw: "Preamble.\n\n# A\n\none.\n\n# B\n\ntwo.\n", chunk: "two.", placed: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			records, evidence := builtUnits(t, test.raw)
+			start, end := runeRange(evidence[0].Text, test.chunk)
+			got := mediaEvidenceInput{evidenceUnitID: evidence[0].ID, rawText: evidence[0].Text, runeStart: start, runeEnd: end}.locate(records)
+			assert.Equal(t, test.placed, got != nil)
+		})
+	}
+}
+
 func TestSearcherSemanticSectionsKeepTheBestChunkAcrossPages(t *testing.T) {
 	t.Parallel()
 	searcher, backend, _, descriptor := retrievalSearcherFixture(t, true, 1)
