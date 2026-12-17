@@ -65,8 +65,15 @@ func buildTextSectionIndex(
 		return textSectionIndex{}, err
 	}
 	index.chars = chars + remaining
-	index.sections[0].End, index.ends[0] = index.chars, len(data)
-	// The stack contains heading indexes whose next equal-or-lesser heading is unknown.
+	index.closeSectionRanges(len(data))
+	index.describe(data, headings)
+	return index, nil
+}
+
+// closeSectionRanges assigns each section's character and byte end bounds to
+// the next equal-or-higher heading, or the end of the document.
+func (index *textSectionIndex) closeSectionRanges(totalBytes int) {
+	index.sections[0].End, index.ends[0] = index.chars, totalBytes
 	var stack []int
 	for i := 1; i < len(index.sections); i++ {
 		for len(stack) > 0 && index.sections[stack[len(stack)-1]].Level >= index.sections[i].Level {
@@ -77,10 +84,8 @@ func buildTextSectionIndex(
 		stack = append(stack, i)
 	}
 	for _, i := range stack {
-		index.sections[i].End, index.ends[i] = index.chars, len(data)
+		index.sections[i].End, index.ends[i] = index.chars, totalBytes
 	}
-	index.describe(data, headings)
-	return index, nil
 }
 
 // describe fills each section's anchor, heading path, content hash and lines.
@@ -145,6 +150,16 @@ func countSectionChars(ctx context.Context, data []byte) (int, error) {
 	return chars, ctx.Err()
 }
 
+func (index textSectionIndex) enclosingSectionIndex(start, end int) int {
+	enclosing := 0
+	for i := 1; i < len(index.sections); i++ {
+		if section := index.sections[i]; section.Start <= start && section.End >= end {
+			enclosing = i
+		}
+	}
+	return enclosing
+}
+
 func (index textSectionIndex) outline(
 	request document.TextOutlineRequest,
 ) (document.TextOutlinePage, error) {
@@ -155,12 +170,8 @@ func (index textSectionIndex) outline(
 	if request.Offset < 0 || request.Offset > total {
 		return document.TextOutlinePage{}, document.ErrInvalidTextNavigation
 	}
-	enclosing := document.TextSectionRange{Start: 0, End: index.chars}
-	for _, section := range index.sections[1:] {
-		if section.Start <= request.Citation.Start && section.End >= request.Citation.End {
-			enclosing = document.TextSectionRange{Start: section.Start, End: section.End}
-		}
-	}
+	chosen := index.sections[index.enclosingSectionIndex(request.Citation.Start, request.Citation.End)]
+	enclosing := document.TextSectionRange{Start: chosen.Start, End: chosen.End}
 	end := min(request.Offset+document.TextOutlinePageSize, total)
 	result := document.TextOutlinePage{Citation: request.Citation, DocumentChars: index.chars,
 		EnclosingSection: enclosing, Offset: request.Offset, Total: total,
@@ -242,12 +253,7 @@ func (index textSectionIndex) place(data []byte, result *document.ResolvedTextCi
 		return
 	}
 	start := max(citation.Start, envelopeChars)
-	enclosing := 0
-	for i := 1; i < len(index.sections); i++ {
-		if section := index.sections[i]; section.Start <= start && section.End >= citation.End {
-			enclosing = i
-		}
-	}
+	enclosing := index.enclosingSectionIndex(start, citation.End)
 	section := index.sections[enclosing]
 	result.ContentSHA256 = section.ContentSHA256
 	result.AnchorID, result.HeadingSlug = section.AnchorID, section.HeadingSlug

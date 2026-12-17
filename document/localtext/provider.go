@@ -275,4 +275,6 @@ func (u unavailable) Render(context.Context, document.AuthorizedUpload, document
 		"the local Office renderer is not attached", nil)
 }
 
+var _ document.RenditionSourceLimiter = (*Provider)(nil)
+
 var _ document.RenditionProvider = (*Provider)(nil)

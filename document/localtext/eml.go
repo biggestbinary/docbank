@@ -3,7 +3,6 @@ package localtext
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +14,7 @@ import (
 	"strings"
 
 	"go.kenn.io/docbank/document"
+	"go.kenn.io/docbank/document/internal/mhtmlparse"
 	"go.kenn.io/docbank/document/internal/providerutil"
 	"go.kenn.io/docbank/internal/recordtime"
 	"golang.org/x/net/html/charset"
@@ -178,68 +178,88 @@ func (w *emlWalker) entity(header textproto.MIMEHeader, body io.Reader, depth in
 	return document.RenditionMarkdownFromHTML(raw, w.budget)
 }
 
+type emlPartChild struct {
+	text, contentID string
+	err             error
+}
+
 func (w *emlWalker) multipart(mediaType string, params map[string]string, body io.Reader, depth int) (string, error) {
 	boundary := params["boundary"]
 	if boundary == "" {
 		return "", errors.New("multipart email has no boundary")
 	}
-	reader := multipart.NewReader(body, boundary)
-	type child struct {
-		text, contentID string
-		err             error
-	}
-	var children []child
-	for {
-		part, err := reader.NextRawPart()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return "", err
-		}
-		text, err := w.entity(textproto.MIMEHeader(part.Header), part, depth+1)
-		// Cancellation and the traversal bounds end the whole message.
-		if err != nil && (w.ctx.Err() != nil || w.traversalLimit) {
-			return "", err
-		}
-		children = append(children, child{text: text, err: err,
-			contentID: strings.Trim(strings.TrimSpace(part.Header.Get("Content-Id")), "<>")})
+	children, err := w.collectMultipartChildren(multipart.NewReader(body, boundary), depth)
+	if err != nil {
+		return "", err
 	}
 	switch mediaType {
 	case "multipart/alternative":
-		// Pick the richest readable alternative; a discarded one may be undecodable.
-		var firstErr error
-		for index := len(children) - 1; index >= 0; index-- {
-			if children[index].err == nil && strings.TrimSpace(children[index].text) != "" {
-				return children[index].text, nil
-			}
-			if firstErr == nil {
-				firstErr = children[index].err
-			}
-		}
-		return "", firstErr
+		return selectAlternativeChild(children)
 	case "multipart/related":
-		// The root is the start part, else the first; the rest are resources.
-		root := 0
-		if start := strings.Trim(params["start"], "<> "); start != "" {
-			for index, c := range children {
-				if c.contentID == start {
-					root = index
-				}
+		return selectRelatedChild(children, mhtmlparse.TrimContentID(params["start"]))
+	default:
+		return joinMultipartChildren(children)
+	}
+}
+
+func (w *emlWalker) collectMultipartChildren(reader *multipart.Reader, depth int) ([]emlPartChild, error) {
+	var children []emlPartChild
+	for {
+		part, err := reader.NextRawPart()
+		if errors.Is(err, io.EOF) {
+			return children, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		text, err := w.entity(textproto.MIMEHeader(part.Header), part, depth+1)
+		if err != nil && (w.ctx.Err() != nil || w.traversalLimit) {
+			return nil, err
+		}
+		children = append(children, emlPartChild{
+			text:      text,
+			err:       err,
+			contentID: mhtmlparse.TrimContentID(part.Header.Get("Content-Id")),
+		})
+	}
+}
+
+func selectAlternativeChild(children []emlPartChild) (string, error) {
+	var firstErr error
+	for index := len(children) - 1; index >= 0; index-- {
+		if children[index].err == nil && strings.TrimSpace(children[index].text) != "" {
+			return children[index].text, nil
+		}
+		if firstErr == nil {
+			firstErr = children[index].err
+		}
+	}
+	return "", firstErr
+}
+
+func selectRelatedChild(children []emlPartChild, start string) (string, error) {
+	if len(children) == 0 {
+		return "", nil
+	}
+	root := 0
+	if start != "" {
+		for index, child := range children {
+			if child.contentID == start {
+				root = index
 			}
 		}
-		if len(children) == 0 {
-			return "", nil
-		}
-		return children[root].text, children[root].err
 	}
+	return children[root].text, children[root].err
+}
+
+func joinMultipartChildren(children []emlPartChild) (string, error) {
 	var texts []string
-	for _, c := range children {
-		if c.err != nil {
-			return "", c.err
+	for _, child := range children {
+		if child.err != nil {
+			return "", child.err
 		}
-		if strings.TrimSpace(c.text) != "" {
-			texts = append(texts, c.text)
+		if strings.TrimSpace(child.text) != "" {
+			texts = append(texts, child.text)
 		}
 	}
 	return strings.Join(texts, "\n\n"), nil
@@ -251,7 +271,7 @@ func (w *emlWalker) decodeText(header textproto.MIMEHeader, charsetLabel string,
 	case "quoted-printable":
 		body = quotedprintable.NewReader(body)
 	case "base64":
-		body = base64.NewDecoder(base64.StdEncoding, &whitespaceStripper{reader: body})
+		body = mhtmlparse.NewBase64Reader(body)
 	}
 	if charsetLabel != "" {
 		decoded, err := charset.NewReaderLabel(charsetLabel, body)
@@ -269,19 +289,6 @@ func (w *emlWalker) decodeText(header textproto.MIMEHeader, charsetLabel string,
 	}
 	text := strings.ToValidUTF8(string(raw), "\uFFFD")
 	return []byte(strings.ReplaceAll(text, "\x00", "")), nil
-}
-
-type whitespaceStripper struct{ reader io.Reader }
-
-func (s *whitespaceStripper) Read(p []byte) (int, error) {
-	count, err := s.reader.Read(p)
-	kept := p[:0]
-	for _, b := range p[:count] {
-		if b != '\r' && b != '\n' && b != ' ' && b != '\t' {
-			kept = append(kept, b)
-		}
-	}
-	return len(kept), err
 }
 
 func decodeHeader(value string) string {

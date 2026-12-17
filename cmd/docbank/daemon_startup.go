@@ -472,63 +472,32 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 			return nil
 		},
 	}
-	// Consent binds to the exact profile fingerprint, which changed when the
-	// built-in local-text profile gained its format readers. Each earlier
-	// identity's service lets consent carry forward instead of dropping.
-	var earlierServices []*processing.Service
-	newEarlierService := func(profiles map[string]processing.ProfileConfig) {
-		service, err := processing.NewService(sigCtx, processing.ServiceConfig{Catalog: s, Blobs: blobs, Gate: operationGate, Profiles: profiles,
+	newCandidateService := func(profiles map[string]processing.ProfileConfig) (*processing.Service, error) {
+		return processing.NewService(sigCtx, processing.ServiceConfig{
+			Catalog: s, Blobs: blobs, Gate: operationGate, Profiles: profiles,
 			EmbeddingHoldsFrom: processingService, MediaMaxBytes: cfg.Media.MaxSourceBytes,
-			Principal: "daemon:operator", Scope: "document-processing", SpoolDirectory: layout.BlobTmpDir(), Lifecycle: sigCtx})
-		if err != nil {
-			logger.Warn("configure earlier local text identity; its consent will not carry over", "error", err)
-			return
-		}
-		earlierServices = append(earlierServices, service)
-		addCleanup(func(context.Context) { service.Stop() })
+			Principal: "daemon:operator", Scope: "document-processing", SpoolDirectory: layout.BlobTmpDir(), Lifecycle: sigCtx,
+		})
 	}
-	earlierConfigs, err := baseConfig.EarlierLocalTextConfigs()
+	earlier, err := newEarlierLocalTextBuilder(
+		baseConfig, savedTargets, newCandidateService, addCleanup, logger,
+		candidateProfilesFor, serverCandidateProfilesFor,
+	)
 	if err != nil {
-		return nil, fmt.Errorf("configuring earlier local text identities: %w", err)
+		return nil, err
 	}
-	if inherited && !inheritedServer && choice.Profile == config.LocalTextProfile {
-		for _, earlier := range earlierConfigs {
-			for _, model := range []string{embedlocal.TextModel, embedlocal.Granite30MModel} {
-				if profiles, _, err := candidateProfilesFor(earlier, choice.Server, choice.Profile, model); err == nil {
-					newEarlierService(profiles)
-				}
-			}
-		}
-		localText.Earlier, earlierServices = earlierServices, nil
-	}
-	// earlierTargetServices builds the earlier identities of a saved or shared
-	// embedding server selection for the built-in local-text profile.
-	earlierTargetServices := func() []*processing.Service {
-		saved, ok := savedTargets.Targets[config.LocalTextProfile]
-		if !ok {
-			return nil
-		}
-		target := processing.LocalTextTarget{EmbeddingServer: saved.Target.Server, EmbeddingModel: saved.Target.Model, EmbeddingDimensions: saved.Target.Dimensions}
-		for _, earlier := range earlierConfigs {
-			if profiles, _, _, err := serverCandidateProfilesFor(earlier, target, config.LocalTextProfile); err == nil {
-				newEarlierService(profiles)
-			}
-		}
-		services := earlierServices
-		earlierServices = nil
-		return services
-	}
-	if inheritedServer {
-		localText.Earlier = earlierTargetServices()
+	switch {
+	case inheritedServer:
+		localText.Earlier = earlier.targetServices()
+	case inherited && choice.Profile == config.LocalTextProfile:
+		localText.Earlier = earlier.localServices(choice.Server, choice.Profile)
 	}
 	if inherited && !inheritedServer && choice.Profile == config.LocalTextProfile {
 		previousProfiles, _, err := candidateProfiles(choice.Server, choice.Profile, embedlocal.TextModel)
 		if err != nil {
 			return nil, fmt.Errorf("configuring previous local text profile: %w", err)
 		}
-		previous, err := processing.NewService(sigCtx, processing.ServiceConfig{Catalog: s, Blobs: blobs, Gate: operationGate, Profiles: previousProfiles,
-			EmbeddingHoldsFrom: processingService, MediaMaxBytes: cfg.Media.MaxSourceBytes,
-			Principal: "daemon:operator", Scope: "document-processing", SpoolDirectory: layout.BlobTmpDir(), Lifecycle: sigCtx})
+		previous, err := newCandidateService(previousProfiles)
 		if err != nil {
 			return nil, fmt.Errorf("configuring previous local text service: %w", err)
 		}
@@ -540,11 +509,7 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 		if err != nil {
 			return nil, err
 		}
-		service, err := processing.NewService(sigCtx, processing.ServiceConfig{Catalog: s, Blobs: blobs, Gate: operationGate, Profiles: profiles,
-			EmbeddingHoldsFrom: processingService,
-			MediaMaxBytes:      cfg.Media.MaxSourceBytes,
-			Principal:          "daemon:operator", Scope: "document-processing", SpoolDirectory: layout.BlobTmpDir(), Lifecycle: sigCtx})
-		return service, err
+		return newCandidateService(profiles)
 	}
 	localText.SaveTarget = localTextSaveTarget(layout.Root, &restartPending, saveLocalText, func(target processing.LocalTextTarget, name string) (config.Config, []processing.LocalTextRetained, error) {
 		return localTextServerCandidateWithRetainedMedia(baseConfig, choice, target, name)
@@ -555,9 +520,7 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 		if err != nil {
 			return nil, retained, err
 		}
-		service, err := processing.NewService(sigCtx, processing.ServiceConfig{Catalog: s, Blobs: blobs, Gate: operationGate, Profiles: profiles,
-			EmbeddingHoldsFrom: processingService,
-			MediaMaxBytes:      cfg.Media.MaxSourceBytes, Principal: "daemon:operator", Scope: "document-processing", SpoolDirectory: layout.BlobTmpDir(), Lifecycle: sigCtx})
+		service, err := newCandidateService(profiles)
 		return service, retained, err
 	}
 	lanes := []*processing.LocalTextSetup{localText}
@@ -565,7 +528,7 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 		lane := &processing.LocalTextSetup{Service: processingService, Selected: name, ActivityBegin: tracker.Begin, ActivityEnd: tracker.End}
 		if name == config.LocalTextProfile {
 			// The saved selection's consent was granted under an earlier identity.
-			lane.Earlier = earlierTargetServices()
+			lane.Earlier = earlier.targetServices()
 			if _, err := lane.CarryEarlierConsent(sigCtx); err != nil {
 				return nil, fmt.Errorf("carrying earlier local text consent: %w", err)
 			}

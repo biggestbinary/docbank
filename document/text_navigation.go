@@ -141,18 +141,19 @@ func ValidateTextSectionRequest(request TextSectionRequest) error {
 	if request.ExpectedContentSHA256 != "" && !canonical.IsSHA256Hex(request.ExpectedContentSHA256) {
 		return ErrInvalidTextNavigation
 	}
+	if request.Offset < 0 || request.MaxChars < 1 || request.MaxChars > MaxTextSectionChars {
+		return ErrInvalidTextNavigation
+	}
 	section := request.Section
 	if request.AnchorID != "" {
 		if section != (TextSectionRange{}) || !utf8.ValidString(request.AnchorID) ||
-			utf8.RuneCountInString(request.AnchorID) > MaxTextAnchorChars ||
-			request.Offset < 0 || request.MaxChars < 1 || request.MaxChars > MaxTextSectionChars {
+			utf8.RuneCountInString(request.AnchorID) > MaxTextAnchorChars {
 			return ErrInvalidTextNavigation
 		}
 		return nil
 	}
 	if section.Start < 0 || section.End > 2147483647 || section.End <= section.Start ||
-		request.Offset < 0 || request.Offset > section.End-section.Start ||
-		request.MaxChars < 1 || request.MaxChars > MaxTextSectionChars {
+		request.Offset > section.End-section.Start {
 		return ErrInvalidTextNavigation
 	}
 	return nil

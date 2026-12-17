@@ -75,6 +75,12 @@ type RenditionProvider interface {
 	Render(ctx context.Context, upload AuthorizedUpload, authorization RenditionAuthorization) (RenditionResult, error)
 }
 
+// RenditionSourceLimiter is implemented by composite providers that enforce a
+// tighter per-format byte ceiling than their overall binding ceiling.
+type RenditionSourceLimiter interface {
+	SourceLimit(mediaFamily, mediaType string) int64
+}
+
 // RenditionResumeHandle is an opaque, provider-issued durable operation
 // identity. Core persists it only after the provider checkpoints it; callers
 // must never derive a handle from source or job identity.
