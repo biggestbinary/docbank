@@ -7,7 +7,6 @@ import (
 	"io"
 	"strconv"
 	"strings"
-	"time"
 
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/document/internal/formatdetect"
@@ -15,6 +14,7 @@ import (
 	"go.kenn.io/docbank/document/internal/providerutil"
 	"go.kenn.io/docbank/document/ocr"
 	"go.kenn.io/docbank/internal/pdfproduction"
+	"go.kenn.io/docbank/internal/recordtime"
 )
 
 const (
@@ -129,7 +129,7 @@ func (p *Provider) Render(
 	}
 	defer operation.Cancel()
 	ctx = operation.Context()
-	started := time.Now().UTC()
+	started := recordtime.Now().UTC()
 	source, err := operation.ReadUpload(upload)
 	if err != nil {
 		return document.RenditionResult{}, err
@@ -165,7 +165,7 @@ func (p *Provider) Render(
 	receipt, err := providerutil.NewReceipt(renderProvider, providerutil.Receipt{
 		Descriptor: p.descriptor, Authorization: authorization, SourceSHA256: metadata.SHA256,
 		UploadSHA256: metadata.SHA256, OperationID: "renderpdf-" + authorization.RenditionRequestFingerprint,
-		StartedAt: started, CompletedAt: time.Now().UTC(), Warnings: []string{WarningConvertedFormat},
+		StartedAt: started, CompletedAt: recordtime.Now().UTC(), Warnings: []string{WarningConvertedFormat},
 		Conversion: conversionRecord(converted.Receipt()),
 		Usage:      document.RenditionUsage{Requests: 1, InputBytes: int64(len(source)), OutputBytes: int64(written), Units: pages},
 	})

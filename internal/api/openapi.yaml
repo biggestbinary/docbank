@@ -6612,6 +6612,25 @@ components:
       x-go-type-import:
         path: go.kenn.io/docbank/document
         name: document
+    EmailPDFRuntimeResponse:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          examples:
+            - https://example.com/schemas/EmailPDFRuntimeResponse.json
+          format: uri
+          readOnly: true
+          type: string
+        configured:
+          type: boolean
+      required:
+        - configured
+      type: object
+      x-go-type: api.EmailPDFRuntimeResponse
+      x-go-type-import:
+        path: go.kenn.io/docbank/internal/api
+        name: api
     EmailPartV1:
       additionalProperties: false
       properties:
@@ -8694,6 +8713,9 @@ components:
         can_set_concurrency:
           type: boolean
         cancel_requested:
+          type: boolean
+        checking:
+          description: Whether the job is checking its source folder.
           type: boolean
         checkout_results:
           additionalProperties:
@@ -14870,6 +14892,10 @@ components:
           uniqueItems: true
         hidden:
           type: boolean
+        jump_month:
+          description: Start a Captured, newest first list at this month.
+          pattern: ^[0-9]{4}-(0[1-9]|1[0-2])$
+          type: string
         page_size:
           default: 50
           description: "Maximum 1000 only with projection: \"map\"; 250 otherwise."
@@ -17863,6 +17889,11 @@ components:
           type: object
         name:
           type: string
+        pdf_skipping_bindings:
+          description: Embedding bindings that never see a PDF
+          items:
+            type: string
+          type: array
         query_embedding_bindings:
           items:
             type: string
@@ -17870,6 +17901,9 @@ components:
         rendition:
           type: boolean
         reranking_available:
+          type: boolean
+        text_skips_pdfs:
+          description: The profile has no text reader that can read PDFs
           type: boolean
       required:
         - name
@@ -26622,6 +26656,23 @@ paths:
                 $ref: "#/components/schemas/EmailPDFJobState"
           description: Read retained PDF job state
       summary: Read retained PDF job state
+  /api/v1/email-pdf/runtime:
+    get:
+      operationId: emailPDFRuntime
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EmailPDFRuntimeResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Error
+      summary: Report whether email PDF rendering is configured
   /api/v1/email-pdfs:
     post:
       operationId: renderEmailPDF

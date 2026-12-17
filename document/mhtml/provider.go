@@ -14,12 +14,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/document/internal/formatdetect"
 	"go.kenn.io/docbank/document/internal/mhtmlparse"
 	"go.kenn.io/docbank/document/internal/providerutil"
+	"go.kenn.io/docbank/internal/recordtime"
 )
 
 const (
@@ -87,7 +87,7 @@ func (p *Provider) Render(ctx context.Context, upload document.AuthorizedUpload,
 	if err := ctx.Err(); err != nil {
 		return document.RenditionResult{}, provider.Canceled(err)
 	}
-	started := time.Now().UTC()
+	started := recordtime.Now().UTC()
 	data, err := providerutil.ReadAuthorizedUpload(ctx, upload, metadata, string(provider))
 	if err != nil {
 		return document.RenditionResult{}, err
@@ -158,7 +158,7 @@ func (p *Provider) Render(ctx context.Context, upload document.AuthorizedUpload,
 	}
 	receipt, err := providerutil.NewReceipt(provider, providerutil.Receipt{
 		Descriptor: p.descriptor, Authorization: authorization, SourceSHA256: metadata.SHA256,
-		OperationID: "mhtml-" + authorization.RenditionRequestFingerprint, StartedAt: started, CompletedAt: time.Now().UTC(),
+		OperationID: "mhtml-" + authorization.RenditionRequestFingerprint, StartedAt: started, CompletedAt: recordtime.Now().UTC(),
 		Warnings: warnings(metadata.Filename, externalReferences),
 		Usage:    document.RenditionUsage{Requests: 1, InputBytes: int64(len(data)), OutputBytes: budget.OutputBytes(), Units: budget.Units()},
 	})
