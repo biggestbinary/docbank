@@ -15,7 +15,6 @@ import (
 
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/internal/pgstoretest"
-	"go.kenn.io/docbank/internal/vectorindex"
 )
 
 // BenchmarkLargeFenceLanes measures one search per lane over a populated
@@ -93,7 +92,6 @@ type largeFence struct {
 	record   EmbeddingSetRecord
 	manifest string
 	query    []float32
-	index    *vectorindex.Generation
 }
 
 // semantic runs the production semantic path for opts and returns the
@@ -109,7 +107,7 @@ func (f largeFence) semantic(b *testing.B, s *Store, opts SearchOptions) []strin
 	}()
 	require.False(b, authority.WholeSpace)
 	require.Len(b, authority.ANNRows, len(f.fence), "the fence reaches the vector scan whole")
-	neighbors, err := authority.Opened.SearchRows(f.query, authority.ANNRows)
+	neighbors, err := authority.Opened.SearchRows(ctx, f.query, authority.ANNRows)
 	require.NoError(b, err)
 	resolution, err := s.ResolveSemanticCandidates(ctx, f.profile.Fingerprint, f.record.BindingID, authority.InputKind,
 		f.record.VectorSpace.ID, authority.Lease.Generation.SourceManifestChecksum, neighbors, f.top, opts, nil)
@@ -209,16 +207,14 @@ func seedLargeFence(b *testing.B, s *Store) largeFence {
 	// Clone the published template rows for every other document.
 	setSpace := f.record.VectorSpace.ID
 	clone := newRowCloner(b, s, postgres)
-	var sets []document.VectorSetV1
-	var setIDs []string
 	templateSet, _, err := document.DecodeVectorSetV1(f.record.VectorSet.Payload, document.VectorBounds{MaxRows: 100, MaxDimension: dimension, MaxBytes: len(f.record.VectorSet.Payload)})
 	require.NoError(b, err)
-	sets, setIDs = append(sets, templateSet), append(setIDs, f.record.VectorSet.ID)
+	vectors := map[string][][]float32{f.record.VectorSet.ID: templateSet.Vectors}
 	require.NoError(b, s.withStorageTx(ctx, func(tx *sql.Tx) error {
 		inserts := clone.prepare(tx, f.record)
 		defer inserts.close()
 		for _, d := range docs {
-			vectors, err := document.NewVectorSetV1(document.VectorSetV1Input{
+			set, err := document.NewVectorSetV1(document.VectorSetV1Input{
 				VectorSpaceFingerprint: setSpace, Metric: document.VectorMetricCosine,
 				Normalization: document.VectorNormalizationNone, Dimension: dimension,
 				InputKeys: []string{d.version}, InputChecksums: []string{d.hash}, Values: [][]float64{d.vector},
@@ -226,11 +222,11 @@ func seedLargeFence(b *testing.B, s *Store) largeFence {
 			if err != nil {
 				return err
 			}
-			payload, checksum, err := document.EncodeVectorSetV1(vectors)
+			payload, checksum, err := document.EncodeVectorSetV1(set)
 			if err != nil {
 				return err
 			}
-			sets, setIDs = append(sets, vectors), append(setIDs, checksum)
+			vectors[checksum] = set.Vectors
 			manifest := embeddingVectorManifestChecksum([]EmbeddingVectorRowRecord{{RowID: d.version, InputID: d.version, Dimensions: dimension, Checksum: d.hash}})
 			if err := inserts.add(ctx, tx, d.version, d.hash, checksum, manifest, payload); err != nil {
 				return err
@@ -239,18 +235,10 @@ func seedLargeFence(b *testing.B, s *Store) largeFence {
 		return nil
 	}))
 
-	manifest, err := vectorindex.NewManifest(setIDs)
-	require.NoError(b, err)
-	index, err := vectorindex.BuildGeneration(manifest, sets, vectorindex.Options{})
-	require.NoError(b, err)
 	source, err := s.CaptureVectorIndexSource(ctx, setSpace)
 	require.NoError(b, err)
 	require.Len(b, source.Members, total)
-	stored := vectorIndexGenerationFixture("large-fence", source, index.Bytes(), time.Now().UTC())
-	stored.IndexManifestChecksum = index.Metadata().Manifest.Checksum
-	stored.RowCount = index.Metadata().RowCount
-	require.NoError(b, putVectorIndexGenerationForTest(b, s, stored))
-	f.index = index
+	publishVectorIndexForTest(b, s, setSpace, time.Now().UTC(), vectorIndexPublish{Vectors: vectors})
 	require.Len(b, f.fence, MaxSearchSourceFenceIDs)
 	return f
 }

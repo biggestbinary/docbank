@@ -647,6 +647,8 @@ func stableDomainError(err error) (string, int) {
 		return "scope_too_large", scope.ObservedScopeCount
 	case errors.Is(err, store.ErrInvalidSearchScope):
 		return "validation", 0
+	case errors.Is(err, store.ErrVectorIndexBackendUnavailable):
+		return "vector_backend_unavailable", 0
 	case errors.Is(err, store.ErrNotFound):
 		return notFoundCode, 0
 	case errors.Is(err, store.ErrNotDir):
@@ -717,7 +719,7 @@ func stableDomainError(err error) (string, int) {
 		"kata_evidence_unsupported", "kata_evidence_limit", "kata_timeout", "kata_request_failed", "kata_unauthorized", "kata_forbidden", "kata_issue_unavailable",
 		"kata_token_invalid", "kata_evidence_integrity", "kata_idempotency_deleted":
 		return facts.Code, 0
-	case "reranking_unavailable", "reranking_failed":
+	case "reranking_unavailable", "reranking_failed", "vector_backend_unavailable":
 		return facts.Code, 0
 	case "invalid_text_navigation", "text_navigation_limit", "section_missing", "section_stale",
 		"invalid_text_citation", "citation_unavailable", "citation_limit", "invalid_citation_range",
@@ -730,7 +732,7 @@ func stableDomainError(err error) (string, int) {
 		return facts.Code, 0
 	case "changes_cursor_expired", "validation", "export_conflict", "export_expired", "export_limit", "export_retained",
 		"export_role_unavailable", "export_timeout", "export_canceled", "export_failed",
-		"export_unavailable":
+		"export_unavailable", "export_capacity":
 		return facts.Code, 0
 	case notFoundCode:
 		return notFoundCode, 0
@@ -910,6 +912,9 @@ func domainErrorMessage(code string) string {
 			"Check the daemon and retry."
 	case "export_limit":
 		return "An export size or capacity limit was reached."
+	case "export_capacity":
+		return "No export job slot is available. Check known jobs with get_export_status. " +
+			"Use release_export only for an unneeded finished job you own, or wait for cleanup."
 	case "export_retained":
 		return "A download ticket or lease still retains this export; retry release after it closes."
 	case "export_role_unavailable":
