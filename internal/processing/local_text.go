@@ -649,63 +649,57 @@ func (setup *LocalTextSetup) inheritedConsent(ctx context.Context) (bool, bool, 
 	return eligible, undecided, err
 }
 
-// inheritedConsentFrom also names the earlier service whose active grants
-// carry over, or nil when none does.
-func (setup *LocalTextSetup) inheritedConsentFrom(ctx context.Context) (bool, bool, *Service, error) {
-	service := setup.Service
-	profile, ok := service.profiles[setup.Selected]
+type consentTally struct {
+	active, required int
+	lapsed           bool
+}
+
+func countProfileConsentStates(ctx context.Context, service *Service, selected string) (consentTally, error) {
+	profile, ok := service.profiles[selected]
 	if !ok {
-		return false, false, nil, ErrProfileNotConfigured
+		return consentTally{}, ErrProfileNotConfigured
 	}
-	required, active := 0, 0
+	var tally consentTally
 	for _, request := range service.profileConsentRequests(profile) {
 		_, err := service.catalog.AuthorizeProviderOperation(ctx, request)
 		state, err := processingConsentState(err)
 		if err != nil {
-			return false, false, nil, err
+			return consentTally{}, err
 		}
 		switch state {
-		case "required":
-			required++
 		case "active":
-			active++
+			tally.active++
+		case "required":
+			tally.required++
 		default:
-			return false, false, nil, nil
+			tally.lapsed = true
 		}
 	}
-	if active != 0 {
-		return required == 0, false, nil, nil
+	return tally, nil
+}
+
+// inheritedConsentFrom also names the earlier service whose active grants
+// carry over, or nil when none does.
+func (setup *LocalTextSetup) inheritedConsentFrom(ctx context.Context) (bool, bool, *Service, error) {
+	service := setup.Service
+	current, err := countProfileConsentStates(ctx, service, setup.Selected)
+	if err != nil || current.lapsed {
+		return false, false, nil, err
+	}
+	if current.active != 0 {
+		return current.required == 0, false, nil, nil
 	}
 	var source *Service
 	blocked := false
 	for _, previous := range setup.earlierServices() {
-		profile, ok := previous.profiles[setup.Selected]
-		if !ok {
-			return false, false, nil, ErrProfileNotConfigured
-		}
-		oldActive, oldRequired, lapsed := 0, 0, false
-		for _, request := range previous.profileConsentRequests(profile) {
-			_, err := previous.catalog.AuthorizeProviderOperation(ctx, request)
-			state, err := processingConsentState(err)
-			if err != nil {
-				return false, false, nil, err
-			}
-			switch state {
-			case "active":
-				oldActive++
-			case "required":
-				oldRequired++
-			default:
-				lapsed = true
-			}
+		old, err := countProfileConsentStates(ctx, previous, setup.Selected)
+		if err != nil {
+			return false, false, nil, err
 		}
 		switch {
-		case lapsed:
-			// An expired or revoked earlier grant carries nothing over.
+		case old.lapsed || (old.active != 0 && old.required != 0):
 			blocked = true
-		case oldActive != 0 && oldRequired != 0:
-			blocked = true
-		case oldActive != 0 && source == nil:
+		case old.active != 0 && source == nil:
 			source = previous
 		}
 	}
@@ -718,7 +712,7 @@ func (setup *LocalTextSetup) inheritedConsentFrom(ctx context.Context) (bool, bo
 		return false, false, nil, nil
 	}
 	revoked, err := service.catalog.HasConsentRevocation(ctx, service.principal, service.scope)
-	return !revoked && err == nil, required != 0, nil, err
+	return !revoked && err == nil, current.required != 0, nil, err
 }
 
 // CarryEarlierConsent grants this profile the consent an earlier identity of
