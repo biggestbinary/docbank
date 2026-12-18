@@ -118,10 +118,10 @@ touch files in that PR):
 | macOS tests | Job conclusion `cancelled` with no step run and no runner assigned (`runner_name` empty; 21:47 to 22:18); no test failure was reported. | infrastructure |
 
 The upstream-candidate series carry fixes for their own lint findings. The
-Windows items above are also open in series 2b and 3 (golden CRLF, POSIX test
-path); fix them there before sending those series, with a `.gitattributes`
-`eol=lf` entry for the golden files and `filepath.Join`/`t.TempDir()` for the
-Office pin.
+r2 series 2a (`7caa3fcf`) and 2b (`638dad17`) carry the Office pin
+(`t.TempDir()`) and `testSource` lint fixes (kata `8970`); series 3 carries the
+golden-file `eol=lf` fix. Windows and lint runs on those tips are recorded in
+kata `8970`.
 
 ## Strict changelog
 
