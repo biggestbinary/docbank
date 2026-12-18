@@ -92,16 +92,17 @@ type LocalTextSetup struct {
 	Previous *Service
 	// Earlier holds services for earlier identities of this selection. Their
 	// active consent carries forward when the identity changes.
-	Earlier       []*Service
-	Candidate     func(mode, name string) (*Service, error)
-	Selected      string
-	Startup       func(context.Context, bool, string) error
-	Save          func(string, string) error
-	CheckLocal    func() error
-	ActivityBegin func()
-	ActivityEnd   func()
-	OnCovered     func(string) error
-	mu            sync.Mutex
+	Earlier          []*Service
+	Candidate        func(mode, name string) (*Service, error)
+	Selected         string
+	Startup          func(context.Context, bool, string) error
+	Save             func(string, string) error
+	CheckLocal       func() error
+	PhotoTextConsent func(context.Context) (bool, *time.Time, error)
+	ActivityBegin    func()
+	ActivityEnd      func()
+	OnCovered        func(string) error
+	mu               sync.Mutex
 	// mu also guards the skip cache during the daemon's final idle check.
 	skips            map[localTextSkipKey]*localTextSkip
 	pageSize         int
@@ -204,7 +205,7 @@ func (setup *LocalTextSetup) review(ctx context.Context, mode string) (LocalText
 func (setup *LocalTextSetup) startTextModels(ctx context.Context, managed bool, profile configuredProfile) error {
 	seen := make(map[string]bool)
 	for _, binding := range profile.portable.Embeddings {
-		if binding.InputKind == document.EmbeddingInputRenditionChunk && !seen[binding.Model] {
+		if (binding.InputKind == document.EmbeddingInputRenditionChunk || setup.Selected == config.LocalPhotosProfile && binding.InputKind == document.EmbeddingInputImage) && !seen[binding.Model] {
 			seen[binding.Model] = true
 			if err := setup.Startup(ctx, managed, binding.Model); err != nil {
 				return err
@@ -682,6 +683,16 @@ func countProfileConsentStates(ctx context.Context, service *Service, selected s
 // carry over, or nil when none does.
 func (setup *LocalTextSetup) inheritedConsentFrom(ctx context.Context) (bool, bool, *Service, error) {
 	service := setup.Service
+	// Photo-text consent replaces inheritance: the profile follows that
+	// decision and never copies an earlier identity's grants.
+	if setup.PhotoTextConsent != nil {
+		consented, _, err := setup.PhotoTextConsent(ctx)
+		if err != nil || !consented {
+			return false, false, nil, err
+		}
+		active, err := service.ProfileConsentActive(ctx, setup.Selected)
+		return true, !active, nil, err
+	}
 	current, err := countProfileConsentStates(ctx, service, setup.Selected)
 	if err != nil || current.lapsed {
 		return false, false, nil, err
@@ -787,7 +798,16 @@ func (setup *LocalTextSetup) InitializeInherited(ctx context.Context, managed bo
 		}
 		if undecided {
 			grants := setup.Service.profileConsentGrants(setup.Service.profiles[setup.Selected], nil)
-			if source != nil {
+			if setup.PhotoTextConsent != nil {
+				var consented bool
+				var expiresAt *time.Time
+				consented, expiresAt, err = setup.PhotoTextConsent(ctx)
+				if err != nil || !consented {
+					return err
+				}
+				err = setup.Service.grantProfileConsentUngated(ctx, setup.Service.profiles[setup.Selected], expiresAt)
+				active = err == nil
+			} else if source != nil {
 				active, err = setup.Service.catalog.GrantInheritedConsentSet(ctx, source.profileConsentRequests(source.profiles[setup.Selected]), grants)
 			} else {
 				active, err = setup.Service.catalog.GrantConsentSetIfUndecided(ctx, grants)

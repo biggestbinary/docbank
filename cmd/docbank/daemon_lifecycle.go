@@ -114,6 +114,14 @@ var daemonStatusCmd = &cobra.Command{
 			return errors.New("daemon not running")
 		case !daemonStatusJSON:
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "running: pid %d at %s (%s), up %s\n", rec.PID, rec.Address, info.Version, time.Since(rec.StartedAt).Round(time.Second))
+			switch readMeaningStatus(cmd.Context(), api).PhotoSetup {
+			case "models_starting":
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Setting up photo search")
+			case "models_downloading":
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Downloading photo models")
+			case "provider_unavailable":
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Photo search setup failed")
+			}
 			if lifetime := daemonLifetime(rec); lifetime != "" {
 				_, _ = fmt.Fprintln(cmd.OutOrStdout(), lifetime)
 			}
@@ -145,6 +153,7 @@ type meaningStatus struct {
 	Provider        string `json:"provider,omitempty"`
 	Server          string `json:"server,omitempty"`
 	RestartRequired bool   `json:"restart_required,omitempty"`
+	PhotoSetup      string `json:"photo_setup,omitempty"`
 }
 
 // restrictions is the `daemon status --json` view of the intake and MCP
@@ -180,7 +189,7 @@ func readMeaningStatus(ctx context.Context, api *apiclient.Client) meaningStatus
 	if err != nil || status == nil || !slices.Contains([]string{"on", "off", "awaiting_restart", "starting", "failed", "unreadable"}, status.State) || !slices.Contains([]string{"", "local", "ollama", "configured"}, status.Provider) {
 		return unreadable
 	}
-	return meaningStatus{State: status.State, Reason: status.Reason, Provider: status.Provider, Server: status.Server, RestartRequired: status.RestartRequired}
+	return meaningStatus{State: status.State, Reason: status.Reason, Provider: status.Provider, Server: status.Server, RestartRequired: status.RestartRequired, PhotoSetup: status.PhotoSetup}
 }
 
 // daemonLifetime is empty for a foreground daemon, which has no idle exit.
