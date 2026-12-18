@@ -38,6 +38,7 @@ import (
 	"go.kenn.io/docbank/document/renderpdf"
 	"go.kenn.io/docbank/document/upload"
 	"go.kenn.io/docbank/internal/blob"
+	"go.kenn.io/docbank/internal/canonical"
 	"go.kenn.io/docbank/internal/jobs"
 	"go.kenn.io/docbank/internal/retrieval"
 	"go.kenn.io/docbank/internal/store"
@@ -3197,18 +3198,20 @@ func normalizeFenceIDs(ids []string, limit int) ([]string, error) {
 		return nil, fmt.Errorf("%w: source fence must contain between 1 and %d content versions",
 			store.ErrInvalidProcessingSourceFence, limit)
 	}
-	result := slices.Clone(ids)
-	sort.Strings(result)
-	for index, id := range result {
-		parsed, err := uuid.Parse(id)
-		if err != nil || (parsed[6]>>4 != 4 || parsed[8]>>6 != 2) || parsed.String() != id {
-			return nil, errors.New("source fence contains an invalid content version ID")
-		}
-		if index > 0 && result[index-1] == id {
-			return nil, errors.New("source fence contains a duplicate content version ID")
-		}
+	return sortedFenceIDs(ids)
+}
+
+// sortedFenceIDs returns the fence's content version IDs sorted, rejecting a
+// malformed or repeated one. The input is left unchanged.
+func sortedFenceIDs(ids []string) ([]string, error) {
+	sorted, err := canonical.SortedUUIDv4Set(ids)
+	switch {
+	case canonical.IsDuplicateID(err):
+		return nil, errors.New("source fence contains a duplicate content version ID")
+	case err != nil:
+		return nil, errors.New("source fence contains an invalid content version ID")
 	}
-	return result, nil
+	return sorted, nil
 }
 
 // SourceFenceFingerprint returns the versioned identity of exact source authority.
@@ -3222,20 +3225,12 @@ func SourceFenceFingerprint(fence SourceFence) (string, error) {
 }
 
 func sourceFenceCanonicalBytes(fence SourceFence) ([]byte, error) {
-	vaultID, err := uuid.Parse(fence.VaultUID)
-	if err != nil || (vaultID[6]>>4 != 4 || vaultID[8]>>6 != 2) || vaultID.String() != fence.VaultUID {
+	if canonical.ValidateUUIDv4(fence.VaultUID) != nil {
 		return nil, errors.New("source fence contains an invalid vault identity")
 	}
-	ids := slices.Clone(fence.ContentVersionIDs)
-	sort.Strings(ids)
-	for index, id := range ids {
-		parsed, parseErr := uuid.Parse(id)
-		if parseErr != nil || (parsed[6]>>4 != 4 || parsed[8]>>6 != 2) || parsed.String() != id {
-			return nil, errors.New("source fence contains an invalid content version ID")
-		}
-		if index > 0 && ids[index-1] == id {
-			return nil, errors.New("source fence contains a duplicate content version ID")
-		}
+	ids, err := sortedFenceIDs(fence.ContentVersionIDs)
+	if err != nil {
+		return nil, err
 	}
 	encoded := []byte("docbank-document-source-fence/v1")
 	if err := appendSourceFenceUint32(&encoded, uint64(len(fence.VaultUID))); err != nil {
