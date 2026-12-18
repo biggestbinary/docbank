@@ -3,7 +3,6 @@ package document
 import (
 	"bytes"
 	"math"
-	"sort"
 	"strings"
 	"unicode/utf8"
 )
@@ -28,7 +27,8 @@ func annotateSectionLocators(units []NormalizedUnitV1, starts []int, markdown []
 	if err != nil {
 		return
 	}
-	spans := newSectionSpans(markdown, headings)
+	sections := IndexMarkdownSections(markdown, headings)
+	runes := sectionRuneSpans(markdown, sections)
 	for i := range units {
 		if starts[i] < 0 || units[i].Text == "" {
 			continue
@@ -38,78 +38,30 @@ func annotateSectionLocators(units []NormalizedUnitV1, starts []int, markdown []
 		// A unit names a section only when one section holds all of its text.
 		// Text before the first heading, and a unit that runs across sibling
 		// headings, names none: no outline entry could be read back for it.
-		if section := spans.innermost(offset); section != nil && end <= section.byteEnd {
-			units[i].Locator.setSection(*section)
+		if at := sections.Innermost(offset); at > 0 && end <= sections[at].ByteEnd {
+			units[i].Locator.setSection(&sections[at], runes[at-1])
 		}
 	}
 }
 
-type sectionSpan struct {
-	anchorID, headingSlug, contentSHA256 string
-	lineStart, lineEnd                   int
-	runeStart, runeEnd                   int
-	byteStart, byteEnd                   int
-}
-
-func (l *EvidenceLocatorV1) setSection(s sectionSpan) {
-	l.AnchorID, l.HeadingSlug, l.ContentSHA256 = s.anchorID, s.headingSlug, s.contentSHA256
-	l.LineStart, l.LineEnd, l.RuneStart, l.RuneEnd = s.lineStart, s.lineEnd, s.runeStart, s.runeEnd
-}
-
-type sectionSpans []sectionSpan
-
-// newSectionSpans lists the heading sections of markdown in heading order. A
-// section runs to the next heading of the same or a shallower level, so it
-// holds its subsections, as an outline entry does.
-func newSectionSpans(markdown []byte, headings []MarkdownHeading) sectionSpans {
-	if len(headings) == 0 {
-		return nil
-	}
-	inputs := make([]SectionHeading, len(headings))
-	for i, heading := range headings {
-		inputs[i] = heading.SectionHeading()
-	}
-	anchors := AssignSectionAnchors(inputs)
-	spans := make(sectionSpans, len(headings))
-	var stack []int
-	for i, heading := range headings {
-		for len(stack) > 0 && headings[stack[len(stack)-1]].Level >= heading.Level {
-			spans[stack[len(stack)-1]].byteEnd = heading.Offset
-			stack = stack[:len(stack)-1]
-		}
-		stack = append(stack, i)
-		spans[i].byteStart = heading.Offset
-		spans[i].anchorID, spans[i].headingSlug = anchors[i].ID, anchors[i].Alias
-	}
-	for _, i := range stack {
-		spans[i].byteEnd = len(markdown)
-	}
-	line, runes, prev := 1, 0, 0
-	for i := range spans {
-		start := spans[i].byteStart
-		line += bytes.Count(markdown[prev:start], []byte{'\n'})
-		runes += utf8.RuneCount(markdown[prev:start])
-		prev = start
-		text := markdown[start:spans[i].byteEnd]
-		spans[i].contentSHA256 = SectionContentSHA256(text)
-		spans[i].lineStart = line
-		spans[i].lineEnd = line + bytes.Count(TrimSectionText(text), []byte{'\n'})
-		spans[i].runeStart = runes
-		spans[i].runeEnd = runes + utf8.RuneCount(text)
+// sectionRuneSpans gives each heading section's half-open rune span in
+// markdown, counting forward from the previous heading instead of from the
+// start for each section. The result is indexed like sections[1:].
+func sectionRuneSpans(markdown []byte, sections MarkdownSections) [][2]int {
+	headed := sections[1:]
+	spans := make([][2]int, len(headed))
+	runes, prev := 0, 0
+	for i, section := range headed {
+		runes += utf8.RuneCount(markdown[prev:section.ByteStart])
+		prev = section.ByteStart
+		spans[i] = [2]int{runes, runes + utf8.RuneCount(markdown[section.ByteStart:section.ByteEnd])}
 	}
 	return spans
 }
 
-// innermost returns the deepest section holding the byte offset, or nil when
-// the offset lies before the first heading.
-func (spans sectionSpans) innermost(offset int) *sectionSpan {
-	last := sort.Search(len(spans), func(i int) bool { return spans[i].byteStart > offset }) - 1
-	for i := last; i >= 0; i-- {
-		if offset < spans[i].byteEnd {
-			return &spans[i]
-		}
-	}
-	return nil
+func (l *EvidenceLocatorV1) setSection(s *MarkdownSection, runes [2]int) {
+	l.AnchorID, l.HeadingSlug, l.ContentSHA256 = s.AnchorID, s.HeadingSlug, s.ContentSHA256
+	l.LineStart, l.LineEnd, l.RuneStart, l.RuneEnd = s.LineStart, s.LineEnd, runes[0], runes[1]
 }
 
 // UnitCut is one heading-scoped piece of a unit's text, in runes.
