@@ -168,7 +168,7 @@ func TestLayoutQualifiesDocumentAndImageText(t *testing.T) {
 	require.NoError(t, err)
 	for _, tc := range []struct {
 		catalog, family, mediaType, filename, want string
-		source, result                           []byte
+		source, result                             []byte
 	}{
 		{"pdf", "pdf", "application/pdf", "document.pdf", "| Widget | Blue | 12 |", layoutTablePDF, layoutTableResult},
 		{"pdf", "pdf", "application/pdf", "document.pdf", "quarterly lantern inventory", layoutScanPDF, layoutScanResult},
