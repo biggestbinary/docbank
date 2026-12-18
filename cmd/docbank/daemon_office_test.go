@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -32,7 +33,7 @@ func officeRuntimeConfig(t *testing.T) config.Config {
 	profile.Rendition = "office"
 	cfg.ProcessingProfiles["office"] = profile
 	cfg.OfficePDF = &config.OfficePDFConfig{
-		LibreOffice: "/opt/synthetic/libreoffice/program/soffice.bin", LibreOfficeSHA256: strings.Repeat("a", 64)}
+		LibreOffice: filepath.Join(t.TempDir(), "libreoffice", "program", "soffice.bin"), LibreOfficeSHA256: strings.Repeat("a", 64)}
 	return cfg
 }
 
