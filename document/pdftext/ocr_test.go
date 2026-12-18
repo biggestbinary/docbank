@@ -181,6 +181,8 @@ func TestOCRMixedDocumentNativeThenRetryThenPlaceholder(t *testing.T) {
 	}
 	require.Empty(t, result.Evidence.Omissions)
 	require.Equal(t, []string{WarningMachineOCR, WarningPartialOCRFailure, WarningDegradedProvenance}, result.Receipt.Warnings)
+	require.Equal(t, int64(1+2+2), result.Receipt.Usage.Requests)
+	require.Equal(t, int64(2), result.Receipt.Usage.Retries)
 
 	evidence := provenance(t, result)
 	require.Equal(t, EvidenceContractV1, evidence.ContractVersion)
@@ -212,6 +214,15 @@ func TestOCRNeverRunsWhenEveryPageHasText(t *testing.T) {
 	require.Empty(t, renderer.requested)
 	require.Empty(t, result.Receipt.Warnings)
 	require.Empty(t, result.Artifacts)
+}
+
+func TestOCRDoesNotRetryPermanentFailure(t *testing.T) {
+	processor := newFakeProcessor(map[int][]error{1: {rejectedOCR()}})
+	p := newOCRProvider(t, &fakeRenderer{}, processor)
+	result := renderMixed(t, p, []string{"", "synthetic native text"})
+	require.Equal(t, 1, processor.attemptsFor(1))
+	require.Equal(t, "[OCR failed for page 1]", result.Evidence.Units[0].Text)
+	require.Equal(t, []int{1}, provenance(t, result).FailedOCRPages)
 }
 
 func TestOCRAttemptTimeoutBecomesPlaceholder(t *testing.T) {
