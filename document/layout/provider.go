@@ -15,6 +15,7 @@ package layout
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -63,7 +64,9 @@ type Page struct {
 	Text string
 	// OCR reports that the text was recognized from pixels.
 	OCR bool
-	// Failed reports that the engine could not read the page.
+	// Failed reports that the engine reported an error on the page. Any
+	// text it still returned is kept and marked incomplete; with no text the
+	// page becomes an OCR-failure placeholder.
 	Failed bool
 }
 
@@ -194,18 +197,22 @@ func (p *Provider) Render(
 	if err != nil {
 		return document.RenditionResult{}, err
 	}
-	result := document.RenditionResult{Evidence: evidence}
-	if providerutil.AllowsStructured(authorization) {
-		attachProvenance(&result, provenance, authorization)
+	newReceipt := func(outputBytes int64) (document.RenditionReceipt, error) {
+		return providerutil.NewReceipt(provider, providerutil.Receipt{
+			Descriptor: p.descriptor, Authorization: authorization, SourceSHA256: metadata.SHA256, UploadSHA256: uploadSHA256,
+			OperationID: "layout-" + authorization.RenditionRequestFingerprint, StartedAt: started, CompletedAt: recordtime.Now().UTC(),
+			Warnings: provenance.warnings(),
+			Usage:    document.RenditionUsage{Requests: 1, InputBytes: int64(len(data)), OutputBytes: outputBytes, Units: pages},
+		})
 	}
-	result.Receipt, err = providerutil.NewReceipt(provider, providerutil.Receipt{
-		Descriptor: p.descriptor, Authorization: authorization, SourceSHA256: metadata.SHA256, UploadSHA256: uploadSHA256,
-		OperationID: "layout-" + authorization.RenditionRequestFingerprint, StartedAt: started, CompletedAt: recordtime.Now().UTC(),
-		Warnings: provenance.warnings(),
-		Usage:    document.RenditionUsage{Requests: 1, InputBytes: int64(len(data)), OutputBytes: evidenceBytes(result), Units: pages},
-	})
-	if err != nil {
+	result := document.RenditionResult{Evidence: evidence}
+	if result.Receipt, err = newReceipt(evidenceBytes(result)); err != nil {
 		return document.RenditionResult{}, err
+	}
+	if providerutil.AllowsStructured(authorization) {
+		if result, err = attachProvenance(result, provenance, authorization, newReceipt); err != nil {
+			return document.RenditionResult{}, err
+		}
 	}
 	if err := operation.Check(); err != nil {
 		return document.RenditionResult{}, err
@@ -245,7 +252,16 @@ func classify(err error) error {
 type PageProvenanceV1 struct {
 	Page       int64  `json:"page"`
 	Provenance string `json:"provenance"`
+	// Incomplete reports that the engine flagged an error on a page whose
+	// text it still returned.
+	Incomplete bool `json:"incomplete,omitempty"`
 }
+
+const (
+	provenanceNative = "native_text"
+	provenanceOCR    = "ocr"
+	provenanceFailed = "ocr_failed_placeholder"
+)
 
 // EvidenceV1 is the structured provenance artifact.
 type EvidenceV1 struct {
@@ -254,17 +270,21 @@ type EvidenceV1 struct {
 }
 
 func (value EvidenceV1) warnings() []string {
-	var ocr, failed bool
+	var ocr, failed, degraded bool
 	for _, page := range value.Pages {
-		ocr = ocr || page.Provenance == "ocr"
-		failed = failed || page.Provenance == "ocr_failed_placeholder"
+		ocr = ocr || page.Provenance == provenanceOCR
+		failed = failed || page.Provenance == provenanceFailed
+		degraded = degraded || page.Provenance == provenanceFailed || page.Incomplete
 	}
 	var warnings []string
 	if ocr {
 		warnings = append(warnings, document.RenditionWarningMachineOCR)
 	}
 	if failed {
-		warnings = append(warnings, document.RenditionWarningPartialOCRFailure, document.RenditionWarningDegradedProvenance)
+		warnings = append(warnings, document.RenditionWarningPartialOCRFailure)
+	}
+	if degraded {
+		warnings = append(warnings, document.RenditionWarningDegradedProvenance)
 	}
 	return warnings
 }
@@ -293,32 +313,40 @@ func buildEvidence(family string, pages int64, analysis Analysis, budget int64) 
 		locator := document.SourceEvidenceLocatorV1{
 			Kind: document.EvidenceLocatorPage, IndexOrigin: document.EvidenceIndexOriginOne, Start: number, End: number,
 		}
-		record := PageProvenanceV1{Page: number, Provenance: "native_text"}
-		var observation any
+		record := PageProvenanceV1{Page: number, Provenance: provenanceNative}
+		if page.OCR || family == "image" {
+			record.Provenance = provenanceOCR
+		}
+		readable := strings.TrimSpace(page.Text) != ""
+		unit := document.SourceEvidenceUnitV1{Order: len(evidence.Units), Text: page.Text, Locator: locator}
 		switch {
+		case page.Failed && !readable:
+			record.Provenance = provenanceFailed
+			unit.Text = "[OCR failed for page " + strconv.FormatInt(number, 10) + "]"
+			unit.Omissions = []document.SourceEvidenceOmissionV1{{Kind: document.EvidenceOmissionField, Field: "text", Reason: "ocr_failed"}}
 		case page.Failed:
-			record.Provenance = "ocr_failed_placeholder"
-			evidence.Completeness = document.EvidencePartial
-			evidence.Units = append(evidence.Units, document.SourceEvidenceUnitV1{
-				Order: len(evidence.Units), Text: "[OCR failed for page " + strconv.FormatInt(number, 10) + "]", Locator: locator,
-				Omissions: []document.SourceEvidenceOmissionV1{{Kind: document.EvidenceOmissionField, Field: "text", Reason: "ocr_failed"}},
-			})
-			observation = evidence.Units[len(evidence.Units)-1]
-		case strings.TrimSpace(page.Text) == "":
-			if page.OCR {
-				record.Provenance = "ocr"
-			}
+			record.Incomplete = true
+			unit.Omissions = []document.SourceEvidenceOmissionV1{{Kind: document.EvidenceOmissionField, Field: "text", Reason: "layout_engine_page_error"}}
+		case !readable && family == "image":
+			// Image evidence needs a unit, so a blank scan keeps a marked placeholder.
+			unit.Text = "[No readable text on page " + strconv.FormatInt(number, 10) + "]"
+			unit.Omissions = []document.SourceEvidenceOmissionV1{{Kind: document.EvidenceOmissionField, Field: "text", Reason: "no_readable_text"}}
+		case !readable:
+			unit = document.SourceEvidenceUnitV1{}
+		}
+		var observation any
+		if unit.Text == "" {
 			evidence.Completeness = document.EvidencePartial
 			evidence.Omissions = append(evidence.Omissions, document.SourceEvidenceOmissionV1{
 				Kind: document.EvidenceOmissionUnit, Reason: "no_readable_text", Locator: &locator,
 			})
 			observation = evidence.Omissions[len(evidence.Omissions)-1]
-		default:
-			if page.OCR {
-				record.Provenance = "ocr"
+		} else {
+			if len(unit.Omissions) != 0 {
+				evidence.Completeness = document.EvidencePartial
 			}
-			evidence.Units = append(evidence.Units, document.SourceEvidenceUnitV1{Order: len(evidence.Units), Text: page.Text, Locator: locator})
-			observation = evidence.Units[len(evidence.Units)-1]
+			evidence.Units = append(evidence.Units, unit)
+			observation = unit
 		}
 		provenance.Pages = append(provenance.Pages, record)
 		size, exceeded, err := canonical.BoundedSize(observation, budget)
@@ -341,19 +369,34 @@ func buildEvidence(family string, pages int64, analysis Analysis, budget int64) 
 	return evidence, provenance, nil
 }
 
-// attachProvenance adds the per-page provenance artifact when it fits.
-func attachProvenance(result *document.RenditionResult, provenance EvidenceV1, authorization document.RenditionAuthorization) {
+// attachProvenance adds the per-page provenance artifact only when the whole
+// result still fits; otherwise the page evidence is kept without it.
+func attachProvenance(
+	result document.RenditionResult, provenance EvidenceV1, authorization document.RenditionAuthorization,
+	newReceipt func(int64) (document.RenditionReceipt, error),
+) (document.RenditionResult, error) {
 	payload, err := canonical.Marshal(provenance)
-	if err != nil || len(payload) > authorization.MaxArtifactBytes || authorization.MaxArtifacts < 1 {
-		return
+	if err != nil {
+		return document.RenditionResult{}, provider.Malformed("layout provenance cannot be encoded", err)
+	}
+	if len(payload) > authorization.MaxArtifactBytes || authorization.MaxArtifacts < 1 {
+		return result, nil
 	}
 	checksum := providerutil.SHA256Hex(payload)
-	result.Artifacts = []document.RenditionArtifact{{
+	candidate := result
+	candidate.Artifacts = []document.RenditionArtifact{{
 		Role: document.EvidenceArtifactStructured, MediaType: "application/json", Payload: payload, SHA256: checksum,
 	}}
-	result.Evidence.Artifacts = []document.SourceEvidenceArtifactV1{{
+	candidate.Evidence.Artifacts = []document.SourceEvidenceArtifactV1{{
 		Pointer: evidencePointer, ProviderID: "layout", Role: document.EvidenceArtifactStructured, SHA256: checksum,
 	}}
+	if candidate.Receipt, err = newReceipt(evidenceBytes(candidate)); err != nil {
+		return document.RenditionResult{}, err
+	}
+	if encoded, err := json.Marshal(candidate); err != nil || len(encoded) > authorization.MaxTotalResultBytes {
+		return result, nil
+	}
+	return candidate, nil
 }
 
 func evidenceBytes(result document.RenditionResult) int64 {

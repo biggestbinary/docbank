@@ -2,6 +2,7 @@ package docling
 
 import (
 	_ "embed"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -189,4 +190,45 @@ func TestLayoutQualifiesDocumentAndImageText(t *testing.T) {
 			assert.True(t, found, "layout descriptor %s is absent from the qualification manifest", descriptor.Fingerprint)
 		})
 	}
+}
+
+func TestLayoutEngineKeepsTextOnPagesAPartialTaskReported(t *testing.T) {
+	var recorded map[string]any
+	require.NoError(t, json.Unmarshal(layoutNativeResult, &recorded))
+	recorded["errors"] = []any{map[string]any{"page_no": 1}}
+	result, err := json.Marshal(recorded)
+	require.NoError(t, err)
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/v1/convert/file/async":
+			writeJSON(t, response, doclingTask("task-1", "partial_success"))
+		case "/v1/result/task-1":
+			writeRecordedJSON(t, response, []byte(strings.ReplaceAll(string(result), `"native.pdf"`, `"document.pdf"`)))
+		case "/ready":
+			writeJSON(t, response, map[string]string{"status": "ok"})
+		default:
+			http.NotFound(response, request)
+		}
+	}))
+	defer server.Close()
+
+	rendered := renderLayout(t, server.URL, layoutNativePDF, "pdf", "application/pdf")
+	assert.Equal(t, document.EvidencePartial, rendered.Evidence.Completeness)
+	require.Len(t, rendered.Evidence.Units, 1)
+	assert.Contains(t, rendered.Evidence.Units[0].Text, "Synthetic native text layer")
+	assert.Contains(t, rendered.Receipt.Warnings, document.RenditionWarningDegradedProvenance)
+}
+
+func TestLayoutEngineThatIsDownIsRetriedNotEscalated(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	endpoint := server.URL
+	server.Close()
+	engine, err := NewLayoutEngine(LayoutProfile{Endpoint: endpoint}, nil)
+	require.NoError(t, err)
+
+	_, err = engine.Analyze(t.Context(), layout.Source{Content: layoutNativePDF, MediaType: "application/pdf", Pages: 1})
+	require.Error(t, err)
+	var providerErr *document.RenditionProviderError
+	require.ErrorAs(t, err, &providerErr)
+	assert.Equal(t, document.RenditionErrorTransient, providerErr.Code(), "nothing was submitted, so the job can wait for the engine")
 }

@@ -75,7 +75,10 @@ becomes one page unit with a page locator. An image is one page.
 
 A rendition with any OCR page carries `machine_ocr`. When Docling cannot read a
 page, the rendition keeps the placeholder `[OCR failed for page N]` on that page
-and carries `partial_ocr_failure` and `degraded_provenance`. A page with no
+and carries `partial_ocr_failure` and `degraded_provenance`. When Docling
+reports an error on a page but still returns its text, the text is kept, the
+page is marked incomplete and the rendition carries `degraded_provenance`. A
+blank image keeps the placeholder `[No readable text on page 1]`. A page with no
 readable text is omitted with the reason `no_readable_text`, and the rendition
 is marked partial. The structured `layout-evidence.json` artifact records each
 page's provenance: `native_text`, `ocr` or `ocr_failed_placeholder`.

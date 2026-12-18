@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -35,4 +36,13 @@ func TestLocalLayoutConfig(t *testing.T) {
 	c := Default()
 	c.ProcessingProfiles = map[string]ProcessingProfileConfig{LocalLayoutProfile: {}}
 	require.ErrorContains(t, c.Validate(), "reserved")
+}
+
+func TestWatchCanRouteToTheConfiguredLocalLayoutProfile(t *testing.T) {
+	c := Default()
+	c.Watches = []WatchConfig{{Name: "scans", Source: t.TempDir(), Destination: "/scans", SettleTime: Duration(time.Second), ScanInterval: Duration(time.Second), Profile: LocalLayoutProfile}}
+	require.ErrorContains(t, c.Validate(), "not defined", "the profile exists only once [local_layout] is set")
+
+	c.LocalLayout = &LocalLayoutConfig{Engine: LocalLayoutEngineDoclingServe, Endpoint: "http://127.0.0.1:5001"}
+	require.NoError(t, c.Validate())
 }

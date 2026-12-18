@@ -91,6 +91,15 @@ func (engine *LayoutEngine) Analyze(ctx context.Context, source layout.Source) (
 	if engine == nil || engine.client == nil {
 		return layout.Analysis{}, errors.New("docling: layout engine is required")
 	}
+	// A connection failure during upload is an ambiguous submission, which a
+	// job cannot retry on its own. Checking readiness first turns an engine
+	// that is not running into a plain transient error before anything is sent.
+	if err := engine.Ready(ctx); err != nil {
+		if ctx.Err() != nil {
+			return layout.Analysis{}, provider.Canceled(ctx.Err())
+		}
+		return layout.Analysis{}, provider.Classified(document.RenditionErrorTransient, "the local Docling Serve is not ready", err)
+	}
 	client := engine.client
 	operation, err := providerutil.NewOperation(ctx, provider,
 		recordtime.Now().UTC().Add(client.totalTimeout).Format(providerutil.TimestampForm), client.totalTimeout)
@@ -104,9 +113,13 @@ func (engine *LayoutEngine) Analyze(ctx context.Context, source layout.Source) (
 		// The result size is bounded by the engine's own response limit.
 		authorization: document.RenditionAuthorization{MaxTotalResultBytes: int(client.executor.MaxResponseBytes)},
 	}
-	_, result, err := client.convert(run, layoutFields)
+	task, result, err := client.convert(run, layoutFields)
 	if err != nil {
 		return layout.Analysis{}, err
+	}
+	// As in buildResult, either the task or the result can report partial success.
+	if task.status == "partial_success" {
+		result.status = task.status
 	}
 	return readLayout(result, source.Pages)
 }

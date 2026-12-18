@@ -2003,6 +2003,10 @@ func (c Config) validateSuppliedMediaEmbeddingProfile() error {
 }
 
 func (c Config) validateWatchProfile(watch, name string) error {
+	if name == LocalLayoutProfile && c.LocalLayout != nil {
+		// The daemon builds this original-document rendition from [local_layout].
+		return nil
+	}
 	profile, err := c.ProcessingProfile(name)
 	if err != nil {
 		return fmt.Errorf("watch %q profile: %w", watch, err)

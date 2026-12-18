@@ -143,3 +143,52 @@ func TestProviderPassesEngineFailuresThrough(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, document.IsRenditionProviderErrorRetryable(err), "an unreachable local engine can be retried")
 }
+
+func TestProviderKeepsAnUnreadableImageAsPartialEvidence(t *testing.T) {
+	engine := &fakeEngine{local: true, analysis: layout.Analysis{Pages: []layout.Page{{Number: 1, Text: "  "}}}}
+	provider, err := layout.New(layout.Profile{Engine: engine})
+	require.NoError(t, err)
+	result, err := render(t, provider, mediatest.PNG(4, 4, color.White), "image", "image/png")
+	require.NoError(t, err)
+	assert.Equal(t, document.EvidencePartial, result.Evidence.Completeness)
+	require.Len(t, result.Evidence.Units, 1)
+	assert.Equal(t, int64(1), result.Evidence.Units[0].Locator.Start)
+	require.Len(t, result.Evidence.Units[0].Omissions, 1)
+	assert.Equal(t, "no_readable_text", result.Evidence.Units[0].Omissions[0].Reason)
+}
+
+func TestProviderKeepsReadableTextOnAPageTheEngineReportedAnError(t *testing.T) {
+	engine := &fakeEngine{local: true, analysis: layout.Analysis{Pages: []layout.Page{{Number: 1, Text: "kept text", Failed: true}}}}
+	provider, err := layout.New(layout.Profile{Engine: engine})
+	require.NoError(t, err)
+	result, err := render(t, provider, mediatest.PDFTextPages([]string{"a"}, false), "pdf", "application/pdf")
+	require.NoError(t, err)
+	assert.Equal(t, document.EvidencePartial, result.Evidence.Completeness)
+	require.Len(t, result.Evidence.Units, 1)
+	assert.Equal(t, "kept text", result.Evidence.Units[0].Text)
+	assert.Contains(t, result.Receipt.Warnings, document.RenditionWarningDegradedProvenance)
+	assert.NotContains(t, result.Receipt.Warnings, document.RenditionWarningPartialOCRFailure)
+}
+
+func TestProviderDropsProvenanceThatWouldOverflowTheResult(t *testing.T) {
+	engine := &fakeEngine{local: true, analysis: layout.Analysis{Pages: []layout.Page{{Number: 1, Text: "page", OCR: true}}}}
+	provider, err := layout.New(layout.Profile{Engine: engine})
+	require.NoError(t, err)
+	data := mediatest.PDFTextPages([]string{"a"}, false)
+	upload := mediatest.NewUpload(data, document.AuthorizedUploadMetadata{MediaFamily: "pdf", MediaType: "application/pdf"})
+	authorization := mediatest.Authorization(provider.Descriptor(), upload.Metadata())
+	authorization.AllowedArtifactRoles = []document.EvidenceArtifactRole{document.EvidenceArtifactStructured}
+	authorization.MaxArtifacts, authorization.MaxArtifactBytes = 1, 1<<16
+	plain, err := document.RenderRendition(t.Context(), provider, mediatest.NewUpload(data, upload.Metadata()), authorization)
+	require.NoError(t, err)
+	require.Len(t, plain.Artifacts, 1)
+	plain.Artifacts, plain.Evidence.Artifacts = nil, nil
+	encoded, err := json.Marshal(plain)
+	require.NoError(t, err)
+	authorization.MaxTotalResultBytes = len(encoded) + 64
+
+	result, err := document.RenderRendition(t.Context(), provider, upload, authorization)
+	require.NoError(t, err)
+	assert.Empty(t, result.Artifacts, "the optional artifact gives way to the page evidence")
+	require.Len(t, result.Evidence.Units, 1)
+}
