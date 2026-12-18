@@ -33510,6 +33510,8 @@ type DocumentResultValidity = api.DocumentResultValidity
 
 type DocumentSearchCoverage = api.DocumentSearchCoverage
 
+type DocumentSearchLocator = api.DocumentSearchLocator
+
 type DocumentSearchReport = api.DocumentSearchReport
 
 type DocumentSearchRequest = api.DocumentSearchRequest

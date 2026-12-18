@@ -862,7 +862,7 @@ func TestReduceSemanticCandidatesExhaustsNeighborsWithoutDatabaseWork(t *testing
 			InputKind: document.EmbeddingInputOriginalFile}},
 	}
 
-	candidates, truncated, next := reduceSemanticCandidates("vault", fakeHash("space"), neighbors, 10, eligible, nil)
+	candidates, truncated, next := reduceSemanticCandidatesBy("vault", fakeHash("space"), neighbors, 10, eligible, nil, false)
 
 	assert.False(t, truncated)
 	assert.Equal(t, len(neighbors), next)
@@ -890,7 +890,7 @@ func TestReduceSemanticCandidatesKeepsBestChunkPerDocument(t *testing.T) {
 		{SetID: secondKey.VectorSetID, InputKey: secondKey.InputID, InputChecksum: secondKey.InputChecksum, Score: 0.8},
 		{SetID: thirdKey.VectorSetID, InputKey: thirdKey.InputID, InputChecksum: thirdKey.InputChecksum, Score: 0.7},
 	}
-	candidates, truncated, next := reduceSemanticCandidates("vault", spaceID, neighbors, 1, eligible, nil)
+	candidates, truncated, next := reduceSemanticCandidatesBy("vault", spaceID, neighbors, 1, eligible, nil, false)
 
 	assert.True(t, truncated)
 	require.Equal(t, 2, next, "resume at the next document after duplicate chunks")
@@ -898,14 +898,14 @@ func TestReduceSemanticCandidatesKeepsBestChunkPerDocument(t *testing.T) {
 	assert.Equal(t, "chunk-1", candidates[0].InputID)
 	assert.InDelta(t, 0.9, candidates[0].Score, 1e-12)
 
-	candidates, truncated, consumed := reduceSemanticCandidates("vault", spaceID, neighbors[next:], 1, eligible, nil)
+	candidates, truncated, consumed := reduceSemanticCandidatesBy("vault", spaceID, neighbors[next:], 1, eligible, nil, false)
 	require.Len(t, candidates, 1)
 	assert.Equal(t, int64(43), candidates[0].NodeID)
 	assert.False(t, truncated)
 	assert.Equal(t, len(neighbors), next+consumed)
 
-	candidates, truncated, consumed = reduceSemanticCandidates("vault", spaceID, neighbors, 1, eligible,
-		map[int64]struct{}{42: {}})
+	candidates, truncated, consumed = reduceSemanticCandidatesBy("vault", spaceID, neighbors, 1, eligible,
+		map[int64]struct{}{42: {}}, false)
 	require.Len(t, candidates, 1)
 	assert.Equal(t, int64(43), candidates[0].NodeID, "previously selected chunks cannot consume a refill page")
 	assert.False(t, truncated)
@@ -3822,4 +3822,27 @@ func checkSearchPageNameHitsAlwaysCarryTheirScore(t *testing.T, open func(*testi
 	require.Positive(t, *hits[0].score)
 	require.Equal(t, SearchMatchContent, hits[1].Match)
 	require.Nil(t, hits[1].score, "content hits carry no name score")
+}
+
+func TestReduceSemanticCandidatesByKeepsEveryChunkPerSection(t *testing.T) {
+	t.Parallel()
+	spaceID := fakeHash("space")
+	var neighbors []vectorindex.Neighbor
+	eligible := map[semanticEligibilityKey][]SemanticSearchCandidate{}
+	for i, input := range []string{"chunk-1", "chunk-2", "chunk-3"} {
+		key := semanticEligibilityKey{VectorSetID: "set", InputID: input, InputChecksum: fakeHash(input)}
+		eligible[key] = []SemanticSearchCandidate{{NodeID: 42, ContentVersionID: "version-42", InputKind: document.EmbeddingInputRenditionChunk}}
+		neighbors = append(neighbors, vectorindex.Neighbor{SetID: "set", InputKey: input, InputChecksum: key.InputChecksum, Score: 0.9 - float64(i)/10})
+	}
+	whole, _, _ := reduceSemanticCandidatesBy("vault", spaceID, neighbors, 10, eligible, nil, false)
+	require.Len(t, whole, 1, "a document keeps its best chunk")
+	sections, truncated, next := reduceSemanticCandidatesBy("vault", spaceID, neighbors, 10, eligible, nil, true)
+	require.Len(t, sections, 3, "per section, every chunk of the document is a candidate")
+	require.False(t, truncated)
+	require.Equal(t, len(neighbors), next)
+	require.Equal(t, "chunk-1", sections[0].InputID)
+	limited, truncated, next := reduceSemanticCandidatesBy("vault", spaceID, neighbors, 2, eligible, nil, true)
+	require.Len(t, limited, 2)
+	require.True(t, truncated)
+	require.Equal(t, 2, next)
 }

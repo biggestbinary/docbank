@@ -412,6 +412,7 @@ type searchDocumentsInput struct {
 	Explain           bool                            `json:"explain"`
 	Rerank            bool                            `json:"rerank"`
 	MinSimilarity     *float64                        `json:"min_similarity"`
+	Granularity       string                          `json:"granularity"`
 	ContentVersionIDs []string                        `json:"content_version_ids"`
 	Filters           *api.DocumentSourceFenceFilters `json:"filters"`
 }
@@ -428,6 +429,7 @@ type searchResultOutput struct {
 	Path             string                      `json:"path"`
 	Excerpt          string                      `json:"excerpt,omitempty"`
 	Warnings         []string                    `json:"warnings,omitempty"`
+	Locator          *api.DocumentSearchLocator  `json:"locator,omitempty"`
 	EvidenceIDs      []string                    `json:"evidence_ids"`
 }
 
@@ -475,6 +477,9 @@ func searchDocuments(
 		floorMode = "hybrid"
 	}
 	if err := retrieval.ValidateMinSimilarity(retrieval.Mode(floorMode), input.MinSimilarity); err != nil {
+		return searchDocumentsOutput{}, nil, invalidToolArgumentsError()
+	}
+	if err := retrieval.ValidateGranularity(retrieval.Granularity(input.Granularity)); err != nil {
 		return searchDocumentsOutput{}, nil, invalidToolArgumentsError()
 	}
 
@@ -612,7 +617,8 @@ func searchDocuments(
 		output.Results[index] = searchResultOutput{Validity: item.Validity, NodeID: item.NodeID,
 			ContentVersionID: item.ContentVersionID, Rank: item.Rank, Score: item.Score,
 			Path: item.Path, Excerpt: item.Excerpt, EvidenceIDs: evidence, Warnings: item.Warnings,
-			RerankRelevance: item.RerankRelevance, LexicalScore: item.LexicalScore, SemanticScore: item.SemanticScore}
+			RerankRelevance: item.RerankRelevance, LexicalScore: item.LexicalScore, SemanticScore: item.SemanticScore,
+			Locator: item.Locator}
 	}
 	return output, documentResourceLinks(result.vaultID, result.documents), nil
 }
@@ -628,7 +634,8 @@ type documentSearchResponse struct {
 
 func runDocumentSearch(ctx context.Context, c documentClient, input searchDocumentsInput, contentFirst bool, resolved *api.DocumentSourceFenceResolution) (documentSearchResponse, error) {
 	request := api.DocumentSearchRequest{Query: input.Query, Mode: input.Mode, Limit: input.Limit,
-		Profile: input.Profile, BindingID: input.BindingID, Explain: input.Explain, Rerank: input.Rerank, AsOf: input.AsOf, ContentFirst: contentFirst, MinSimilarity: input.MinSimilarity}
+		Profile: input.Profile, BindingID: input.BindingID, Explain: input.Explain, Rerank: input.Rerank, AsOf: input.AsOf, ContentFirst: contentFirst, MinSimilarity: input.MinSimilarity,
+		Granularity: input.Granularity}
 	var resolution api.DocumentSourceFenceResolution
 	var report api.DocumentSearchReport
 	var callErr error
@@ -1109,7 +1116,7 @@ func searchResolvedDocuments(ctx context.Context, c documentClient, req api.Docu
 	err := c.ValidateDocumentSearch(ctx, api.DocumentSearchValidationRequest{
 		Query: req.Query, Mode: req.Mode, Limit: req.Limit, Profile: req.Profile,
 		BindingID: req.BindingID, Explain: req.Explain, Rerank: req.Rerank, ContentFirst: req.ContentFirst,
-		MinSimilarity: req.MinSimilarity,
+		MinSimilarity: req.MinSimilarity, Granularity: req.Granularity,
 	})
 	var reranking *api.DocumentSearchRerankingReceipt
 	if req.Rerank {
@@ -1126,9 +1133,16 @@ func resolveSearchSummaries(ctx context.Context, c documentClient, results []api
 	if len(results) == 0 {
 		return []api.DocumentSummary{}, nil
 	}
-	identities := make([]api.DocumentIdentity, len(results))
-	for i, item := range results {
-		identities[i] = api.DocumentIdentity{NodeID: item.NodeID, ContentVersionID: item.ContentVersionID, Path: item.Path}
+	identities := make([]api.DocumentIdentity, 0, len(results))
+	seen := make(map[api.DocumentIdentity]struct{}, len(results))
+	for _, item := range results {
+		// Section results can name one document several times; it resolves once.
+		identity := api.DocumentIdentity{NodeID: item.NodeID, ContentVersionID: item.ContentVersionID, Path: item.Path}
+		if _, duplicate := seen[identity]; duplicate {
+			continue
+		}
+		seen[identity] = struct{}{}
+		identities = append(identities, identity)
 	}
 	return c.ResolveDocumentSummaries(ctx, api.DocumentSummaryResolveRequest{Identities: identities})
 }

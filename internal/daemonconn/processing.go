@@ -607,7 +607,7 @@ func validateDocumentSearchReport(request api.DocumentSearchRequest, report api.
 			return errors.New("retrieval trace is invalid")
 		}
 	}
-	type resultIdentity struct{ contentVersionID, buildID string }
+	type resultIdentity struct{ contentVersionID, buildID, anchorID string }
 	seenDocuments := make(map[resultIdentity]struct{}, len(report.Results))
 	seenLexicalRanks := make(map[int]struct{}, len(report.Results))
 	seenSemanticRanks := make(map[int]struct{}, len(report.Results))
@@ -643,6 +643,11 @@ func validateDocumentSearchReport(request api.DocumentSearchRequest, report api.
 		if request.MediaSources != nil && len(result.Evidence) != 0 {
 			// Media source selection returns one result per selected content/build pair.
 			identity.buildID = result.Evidence[0].BuildID
+		}
+		if request.Granularity == "section" && result.Locator != nil {
+			// A section result is one section of a document, so two sections of
+			// one version are two results.
+			identity.anchorID = result.Locator.AnchorID
 		}
 		if _, duplicate := seenDocuments[identity]; duplicate {
 			return fmt.Errorf("result %d duplicates a document identity", index)

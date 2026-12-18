@@ -28,7 +28,8 @@ func FuseReciprocalRank(lexical, semantic []Candidate, limit int) ([]Result, boo
 	slices.SortFunc(identities, func(leftKey, rightKey fusionIdentity) int {
 		left, right := byDocument[leftKey].Document, byDocument[rightKey].Document
 		return cmp.Or(cmp.Compare(left.VaultID, right.VaultID),
-			cmp.Compare(left.NodeID, right.NodeID), cmp.Compare(left.ContentVersionID, right.ContentVersionID), cmp.Compare(left.BuildID, right.BuildID))
+			cmp.Compare(left.NodeID, right.NodeID), cmp.Compare(left.ContentVersionID, right.ContentVersionID), cmp.Compare(left.BuildID, right.BuildID),
+			cmp.Compare(left.AnchorID, right.AnchorID))
 	})
 	// Shared fusion orders string keys before truncation. Ordinals preserve
 	// the document order, including numeric node IDs, without encoding evidence.
@@ -134,6 +135,10 @@ func fusionContributions(candidate embedding.FusedCandidate) []Contribution {
 }
 
 func addCandidateContribution(result *Result, candidate Candidate, lane Lane) {
+	// The better-ranked lane's locator describes the document; lexical wins a tie.
+	if candidate.Locator != nil && (result.Locator == nil || candidate.Rank < result.locatorRank) {
+		result.Locator, result.locatorRank = candidate.Locator, candidate.Rank
+	}
 	if lane == LaneLexical {
 		result.LexicalRank = cmp.Or(result.LexicalRank, candidate.Rank) // Lanes list copies best first.
 		result.LexicalScore = cmp.Or(result.LexicalScore, candidate.RawScore)

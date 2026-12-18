@@ -4534,6 +4534,52 @@ components:
       x-go-type-import:
         path: go.kenn.io/docbank/internal/api
         name: api
+    DocumentSearchLocator:
+      additionalProperties: false
+      properties:
+        anchor_id:
+          maxLength: 1100
+          type: string
+        content_sha256:
+          pattern: ^[0-9a-f]{64}$
+          type: string
+        heading_path:
+          items:
+            type: string
+          maxItems: 6
+          type: array
+        heading_slug:
+          maxLength: 1100
+          type: string
+        line_end:
+          format: int64
+          minimum: 1
+          type: integer
+        line_start:
+          format: int64
+          minimum: 1
+          type: integer
+        rune_end:
+          format: int64
+          minimum: 0
+          type: integer
+        rune_start:
+          format: int64
+          minimum: 0
+          type: integer
+      required:
+        - anchor_id
+        - heading_path
+        - content_sha256
+        - line_start
+        - line_end
+        - rune_start
+        - rune_end
+      type: object
+      x-go-type: api.DocumentSearchLocator
+      x-go-type-import:
+        path: go.kenn.io/docbank/internal/api
+        name: api
     DocumentSearchReport:
       additionalProperties: false
       properties:
@@ -4613,6 +4659,11 @@ components:
           type: boolean
         fence:
           $ref: "#/components/schemas/DocumentSourceFence"
+        granularity:
+          enum:
+            - document
+            - section
+          type: string
         limit:
           format: int64
           maximum: 100
@@ -4701,6 +4752,8 @@ components:
           type:
             - number
             - "null"
+        locator:
+          $ref: "#/components/schemas/DocumentSearchLocator"
         node_id:
           format: int64
           minimum: 1
@@ -4822,6 +4875,11 @@ components:
           type: boolean
         explain:
           type: boolean
+        granularity:
+          enum:
+            - document
+            - section
+          type: string
         limit:
           format: int64
           maximum: 100

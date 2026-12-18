@@ -72,6 +72,7 @@ Every public page is also published as raw Markdown at the route listed below.
 - [Document timeline](https://docbank.ai/docs/architecture/document-timeline.md): How Docbank derives date claims from stored document evidence.
 - [Section anchors](https://docbank.ai/docs/architecture/section-anchors.md): How Docbank names each section of retained Markdown with a stable anchor, heading path, content hash, and line span.
 - [Section citations](https://docbank.ai/docs/architecture/section-citations.md): How a saved section anchor and content hash reopen the same section, or fail closed, after a document is rendered again.
+- [Section search](https://docbank.ai/docs/architecture/section-search.md): How search results name the heading section that matched, and how section granularity ranks sections of one document independently.
 - [Visual previews](https://docbank.ai/docs/architecture/visual-previews.md): How Docbank identifies and stores canonical visual derivatives.
 - [Verified page images](https://docbank.ai/docs/architecture/page-images.md): Page geometry and local page rendering for one document version, within fixed limits.
 - [Storage](https://docbank.ai/docs/architecture/storage.md): The SQLite schema, blob store layout, durability discipline, and enforced invariants.

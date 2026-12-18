@@ -1496,6 +1496,7 @@ long lists to `POST /api/v1/search`. The CLI adds the selected daemon's vault UU
 | `--binding` | Select the semantic/hybrid embedding binding; required when the profile has several, inferred when it has one; rejected for lexical/auto |
 | `--limit` | 1–100 results; default 50 |
 | `--min-similarity` | Drop vector matches whose similarity is below this number; semantic and hybrid only |
+| `--granularity` | `document` (default) or `section` results; each result names its matching section. See [Section search](architecture/section-search.md) |
 | `--rerank` | Opt into configured provider reranking for the source-fenced results |
 | `--explain` | Include bounded retrieval-stage codes and counts |
 | `--json` | Emit the processing search report, including modes, coverage, degradation, results with raw lane scores, truncation, and trace |

@@ -613,7 +613,7 @@ func TestEvidenceV1RejectsUnitOmissionsOutsideLocatorGaps(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			source := syntheticSourceEvidenceV1()
 			source.Completeness = document.EvidencePartial
-			sourceLocator := document.SourceEvidenceLocatorV1(test.locator)
+			sourceLocator := document.SourceEvidenceLocatorV1{Kind: test.locator.Kind, IndexOrigin: test.locator.IndexOrigin, Start: test.locator.Start, End: test.locator.End, Name: test.locator.Name}
 			source.Omissions = []document.SourceEvidenceOmissionV1{{
 				Kind: document.EvidenceOmissionUnit, Locator: &sourceLocator, Reason: "provider omitted a unit",
 			}}

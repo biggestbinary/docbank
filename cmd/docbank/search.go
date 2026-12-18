@@ -47,6 +47,7 @@ var (
 	searchRerank         bool
 	searchAsOf           string
 	searchMinSimilarity  float64
+	searchGranularity    string
 )
 
 type documentSearchCLIOptions struct {
@@ -59,6 +60,7 @@ type documentSearchCLIOptions struct {
 	Explain           bool
 	Rerank            bool
 	MinSimilarity     *float64
+	Granularity       string
 	JSON              bool
 	Agent             bool
 	// Similar bounds the fence by the similarity limit, not the search limit.
@@ -102,7 +104,7 @@ var searchCmd = &cobra.Command{
 			if len(args) != 0 {
 				return usageError(errors.New("--similar-to does not accept query text"))
 			}
-			for _, flag := range []string{"mode", "explain", "rerank", "min-similarity", "as-of", "tag", "mime-type", "under", "modified-since", "modified-before", "source-present", "pdf-filter"} {
+			for _, flag := range []string{"mode", "explain", "rerank", "min-similarity", "as-of", "granularity", "tag", "mime-type", "under", "modified-since", "modified-before", "source-present", "pdf-filter"} {
 				if cmd.Flags().Changed(flag) {
 					return usageError(fmt.Errorf("--similar-to cannot be combined with --%s", flag))
 				}
@@ -145,6 +147,7 @@ var searchCmd = &cobra.Command{
 				Mode: searchMode, Profile: searchProfile, BindingID: searchBinding,
 				ContentVersionIDs: searchSourceVersions, Limit: searchLimit,
 				Explain: searchExplain, Rerank: searchRerank, JSON: searchJSON, Agent: searchAgent,
+				Granularity: searchGranularity,
 			}
 			if cmd.Flags().Changed("min-similarity") {
 				options.MinSimilarity = &searchMinSimilarity
@@ -381,7 +384,8 @@ func writeSearchReport(cmd *cobra.Command, rep api.SearchReport, tagName, underP
 func documentSearchFlagsChanged(cmd *cobra.Command) bool {
 	return (cmd.Flags().Changed("mode") && searchMode != "lexical") || cmd.Flags().Changed("profile") ||
 		cmd.Flags().Changed("binding") || cmd.Flags().Changed("source-version") ||
-		cmd.Flags().Changed("explain") || searchRerank || cmd.Flags().Changed("min-similarity")
+		cmd.Flags().Changed("explain") || searchRerank || cmd.Flags().Changed("min-similarity") ||
+		cmd.Flags().Changed("granularity")
 }
 
 func runSimilarSearch(cmd *cobra.Command, c *daemonconn.Connection, selector nodeSelector, version string, options documentSearchCLIOptions) (retErr error) {
@@ -503,7 +507,8 @@ func runDocumentSearch(cmd *cobra.Command, c *daemonconn.Connection, query strin
 		AsOf:  options.AsOf,
 		Query: query, Mode: options.Mode, Limit: options.Limit, Profile: options.Profile,
 		BindingID: bindingID, Explain: options.Explain, Rerank: options.Rerank, MinSimilarity: options.MinSimilarity,
-		Fence: api.DocumentSourceFence{VaultUID: info.VaultID, ContentVersionIDs: options.ContentVersionIDs},
+		Granularity: options.Granularity,
+		Fence:       api.DocumentSourceFence{VaultUID: info.VaultID, ContentVersionIDs: options.ContentVersionIDs},
 	})
 	if err != nil {
 		return err
@@ -553,6 +558,9 @@ func validateDocumentSearchOptions(query string, options documentSearchCLIOption
 		return usageError(errors.New("--limit must be between 1 and 100 for processing search"))
 	}
 	if err := retrieval.ValidateMinSimilarity(retrieval.Mode(options.Mode), options.MinSimilarity); err != nil {
+		return usageError(err)
+	}
+	if err := retrieval.ValidateGranularity(retrieval.Granularity(options.Granularity)); err != nil {
 		return usageError(err)
 	}
 	if strings.TrimSpace(query) == "" {
@@ -649,18 +657,31 @@ func writeDocumentSearchReport(cmd *cobra.Command, report api.DocumentSearchRepo
 	}
 	if len(report.Results) > 0 {
 		w := tabwriter.NewWriter(out, 2, 4, 2, ' ', 0)
+		// The section column appears only when a result names a section.
+		sections := slices.ContainsFunc(report.Results, func(result api.DocumentSearchResult) bool { return result.Locator != nil })
+		header := "RANK\tSCORE\t"
 		if explain {
-			_, _ = fmt.Fprintln(w, "RANK\tSCORE\tLEXICAL\tSEMANTIC\tSELECTOR\tVERSION\tPATH\tEXCERPT")
-		} else {
-			_, _ = fmt.Fprintln(w, "RANK\tSCORE\tSELECTOR\tVERSION\tPATH\tEXCERPT")
+			header += "LEXICAL\tSEMANTIC\t"
 		}
+		header += "SELECTOR\tVERSION\tPATH\t"
+		if sections {
+			header += "SECTION\t"
+		}
+		_, _ = fmt.Fprintln(w, header+"EXCERPT")
 		for _, result := range report.Results {
 			lanes := ""
 			if explain {
 				lanes = formatLaneScore(result.LexicalScore) + "\t" + formatLaneScore(result.SemanticScore) + "\t"
 			}
-			_, _ = fmt.Fprintf(w, "%d\t%.6g\t%s%s\t%s\t%s\t%s\n", result.Rank, result.Score, lanes,
-				formatNodeSelector(result.NodeID), result.ContentVersionID, result.Path+documentValidityReason(result), result.Excerpt)
+			section := ""
+			if sections {
+				section = "-\t"
+				if result.Locator != nil {
+					section = searchAgentText(result.Locator.AnchorID) + "\t"
+				}
+			}
+			_, _ = fmt.Fprintf(w, "%d\t%.6g\t%s%s\t%s\t%s\t%s%s\n", result.Rank, result.Score, lanes,
+				formatNodeSelector(result.NodeID), result.ContentVersionID, result.Path+documentValidityReason(result), section, result.Excerpt)
 		}
 		if err := w.Flush(); err != nil {
 			return fmt.Errorf("writing document search results: %w", err)
@@ -765,6 +786,8 @@ func init() {
 		"rerank source-fenced processing search results")
 	searchCmd.Flags().Float64Var(&searchMinSimilarity, "min-similarity", 0,
 		"minimum vector similarity")
+	searchCmd.Flags().StringVar(&searchGranularity, "granularity", "",
+		"document (default) or section results")
 	searchCmd.Flags().BoolVar(&searchAgent, "agent", false, "print concise agent-readable text")
 	searchCmd.Flags().BoolVar(&searchFuzzy, "fuzzy", false, "append bounded ASCII name/path typo matches (max 1 typo)")
 	searchCmd.Flags().BoolVar(&searchJSON, "json", false, "print JSON to stdout")

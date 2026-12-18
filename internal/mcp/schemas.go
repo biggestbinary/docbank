@@ -716,6 +716,19 @@ func searchResultValiditySchema() schema {
 	}, schemaStateField, "superseded_by")
 }
 
+func searchLocatorSchema() schema {
+	return objectSchema(schema{
+		"anchor_id":      stringSchema(1100),
+		"heading_slug":   stringSchema(1100),
+		"heading_path":   arraySchema(stringSchema(4096), 6),
+		"content_sha256": schema{"type": "string", "pattern": "^[0-9a-f]{64}$"},
+		"line_start":     integerSchema(1, 0),
+		"line_end":       integerSchema(1, 0),
+		"rune_start":     integerSchema(0, 0),
+		"rune_end":       integerSchema(0, 0),
+	}, "anchor_id", "heading_path", "content_sha256", "line_start", "line_end", "rune_start", "rune_end")
+}
+
 func searchDocumentsSchemas() (schema, schema) {
 	properties := fenceInputProperties()
 	properties["query"] = schema{"type": "string", "minLength": 1, "maxLength": 8192}
@@ -727,6 +740,7 @@ func searchDocumentsSchemas() (schema, schema) {
 	properties["as_of"] = calendarDateSchema()
 	properties["rerank"] = booleanSchema()
 	properties["min_similarity"] = schema{"type": jsonSchemaNumber}
+	properties["granularity"] = enumSchema("document", "section")
 	input := rootObjectSchema(properties, "query")
 	// Keep the exactly-one-scope rule without a root oneOf, which Anthropic rejects.
 	input["if"] = schema{"required": []string{"content_version_ids"}}
@@ -744,6 +758,7 @@ func searchDocumentsSchemas() (schema, schema) {
 		"path":               schema{"type": "string", "minLength": 1, "maxLength": maxPathCharacters, "pattern": "^/"},
 		"excerpt":            stringSchema(512),
 		"warnings":           renditionWarningsSchema(),
+		"locator":            searchLocatorSchema(),
 		"evidence_ids":       arraySchema(stringSchema(1024), 64),
 	}, "node_id", "content_version_id", "rank", "score", "path", "evidence_ids")
 	output := rootObjectSchema(withPrivateCache(schema{

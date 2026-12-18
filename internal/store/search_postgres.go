@@ -147,6 +147,9 @@ func postgresContentSearch(query, generation string, opts SearchOptions) (sqlque
 		args = append(args, string(encoded))
 	}
 	hits.Args = append(hits.Args, args...)
+	if generation != "" {
+		filter += legacyShadowSQL(opts, true)
+	}
 	evidence := `'' AS build_id,'' AS segment_id,'' AS excerpt,'' AS locator_json,'' AS headings_json,'' AS provider_id`
 	order := ",text_index.id"
 	if generation != "" {
