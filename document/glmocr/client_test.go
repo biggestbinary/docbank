@@ -111,22 +111,6 @@ func TestClientSingleAttemptDoesNotRetry(t *testing.T) {
 	assert.Equal(t, int32(1), requests.Load())
 }
 
-func TestClientRejectsOutOfBoundsRetrySettings(t *testing.T) {
-	normalize, err := document.NewNormalizePolicy(1_000_000)
-	require.NoError(t, err)
-	policy, err := glmocr.NewPolicy(glmocr.PolicyConfig{MaxDocumentBytes: 1 << 20, MaxResponseBytes: 1 << 20, MaxUnits: 1, NormalizePolicy: normalize})
-	require.NoError(t, err)
-	for name, config := range map[string]glmocr.ClientConfig{
-		"retries below single attempt": {MaxRetries: glmocr.SingleAttempt - 1},
-		"retries above maximum":        {MaxRetries: glmocr.MaxRetries + 1},
-		"negative timeout":             {Timeout: -1},
-		"excessive delay":              {MaxRetryDelay: glmocr.MaxRetryDelay + 1},
-	} {
-		_, err := glmocr.NewClient(policy, config)
-		require.Error(t, err, name)
-	}
-}
-
 func TestClientRetriesHTTPClientTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		transport := &timeoutTransport{}

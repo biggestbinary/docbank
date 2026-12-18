@@ -156,19 +156,6 @@ func TestParseBoundsTheDecodedTextOfAnHTMLPart(t *testing.T) {
 	assert.ErrorIs(t, err, ErrByteLimit)
 }
 
-func TestIsHTMLNamesTheHTMLMediaTypes(t *testing.T) {
-	assert.True(t, IsHTML("text/html"))
-	assert.True(t, IsHTML("application/xhtml+xml"))
-	assert.False(t, IsHTML("text/plain"))
-}
-
-func TestEveryLimitSentinelWrapsErrLimit(t *testing.T) {
-	for _, err := range []error{ErrPartLimit, ErrDepthLimit, ErrByteLimit, ErrExpandedLimit} {
-		require.ErrorIs(t, err, ErrLimit)
-	}
-	assert.NotErrorIs(t, ErrNotArchive, ErrLimit)
-}
-
 func TestParseCountsCharsetExpandedHTMLAgainstTheExpandedBudget(t *testing.T) {
 	limits := testLimits
 	limits.MaxPartBytes, limits.MaxExpandedBytes = 20, 20

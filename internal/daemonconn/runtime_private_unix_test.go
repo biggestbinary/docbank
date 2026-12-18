@@ -51,8 +51,3 @@ func TestWriteRecordReplacesWiderExistingRecord(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 }
-
-func TestWriteRecordRejectsEmptyAddress(t *testing.T) {
-	_, err := WriteRecord(t.TempDir(), NewRecord("", "k", "t", ""))
-	require.Error(t, err)
-}

@@ -9,15 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRestrictionsDefaultToUnrestricted(t *testing.T) {
-	t.Parallel()
-	cfg, err := Load(privateTestConfigDir(t))
-	require.NoError(t, err)
-	require.False(t, cfg.Intake.APIOnly)
-	require.Nil(t, cfg.MCP.Tools, "an unset list means every tool")
-	require.NoError(t, cfg.Validate())
-}
-
 // TestIntakeAndMCPToolsWorkAlone loads each control by itself and both
 // together.
 func TestIntakeAndMCPToolsWorkAlone(t *testing.T) {

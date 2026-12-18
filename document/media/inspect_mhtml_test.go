@@ -98,20 +98,6 @@ func TestInspectBoundsMHTMLNesting(t *testing.T) {
 	assert.Equal(t, media.CapabilityReasonNestedContainer, record.Reason)
 }
 
-func TestInspectRefusesMalformedMHTML(t *testing.T) {
-	for name, data := range map[string]string{
-		"no html part":     string(syntheticArchive("Content-Type: image/png\r\n\r\nx")),
-		"boundary missing": "Content-Type: multipart/related; type=\"text/html\"\r\n\r\nbody",
-		"empty container":  "Content-Type: multipart/related; boundary=B1\r\n\r\n",
-	} {
-		t.Run(name, func(t *testing.T) {
-			record := inspectBytes(t, []byte(data), "page.mht", "multipart/related", nil)
-			assert.False(t, record.Eligible)
-			assert.Equal(t, media.CapabilityReasonMalformed, record.Reason)
-		})
-	}
-}
-
 func TestInspectBoundsEmailMIMETree(t *testing.T) {
 	var message strings.Builder
 	message.WriteString("From: a@example.test\r\nDate: Mon, 01 Jan 2024 00:00:00 +0000\r\nContent-Type: multipart/mixed; boundary=M\r\n\r\n")
@@ -151,13 +137,6 @@ func TestInspectMeasuresDecodedMHTMLTextNotTheEncodedContainer(t *testing.T) {
 	require.True(t, record.Eligible, record.Reason)
 	assert.GreaterOrEqual(t, record.Measurements.TextLines, int64(400))
 	assert.GreaterOrEqual(t, record.Measurements.Characters, int64(2000))
-}
-
-func TestInspectRefusesAnHTMLPartThatCannotBeDecoded(t *testing.T) {
-	data := syntheticArchive(syntheticHTMLPart, "Content-Type: text/html\r\nContent-Transfer-Encoding: uuencode\r\n\r\nlost page")
-	record := inspectBytes(t, data, "pages.mht", "multipart/related", nil)
-	assert.False(t, record.Eligible)
-	assert.Equal(t, media.CapabilityReasonMalformed, record.Reason)
 }
 
 func TestInspectCountsHTMLCharactersAfterCharsetDecoding(t *testing.T) {

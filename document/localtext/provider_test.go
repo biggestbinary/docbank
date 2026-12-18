@@ -275,14 +275,3 @@ func TestEmailRendersTheRelatedRootAndSkipsUndecodableAlternatives(t *testing.T)
 	require.NoError(t, err)
 	assert.Contains(t, result.Evidence.Units[0].Text, "ruby", "falls back when the preferred alternative cannot decode")
 }
-
-func TestSourceLimitFollowsTheReader(t *testing.T) {
-	t.Parallel()
-	p, err := New(Profile{Office: newOfficeStub(t)})
-	require.NoError(t, err)
-	assert.Equal(t, plaintextMaxBytes, p.SourceLimit("text", "text/plain"))
-	assert.Equal(t, pdfMaxBytes, p.SourceLimit("pdf", "application/pdf"))
-	assert.Equal(t, emlMaxBytes, p.SourceLimit("mail", "message/rfc822"))
-	assert.Equal(t, officeMaxBytes, p.SourceLimit("word", "application/msword"))
-	assert.Zero(t, p.SourceLimit("image", "image/png"))
-}

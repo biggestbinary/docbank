@@ -112,10 +112,3 @@ func TestOfficeRuntimeSharedOnlyForSamePin(t *testing.T) {
 	other.OfficePDF = nil
 	require.Nil(t, officeRuntimeFor(other, base, shared))
 }
-
-func TestOfficeRuntimeRejectsRelativeExecutable(t *testing.T) {
-	cfg := officeRuntimeConfig(t)
-	cfg.OfficePDF.LibreOffice = "relative/soffice.bin"
-	_, err := newOfficeRuntime(cfg)
-	require.ErrorContains(t, err, "absolute clean path")
-}

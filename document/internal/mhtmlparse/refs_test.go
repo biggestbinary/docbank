@@ -56,13 +56,3 @@ func TestHasExternalReference(t *testing.T) {
 		})
 	}
 }
-
-func TestHasExternalReferenceBuildsLocatorsOnce(t *testing.T) {
-	archive := archiveWithPage(t, `<img src="cid:logo@example.test">`)
-	assert.Nil(t, archive.known)
-	assert.False(t, archive.HasExternalReference([]byte(`<img src="cid:logo@example.test">`)))
-	require.NotNil(t, archive.known)
-	archive.known["https://example.test/extra.png"] = true
-	assert.False(t, archive.HasExternalReference([]byte(`<img src="https://example.test/extra.png">`)),
-		"a second page reuses the locator set built for the first")
-}

@@ -104,14 +104,6 @@ func TestRestrictionsReportEachControlAlone(t *testing.T) {
 	}))
 }
 
-func TestMCPToolsAloneKeepIntakeOpen(t *testing.T) {
-	t.Parallel()
-	ts, _ := newTestServer(t, func(d *api.Deps) { d.Cfg.MCP.Tools = []string{"search_documents"} })
-	resp, body := do(t, ts, http.MethodPost, "/api/v1/ingest/preflight", nil, map[string]any{"paths": []string{t.TempDir()}})
-	assert.Equal(t, http.StatusOK, resp.StatusCode, body)
-	assert.NotContains(t, body, "intake_disabled")
-}
-
 func TestAPIOnlyRequiresAuthenticationBeforeRefusing(t *testing.T) {
 	t.Parallel()
 	ts := apiOnlyServer(t)

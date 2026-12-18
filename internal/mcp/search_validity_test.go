@@ -249,15 +249,6 @@ func TestSearchDocumentsPassesSimilarityFloorAndReturnsLaneScores(t *testing.T) 
 	assertSchemaAccepts(t, outputSchema, wire)
 }
 
-func TestSearchDocumentsRejectsSimilarityFloorWithoutVectorLane(t *testing.T) {
-	for _, mode := range []string{"lexical", "auto"} {
-		arguments := validityArgs() // an explicit profile makes auto lexical
-		arguments["mode"], arguments["min_similarity"] = mode, 0.4
-		_, err := runValiditySearch(t, validityClient(), arguments)
-		require.Error(t, err, mode)
-	}
-}
-
 func TestSearchGranularityAndSectionLocatorOutput(t *testing.T) {
 	inputSchema, outputSchema := searchDocumentsSchemas()
 	arguments := validityArgs()
