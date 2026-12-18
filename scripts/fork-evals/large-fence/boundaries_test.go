@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -42,6 +43,7 @@ type probe struct {
 
 type boundaryEnv struct {
 	*env
+
 	node    int64
 	version string
 	ids     []string // real fence versions, in upload order
@@ -173,7 +175,7 @@ func TestBoundaries(t *testing.T) {
 	statuses := map[int]float64{}
 	for _, p := range boundaryProbes() {
 		status, code := p.do(b)
-		result.AddSample("http: "+p.name, map[string]string{"status": fmt.Sprint(status), "code": code})
+		result.AddSample("http: "+p.name, map[string]string{"status": strconv.Itoa(status), "code": code})
 		statuses[status]++
 	}
 	for status, n := range statuses {
