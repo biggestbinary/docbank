@@ -30,6 +30,7 @@ nav = [
     {"Searching" = "usage/searching.md"},
     {"Search exports" = "usage/search-exports.md"},
     {"Document processing" = "usage/document-processing.md"},
+    {"Local layout, tables and OCR" = "usage/local-layout.md"},
     {"Cite documents in Kata" = "usage/kata-evidence.md"},
     {"Read retained versions" = "usage/retained-version-fences.md"},
     {"Search a large fence" = "usage/large-search-fences.md"},
