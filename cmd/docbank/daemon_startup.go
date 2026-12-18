@@ -419,6 +419,13 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 		return nil, fmt.Errorf("configure local faces: %w", err)
 	}
 	processingProfiles[config.LocalFacesProfile] = faceProfile
+	if cfg.LocalLayout != nil {
+		layoutProfile, err := localLayoutProfile(sigCtx, cfg.LocalLayout, logger)
+		if err != nil {
+			return nil, fmt.Errorf("configure local layout: %w", err)
+		}
+		processingProfiles[config.LocalLayoutProfile] = layoutProfile
+	}
 	var photoModels *photoSetup
 	var photoEmbeddingWorker atomic.Pointer[processing.EmbeddingWorker]
 	if (inherited || len(selectedProfiles) > 0 || hasTextEmbedding(processingProfiles)) && !hasImageQueryBinding(processingProfiles) {
@@ -577,6 +584,11 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 	pdfText := &processing.PDFTextRunner{Service: processingService}
 	if err := pdfText.Initialize(sigCtx); err != nil {
 		return nil, fmt.Errorf("initializing automatic PDF text: %w", err)
+	}
+	if cfg.LocalLayout != nil {
+		if err := processingService.InitializeLocalConsent(sigCtx, config.LocalLayoutProfile); err != nil {
+			return nil, fmt.Errorf("initializing local layout consent: %w", err)
+		}
 	}
 
 	faces := &processing.FaceSetup{Service: processingService,
