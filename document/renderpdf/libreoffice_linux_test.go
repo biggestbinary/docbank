@@ -59,7 +59,7 @@ func TestLibreOfficeConvertsSafeDOCX(t *testing.T) {
 	policy := realLibreOfficePolicy(t, nil)
 	content := realDOCX(false, "", "")
 	started := time.Now()
-	result, err := Convert(t.Context(), testSource(t, content, docxMediaType), "docx", policy)
+	result, err := Convert(t.Context(), testSource(t, content), "docx", policy)
 	t.Logf("DOCX conversion elapsed=%s runtime-files=%d", time.Since(started), len(policy.renderer.Runtime))
 	require.NoError(t, err)
 	require.NotNil(t, result)
@@ -108,7 +108,7 @@ func TestLibreOfficeTrustedWarmupRestartsExactlyOnce(t *testing.T) {
 	policy := realLibreOfficePolicy(t, nil)
 	runner := &countingRunner{inner: policy.runner}
 	policy.runner = runner
-	result, err := Convert(t.Context(), testSource(t, realDOCX(false, "", ""), docxMediaType), "docx", policy)
+	result, err := Convert(t.Context(), testSource(t, realDOCX(false, "", "")), "docx", policy)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	runner.mu.Lock()
@@ -140,7 +140,7 @@ func TestLibreOfficeRejectsOrStripsExternalDOCXTargets(t *testing.T) {
 	runner := &countingRunner{inner: policy.runner}
 	policy.runner = runner
 	content := realDOCX(true, httpTarget, fileTarget)
-	result, err := Convert(t.Context(), testSource(t, content, docxMediaType), "docx", policy)
+	result, err := Convert(t.Context(), testSource(t, content), "docx", policy)
 	// Convert returns only after the sandbox's PID namespace is gone, so any
 	// connection LibreOffice made is already in the listener's accept queue.
 	assert.False(t, pendingConnection(t, listener), "LibreOffice reached the host listener")
@@ -170,7 +170,7 @@ func TestLibreOfficeCancellationReapsProcessTree(t *testing.T) {
 	policy := realLibreOfficePolicy(t, nativeRunner{childStarted: func() { once.Do(func() { close(started) }) }, holdChildAfterExec: true})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	source := testSource(t, realDOCX(false, "", ""), docxMediaType)
+	source := testSource(t, realDOCX(false, "", ""))
 	outcome := make(chan conversionOutcome, 1)
 	go func() {
 		result, err := Convert(ctx, source, "docx", policy)
