@@ -49,12 +49,7 @@ func CandidateFormats() []CandidateFormat {
 // CandidateFormatByID returns the hosted-probe candidate with the given stable
 // identifier.
 func CandidateFormatByID(id string) (CandidateFormat, bool) {
-	for _, candidate := range candidateFormats {
-		if candidate.ID == id {
-			return candidate, true
-		}
-	}
-	return CandidateFormat{}, false
+	return formatByID(candidateFormats, id)
 }
 
 // DetectableFormats returns a defensive copy of every format byte detection can
@@ -66,7 +61,11 @@ func DetectableFormats() []CandidateFormat {
 // DetectableFormatByID returns any detectable provider format, including
 // local-only Office formats that no hosted probe covers.
 func DetectableFormatByID(id string) (CandidateFormat, bool) {
-	for _, candidate := range detectableFormats {
+	return formatByID(detectableFormats, id)
+}
+
+func formatByID(formats []CandidateFormat, id string) (CandidateFormat, bool) {
+	for _, candidate := range formats {
 		if candidate.ID == id {
 			return candidate, true
 		}
