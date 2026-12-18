@@ -102,7 +102,7 @@ func buildSharedDocbank(ctx context.Context, v string) (_ string, err error) {
 	}
 	args = append(args, "-o", partial, "go.kenn.io/docbank/cmd/docbank")
 	cmd := exec.CommandContext(ctx, "go", args...)
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=1")
+	cmd.Env = append(toolchainEnv(), "CGO_ENABLED=1")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("build docbank: %w\n%s", err, out)
 	}

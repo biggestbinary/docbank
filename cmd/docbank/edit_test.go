@@ -321,6 +321,11 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 3 && os.Args[1] == providerTestHelperArg {
 		os.Exit(runProviderTestHelper(os.Args[2], os.Args[3]))
 	}
+	cleanupUserDirectories, err := isolateUserDirectories()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	binaries := ""
 	docbankBinaryDir = os.Getenv(docbankBinaryDirEnv)
 	if docbankBinaryDir == "" {
@@ -335,6 +340,7 @@ func TestMain(m *testing.M) {
 		binaries, docbankBinaryDir = dir, dir
 	}
 	code := packagetest.RunShardsWithLockRegistry(m)
+	cleanupUserDirectories()
 	if binaries != "" {
 		if err := os.RemoveAll(binaries); err != nil {
 			fmt.Fprintln(os.Stderr, err)
