@@ -63,6 +63,8 @@ type documentSearchCLIOptions struct {
 	Granularity       string
 	JSON              bool
 	Agent             bool
+	// Similar bounds the fence by the similarity limit, not the search limit.
+	Similar bool
 }
 
 var searchCmd = &cobra.Command{
@@ -107,7 +109,7 @@ var searchCmd = &cobra.Command{
 					return usageError(fmt.Errorf("--similar-to cannot be combined with --%s", flag))
 				}
 			}
-			options := documentSearchCLIOptions{Mode: "semantic", Profile: searchProfile, BindingID: searchBinding, ContentVersionIDs: searchSourceVersions, Limit: searchLimit, JSON: searchJSON, Agent: searchAgent}
+			options := documentSearchCLIOptions{Mode: "semantic", Profile: searchProfile, BindingID: searchBinding, ContentVersionIDs: searchSourceVersions, Limit: searchLimit, JSON: searchJSON, Agent: searchAgent, Similar: true}
 			if !cmd.Flags().Changed("limit") {
 				options.Limit = 20
 			}
@@ -426,7 +428,7 @@ func runSimilarSearch(cmd *cobra.Command, c *daemonconn.Connection, selector nod
 	}
 	report, err := c.SimilarDocuments(cmd.Context(), api.DocumentSimilarRequest{
 		Selector: api.ProcessingSelector{NodeID: node.ID, ContentVersionID: version, Profile: options.Profile}, BindingID: binding, Limit: options.Limit,
-		Fence: api.DocumentSourceFence{VaultUID: info.VaultID, ContentVersionIDs: options.ContentVersionIDs}})
+		Fence: api.DocumentSimilarFence{VaultUID: info.VaultID, ContentVersionIDs: options.ContentVersionIDs}})
 	if err != nil {
 		return err
 	}
@@ -567,8 +569,12 @@ func validateDocumentSearchOptions(query string, options documentSearchCLIOption
 	if len(options.ContentVersionIDs) == 0 {
 		return usageError(errors.New("at least one --source-version is required; use current_version_id from \"docbank document stat <path-or-id> --json\""))
 	}
-	if len(options.ContentVersionIDs) > 4096 {
-		return usageError(errors.New("at most 4096 --source-version values are allowed"))
+	limit := processing.MaxSearchFenceIDs
+	if options.Similar {
+		limit = processing.MaxSourceFenceIDs
+	}
+	if len(options.ContentVersionIDs) > limit {
+		return usageError(fmt.Errorf("at most %d --source-version values are allowed; for long lists, POST /api/v1/search", limit))
 	}
 	seen := make(map[string]struct{}, len(options.ContentVersionIDs))
 	for _, versionID := range options.ContentVersionIDs {
@@ -773,7 +779,7 @@ func init() {
 	searchCmd.Flags().StringVar(&searchBinding, "binding", "",
 		"embedding binding for semantic or hybrid search")
 	searchCmd.Flags().StringSliceVar(&searchSourceVersions, "source-version", nil,
-		"search only these document version UUIDs (repeatable)")
+		"search only these version UUIDs (repeat; long: HTTP)")
 	searchCmd.Flags().BoolVar(&searchExplain, "explain", false,
 		"show bounded retrieval stages (no raw vectors)")
 	searchCmd.Flags().BoolVar(&searchRerank, "rerank", false,

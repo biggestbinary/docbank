@@ -1482,8 +1482,10 @@ docbank search <query> --mode <lexical|semantic|hybrid|auto> --profile <name> --
 Search retained processing results for the source versions you list. That set
 is the source fence: results come only from those versions. You must pass
 `--mode`, an executable `--profile`, at least one `--source-version`, and
-non-blank query text. You can supply up to 4,096 distinct canonical UUIDv4
-version IDs, and the CLI adds the selected daemon's vault UUID.
+non-blank query text. The daemon accepts up to 65,536 distinct canonical UUIDv4
+version IDs, but the operating system limits how many `--source-version`
+arguments a command line holds (about 600 on Windows, about 38,000 with Linux's usual 2 MiB limit), so send
+long lists to `POST /api/v1/search`. The CLI adds the selected daemon's vault UUID.
 
 | Flag or mode | Contract |
 |--------------|----------|

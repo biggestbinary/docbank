@@ -95,6 +95,9 @@ func (s *Store) processingCoverageTx(ctx context.Context, tx *sql.Tx, scope Proc
 	if err := validateCatalogSHA256(scope.ProcessingProfileFingerprint, "coverage profile fingerprint"); err != nil {
 		return ProcessingCoverageSnapshot{}, err
 	}
+	if err := s.boundResolvedSourceFence(scope.ContentVersionIDs); err != nil {
+		return ProcessingCoverageSnapshot{}, err
+	}
 	opts, err := s.normalizeSearchOptionsWithQuerier(ctx, tx, SearchOptions{ContentVersionIDs: scope.ContentVersionIDs})
 	if err != nil {
 		return ProcessingCoverageSnapshot{}, err

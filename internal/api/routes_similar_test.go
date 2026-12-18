@@ -44,7 +44,7 @@ func TestSimilarDocumentsRouteGroupsCopiesAndNeverEmbeds(t *testing.T) {
 		_, err = c.StartProcessing(t.Context(), api.StartProcessingRequest{Selector: selector, PlanFingerprint: plan.Fingerprint, Consent: true}, plan.ProfileFingerprint)
 		require.NoError(t, err)
 	}
-	request := api.DocumentSimilarRequest{Selector: api.ProcessingSelector{NodeID: nodes[0].ID, ContentVersionID: nodes[0].CurrentVersionID, Profile: "private"}, BindingID: "semantic", Limit: 20, Fence: api.DocumentSourceFence{VaultUID: catalog.VaultID()}}
+	request := api.DocumentSimilarRequest{Selector: api.ProcessingSelector{NodeID: nodes[0].ID, ContentVersionID: nodes[0].CurrentVersionID, Profile: "private"}, BindingID: "semantic", Limit: 20, Fence: api.DocumentSimilarFence{VaultUID: catalog.VaultID()}}
 	for _, node := range nodes {
 		request.Fence.ContentVersionIDs = append(request.Fence.ContentVersionIDs, node.CurrentVersionID)
 	}
@@ -92,8 +92,8 @@ func TestSimilarDocumentsRouteGroupsCopiesAndNeverEmbeds(t *testing.T) {
 		code   string
 	}{
 		{"/api/v1/search/similar", request, http.StatusConflict, "stale_index"},
-		{"/api/v1/search", api.DocumentSearchRequest{Query: "synthetic", Mode: "semantic", Profile: "private", BindingID: "semantic", Limit: 20, Fence: request.Fence}, http.StatusConflict, "stale_index"},
-		{"/api/v1/search", api.DocumentSearchRequest{Query: "synthetic", Mode: "hybrid", Profile: "private", BindingID: "semantic", Limit: 20, Fence: request.Fence}, http.StatusConflict, "stale_index"},
+		{"/api/v1/search", api.DocumentSearchRequest{Query: "synthetic", Mode: "semantic", Profile: "private", BindingID: "semantic", Limit: 20, Fence: api.DocumentSourceFence(request.Fence)}, http.StatusConflict, "stale_index"},
+		{"/api/v1/search", api.DocumentSearchRequest{Query: "synthetic", Mode: "hybrid", Profile: "private", BindingID: "semantic", Limit: 20, Fence: api.DocumentSourceFence(request.Fence)}, http.StatusConflict, "stale_index"},
 	} {
 		name := test.path + "/stale_index"
 		if request, ok := test.body.(api.DocumentSearchRequest); ok {
@@ -112,7 +112,7 @@ func TestSimilarMissingCoverageRequiresSourceFenceAndCurrentIdentity(t *testing.
 	ts, catalog := newTestServer(t, configureProcessingTestServiceWithEmbedding(t))
 	node := createFileWithContent(t, ts, catalog, "/unembedded.txt", "synthetic missing head")
 	c := daemonconn.New(ts.URL, testAPIKey)
-	request := api.DocumentSimilarRequest{Selector: api.ProcessingSelector{NodeID: node.ID, ContentVersionID: node.CurrentVersionID, Profile: "private"}, Fence: api.DocumentSourceFence{VaultUID: catalog.VaultID(), ContentVersionIDs: []string{node.CurrentVersionID}}}
+	request := api.DocumentSimilarRequest{Selector: api.ProcessingSelector{NodeID: node.ID, ContentVersionID: node.CurrentVersionID, Profile: "private"}, Fence: api.DocumentSimilarFence{VaultUID: catalog.VaultID(), ContentVersionIDs: []string{node.CurrentVersionID}}}
 	report, err := c.SimilarDocuments(t.Context(), request)
 	require.NoError(t, err)
 	assert.Equal(t, "unavailable", report.State)
@@ -169,7 +169,7 @@ func TestSimilarDocumentsUnbuiltIndexReturnsSetupError(t *testing.T) {
 	_, err = db.ExecContext(t.Context(), `DELETE FROM vector_index_heads`)
 	require.NoError(t, err)
 
-	request := api.DocumentSimilarRequest{Selector: selector, BindingID: "semantic", Fence: api.DocumentSourceFence{VaultUID: catalog.VaultID(), ContentVersionIDs: []string{node.CurrentVersionID}}}
+	request := api.DocumentSimilarRequest{Selector: selector, BindingID: "semantic", Fence: api.DocumentSimilarFence{VaultUID: catalog.VaultID(), ContentVersionIDs: []string{node.CurrentVersionID}}}
 	response, body := do(t, ts, http.MethodPost, "/api/v1/search/similar", nil, request)
 	assert.Equal(t, http.StatusConflict, response.StatusCode, body)
 	assert.Contains(t, body, `"code":"index_unavailable"`)

@@ -20,11 +20,13 @@ var (
 // when no exact bounded fence can be returned.
 type ProcessingSourceFenceScopeError struct {
 	ObservedScopeCount int
+	// Limit is the bound the population exceeded.
+	Limit int
 }
 
 func (e *ProcessingSourceFenceScopeError) Error() string {
-	return fmt.Sprintf("%v: observed %d current live content versions; narrow the source scope",
-		ErrProcessingSourceFenceScopeTooLarge, e.ObservedScopeCount)
+	return fmt.Sprintf("%v: observed %d content versions, above the limit of %d; narrow the source scope",
+		ErrProcessingSourceFenceScopeTooLarge, e.ObservedScopeCount, e.Limit)
 }
 
 func (e *ProcessingSourceFenceScopeError) Unwrap() error {
@@ -55,6 +57,22 @@ func (s *Store) searchSourceFenceLimit() int {
 	return MaxSearchSourceFenceIDs
 }
 
+// boundResolvedSourceFence rejects a fence above the resolved-fence bound. Coverage
+// and similarity use it, because they return or pairwise score the whole fence.
+func (s *Store) boundResolvedSourceFence(ids []string) error {
+	if limit := s.resolvedSourceFenceLimit(); len(ids) > limit {
+		return fmt.Errorf("%w: source fence exceeds %d content versions", ErrInvalidProcessingSourceFence, limit)
+	}
+	return nil
+}
+
+func (s *Store) resolvedSourceFenceLimit() int {
+	if s.maxSearchSourceFenceIDs > 0 {
+		return s.maxSearchSourceFenceIDs
+	}
+	return MaxResolvedSourceFenceIDs
+}
+
 // ResolveProcessingSourceFence resolves one bounded exact search population.
 func (s *Store) ResolveProcessingSourceFence(
 	ctx context.Context, request ProcessingSourceFenceRequest,
@@ -77,9 +95,9 @@ func (s *Store) ResolveProcessingSourceFence(
 					"%w: content version IDs must be unique", ErrInvalidProcessingSourceFence)
 			}
 		}
-		if len(ids) > s.searchSourceFenceLimit() {
+		if len(ids) > s.resolvedSourceFenceLimit() {
 			return ProcessingSourceFenceResolution{}, &ProcessingSourceFenceScopeError{
-				ObservedScopeCount: len(ids),
+				ObservedScopeCount: len(ids), Limit: s.resolvedSourceFenceLimit(),
 			}
 		}
 		return s.resolveExplicitProcessingSourceFence(ctx, ids)
@@ -181,9 +199,9 @@ func (s *Store) resolveFilteredProcessingSourceFenceSnapshot(
 	if err != nil {
 		return ProcessingSourceFenceResolution{}, fmt.Errorf("counting source-fence scope: %w", err)
 	}
-	if observed > s.searchSourceFenceLimit() {
+	if observed > s.resolvedSourceFenceLimit() {
 		return ProcessingSourceFenceResolution{}, &ProcessingSourceFenceScopeError{
-			ObservedScopeCount: observed,
+			ObservedScopeCount: observed, Limit: s.resolvedSourceFenceLimit(),
 		}
 	}
 	filterSQL, args := searchFilterSQL(normalized, false, 0)

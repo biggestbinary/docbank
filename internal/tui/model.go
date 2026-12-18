@@ -1856,7 +1856,7 @@ func (m *Model) beginSimilar() tea.Cmd {
 	scope := append([]string(nil), m.processingSimilarScope...)
 	return func() tea.Msg {
 		report, err := backend.SimilarDocuments(ctx, api.DocumentSimilarRequest{Selector: plan.Selector, Limit: maxProcessingSearchItems,
-			Fence: api.DocumentSourceFence{VaultUID: plan.VaultUID, ContentVersionIDs: scope}})
+			Fence: api.DocumentSimilarFence{VaultUID: plan.VaultUID, ContentVersionIDs: scope}})
 		return processingSimilarLoadedMsg{requestID: requestID, similarID: similarID, report: report, err: err}
 	}
 }

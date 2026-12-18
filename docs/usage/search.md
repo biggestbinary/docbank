@@ -100,8 +100,10 @@ docbank search "renewal terms" \
 
 To run an explicit processing search, provide a mode, an executable profile,
 and at least one source version. Replace `<configured-profile>` with a name
-reported by `docbank processing profiles`. Each search accepts at most 4,096
-unique versions and returns at most 100 results. You can omit `--binding` when
+reported by `docbank processing profiles`. Each search accepts at most 65,536
+unique versions, though the operating system limits how many `--source-version`
+flags one command line holds (see [Search a large fence](large-search-fences.md)),
+and returns at most 100 results. You can omit `--binding` when
 the selected profile has one embedding binding, and you must pass it when the
 profile has several. Lexical and auto modes reject `--binding`, and processing
 search cannot be combined with ordinary tag, media-type, directory, or

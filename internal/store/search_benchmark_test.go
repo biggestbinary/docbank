@@ -99,8 +99,8 @@ func BenchmarkNameSearch(b *testing.B) {
 }
 
 // BenchmarkFencedLexicalSearch measures explained published-rendition lexical
-// search with an explicit ContentVersionIDs fence as the fence grows up to
-// MaxSearchSourceFenceIDs.
+// search with an explicit ContentVersionIDs fence as the fence grows to the
+// size of the corpus.
 func BenchmarkFencedLexicalSearch(b *testing.B) {
 	ctx := b.Context()
 	const docs = 5000
@@ -133,7 +133,8 @@ func BenchmarkFencedLexicalSearch(b *testing.B) {
 	_, err = s.MigrateLegacyPlainText(ctx)
 	require.NoError(b, err)
 
-	sparseFence := make([]string, MaxSearchSourceFenceIDs)
+	const largestFence = 4096
+	sparseFence := make([]string, largestFence)
 	sparseFence[0] = versionIDs[0]
 	for i := 1; i < len(sparseFence); i++ {
 		sparseFence[i] = fmt.Sprintf("11111111-1111-4111-8111-%012d", i)
@@ -150,7 +151,7 @@ func BenchmarkFencedLexicalSearch(b *testing.B) {
 		{name: "rare", query: "rareneedle", ids: versionIDs, want: 1},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
-			for _, fenceSize := range []int{1, 100, 1000, MaxSearchSourceFenceIDs} {
+			for _, fenceSize := range []int{1, 100, 1000, largestFence} {
 				b.Run(fmt.Sprintf("fence=%d", fenceSize), func(b *testing.B) {
 					opts := SearchOptions{ContentVersionIDs: tc.ids[:fenceSize]}
 					want := min(fenceSize, tc.want)
