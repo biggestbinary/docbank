@@ -16,14 +16,11 @@ import (
 // test process, for the toolchain and for the test that checks the isolation.
 const hostHomeEnv = "DOCBANK_TEST_HOST_HOME"
 
-// userDirectoryEnv lists the variables that locate the home and configuration
-// directories a test daemon reads: ~/.kenn/embeddings (a running kennembed and
-// the shared search-by-meaning choice) and the hosted provider list.
-var userDirectoryEnv = []string{"HOME", "USERPROFILE", "XDG_CONFIG_HOME", "APPDATA"}
-
 // isolateUserDirectories points the user directories at a new empty directory
 // so that a developer's own services, choices and providers cannot change test
-// results. Child test processes inherit the isolation. It returns the cleanup.
+// results: ~/.kenn/embeddings (a running kennembed and the shared
+// search-by-meaning choice) and the hosted provider list. Child test processes
+// inherit the isolation. It returns the cleanup.
 func isolateUserDirectories() (cleanup func(), err error) {
 	if os.Getenv(hostHomeEnv) != "" {
 		return func() {}, nil

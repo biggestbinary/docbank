@@ -4151,6 +4151,16 @@ export interface LocalTextPlanRequest {
   server: LocalTextPlanRequestServer;
 }
 
+export type LocalTextStatusPhotoSetup = typeof LocalTextStatusPhotoSetup[keyof typeof LocalTextStatusPhotoSetup];
+
+
+export const LocalTextStatusPhotoSetup = {
+  '': '',
+  models_starting: 'models_starting',
+  models_downloading: 'models_downloading',
+  provider_unavailable: 'provider_unavailable',
+} as const;
+
 export type LocalTextStatusProvider = typeof LocalTextStatusProvider[keyof typeof LocalTextStatusProvider];
 
 
@@ -4186,6 +4196,7 @@ export interface LocalTextStatus {
   readonly $schema?: string;
   active: boolean;
   download_bytes: number;
+  photo_setup?: LocalTextStatusPhotoSetup;
   provider: LocalTextStatusProvider;
   reason?: LocalTextStatusReason;
   rebuilding?: boolean;
