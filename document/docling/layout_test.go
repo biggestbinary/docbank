@@ -54,11 +54,24 @@ func recordedDoclingServe(t *testing.T, result []byte, filename string) (string,
 	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		switch {
 		case request.Method == http.MethodPost && request.URL.Path == "/v1/convert/file/async":
-			require.NoError(t, request.ParseMultipartForm(32<<20))
-			submitted.Store(request.MultipartForm.Value)
+			reader, err := request.MultipartReader()
+			if !assert.NoError(t, err) {
+				return
+			}
+			fields := map[string][]string{}
+			for part, err := reader.NextPart(); err == nil; part, err = reader.NextPart() {
+				value, readErr := io.ReadAll(io.LimitReader(part, 1<<10))
+				if !assert.NoError(t, readErr) {
+					return
+				}
+				if part.FileName() == "" {
+					fields[part.FormName()] = append(fields[part.FormName()], string(value))
+				}
+			}
+			submitted.Store(fields)
 			writeJSON(t, response, doclingTask("task-1", "success"))
 		case request.Method == http.MethodGet && request.URL.Path == "/v1/result/task-1":
-			writeRecordedJSON(t, response, []byte(strings.Replace(string(result), `"filename": "`+recordedFilename(result)+`"`, `"filename": "`+filename+`"`, -1)))
+			writeRecordedJSON(t, response, []byte(strings.ReplaceAll(string(result), `"filename": "`+recordedFilename(result)+`"`, `"filename": "`+filename+`"`)))
 		case request.URL.Path == "/ready":
 			writeJSON(t, response, map[string]string{"status": "ok"})
 		default:
@@ -101,7 +114,8 @@ func TestLayoutEngineReadsAScannedPDFWithMachineOCR(t *testing.T) {
 	assert.Equal(t, int64(1), result.Evidence.Units[0].Locator.Start)
 	assert.Contains(t, result.Evidence.Units[0].Text, "quarterly lantern inventory")
 	assert.Equal(t, []string{document.RenditionWarningMachineOCR}, result.Receipt.Warnings)
-	fields := submitted.Load().(map[string][]string)
+	fields, ok := submitted.Load().(map[string][]string)
+	require.True(t, ok)
 	assert.Equal(t, []string{"true"}, fields["do_ocr"])
 	assert.Equal(t, []string{"true"}, fields["do_table_structure"])
 }

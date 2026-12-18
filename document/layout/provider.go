@@ -393,7 +393,11 @@ func attachProvenance(
 	if candidate.Receipt, err = newReceipt(evidenceBytes(candidate)); err != nil {
 		return document.RenditionResult{}, err
 	}
-	if encoded, err := json.Marshal(candidate); err != nil || len(encoded) > authorization.MaxTotalResultBytes {
+	encoded, err := json.Marshal(candidate)
+	if err != nil {
+		return document.RenditionResult{}, provider.Malformed("layout result cannot be encoded", err)
+	}
+	if len(encoded) > authorization.MaxTotalResultBytes {
 		return result, nil
 	}
 	return candidate, nil

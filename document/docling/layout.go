@@ -22,6 +22,8 @@ import (
 // because it changes the layout provider's identity.
 const LayoutEngineContract = "docling-serve-layout/v1:to=json;ocr=on;tables=accurate;images=off;pdf=docling_parse"
 
+const statusPartialSuccess = "partial_success"
+
 // layoutFields are the conversion options sent with every upload. Docling
 // runs OCR only on regions without a text layer unless force_ocr is set.
 var layoutFields = [][2]string{
@@ -118,7 +120,7 @@ func (engine *LayoutEngine) Analyze(ctx context.Context, source layout.Source) (
 		return layout.Analysis{}, err
 	}
 	// As in buildResult, either the task or the result can report partial success.
-	if task.status == "partial_success" {
+	if task.status == statusPartialSuccess {
 		result.status = task.status
 	}
 	return readLayout(result, source.Pages)
@@ -165,7 +167,7 @@ func readLayout(result doclingResult, pages int64) (layout.Analysis, error) {
 		return layout.Analysis{}, provider.Malformed("Docling layout result has unlocated text", nil)
 	}
 	failed := map[int64]bool{}
-	if result.status == "partial_success" {
+	if result.status == statusPartialSuccess {
 		partial, err := parsePartialPages(result.errors)
 		if err != nil {
 			return layout.Analysis{}, err
