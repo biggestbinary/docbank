@@ -111,7 +111,7 @@ func boundaryProbes() []probe {
 		}
 		for name, ids := range map[string]func(*boundaryEnv) []string{
 			"a malformed ID":                  func(b *boundaryEnv) []string { return b.withReal("not-a-uuid") },
-			"an uppercase ID":                 func(b *boundaryEnv) []string { return b.withReal(strings.ToUpper(syntheticID(7))) },
+			"an uppercase ID":                 func(b *boundaryEnv) []string { return b.withReal(strings.ToUpper(syntheticID(10))) },
 			"a UUIDv1":                        func(b *boundaryEnv) []string { return b.withReal("00000000-0000-1000-8000-000000000001") },
 			"a duplicate":                     func(b *boundaryEnv) []string { return b.withReal(b.version) },
 			"a duplicate and a malformed ID":  func(b *boundaryEnv) []string { return b.withReal(b.version, "not-a-uuid") },
@@ -215,7 +215,7 @@ func TestBoundaries(t *testing.T) {
 		args []string
 	}{
 		{"malformed", []string{"--source-version", "not-a-uuid"}},
-		{"uppercase", []string{"--source-version", strings.ToUpper(syntheticID(7))}},
+		{"uppercase", []string{"--source-version", strings.ToUpper(syntheticID(10))}},
 		{"duplicate", []string{"--source-version", syntheticID(1), "--source-version", syntheticID(1)}},
 		{"duplicate then malformed", []string{"--source-version", syntheticID(1), "--source-version", syntheticID(1), "--source-version", "bad"}},
 		{"malformed then duplicate", []string{"--source-version", "bad", "--source-version", syntheticID(1), "--source-version", syntheticID(1)}},
