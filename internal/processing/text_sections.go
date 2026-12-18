@@ -14,8 +14,6 @@ import (
 type textSectionIndex struct {
 	sections []document.TextOutlineEntry
 	chars    int
-	// starts and ends are each section's byte bounds in the retained Markdown.
-	starts, ends []int
 	// frontMatter is the byte length of the Docbank envelope before the body.
 	frontMatter int
 }
@@ -34,83 +32,56 @@ func buildTextSectionIndex(
 	// The envelope is metadata, not text: parsing it would read its closing
 	// delimiter as a heading underline. Rune offsets still count it.
 	frontMatter := document.RenditionFrontMatterLength(data)
-	headings, err := document.ScanMarkdownHeadings(data[frontMatter:], markdown, document.MaxTextNavigationHeadings)
+	body := data[frontMatter:]
+	headings, err := document.ScanMarkdownHeadings(body, markdown, document.MaxTextNavigationHeadings)
 	if err != nil {
 		return textSectionIndex{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return textSectionIndex{}, err
 	}
-	index := textSectionIndex{sections: make([]document.TextOutlineEntry, 1, len(headings)+1),
-		starts: make([]int, 1, len(headings)+1), ends: make([]int, 1, len(headings)+1),
-		frontMatter: frontMatter}
-	// Only advance through the source; never recount each heading's entire prefix.
+	described := document.IndexMarkdownSections(body, headings)
+	// Only advance through the source; never recount each heading's entire
+	// prefix. A section's character range ends where its byte range does, at
+	// the start of a later heading or the end of the document.
+	charsAt := make(map[int]int, len(described))
+	index := textSectionIndex{sections: make([]document.TextOutlineEntry, len(described)), frontMatter: frontMatter}
 	byteOffset, chars := 0, 0
-	for _, heading := range headings {
-		pos := frontMatter + heading.Offset
+	for i, section := range described {
+		// The root starts the document, envelope included; a heading starts
+		// in the body.
+		pos := 0
+		if i > 0 {
+			pos = frontMatter + section.ByteStart
+		}
 		added, err := countSectionChars(ctx, data[byteOffset:pos])
 		if err != nil {
 			return textSectionIndex{}, err
 		}
 		chars += added
 		byteOffset = pos
-		index.sections = append(index.sections, document.TextOutlineEntry{
-			Start: chars, Level: heading.Level, TitleMarkdown: heading.TitleMarkdown,
-			TitleTruncated: heading.TitleTruncated})
-		index.starts = append(index.starts, pos)
-		index.ends = append(index.ends, 0)
+		if i > 0 {
+			charsAt[section.ByteStart] = chars
+		}
+		index.sections[i] = document.TextOutlineEntry{Start: chars,
+			AnchorID: section.AnchorID, HeadingSlug: section.HeadingSlug, HeadingPath: section.HeadingPath,
+			ContentSHA256: section.ContentSHA256, LineStart: section.LineStart, LineEnd: section.LineEnd}
+		if i > 0 {
+			heading := headings[i-1]
+			index.sections[i].Level, index.sections[i].TitleMarkdown = heading.Level, heading.TitleMarkdown
+			index.sections[i].TitleTruncated = heading.TitleTruncated
+		}
 	}
 	remaining, err := countSectionChars(ctx, data[byteOffset:])
 	if err != nil {
 		return textSectionIndex{}, err
 	}
 	index.chars = chars + remaining
-	index.closeSectionRanges(len(data))
-	index.describe(data, headings)
+	charsAt[len(body)] = index.chars
+	for i, section := range described {
+		index.sections[i].End = charsAt[section.ByteEnd]
+	}
 	return index, nil
-}
-
-// closeSectionRanges assigns each section's character and byte end bounds to
-// the next equal-or-higher heading, or the end of the document.
-func (index *textSectionIndex) closeSectionRanges(totalBytes int) {
-	index.sections[0].End, index.ends[0] = index.chars, totalBytes
-	var stack []int
-	for i := 1; i < len(index.sections); i++ {
-		for len(stack) > 0 && index.sections[stack[len(stack)-1]].Level >= index.sections[i].Level {
-			closed := stack[len(stack)-1]
-			index.sections[closed].End, index.ends[closed] = index.sections[i].Start, index.starts[i]
-			stack = stack[:len(stack)-1]
-		}
-		stack = append(stack, i)
-	}
-	for _, i := range stack {
-		index.sections[i].End, index.ends[i] = index.chars, totalBytes
-	}
-}
-
-// describe fills each section's anchor, heading path, content hash and lines.
-func (index *textSectionIndex) describe(data []byte, headings []document.MarkdownHeading) {
-	anchored := make([]document.SectionHeading, len(headings))
-	for i, heading := range headings {
-		anchored[i] = heading.SectionHeading()
-	}
-	anchors := document.AssignSectionAnchors(anchored)
-	line, prev := 1, index.frontMatter
-	for i := range index.sections {
-		entry := &index.sections[i]
-		start := max(index.starts[i], index.frontMatter)
-		line += bytes.Count(data[prev:start], []byte{'\n'})
-		prev = start
-		text := data[start:index.ends[i]]
-		entry.ContentSHA256 = document.SectionContentSHA256(text)
-		entry.LineStart = line
-		entry.LineEnd = line + bytes.Count(document.TrimSectionText(text), []byte{'\n'})
-		entry.HeadingPath = []string{}
-		if i > 0 {
-			entry.AnchorID, entry.HeadingSlug = anchors[i-1].ID, anchors[i-1].Alias
-			entry.HeadingPath = anchors[i-1].HeadingPath
-		}
-	}
 }
 
 // find returns the section a request names, by range or by anchor, and how it
