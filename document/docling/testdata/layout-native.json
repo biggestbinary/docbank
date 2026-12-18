@@ -1,0 +1,117 @@
+{
+ "confidence": {
+  "layout_score": 0.8035040497779846,
+  "low_grade": "good",
+  "low_score": 0.8133288472890854,
+  "mean_grade": "excellent",
+  "mean_score": 0.9017520248889923,
+  "ocr_score": null,
+  "pages": {
+   "1": {
+    "layout_score": 0.8035040497779846,
+    "low_grade": "good",
+    "low_score": 0.8133288472890854,
+    "mean_grade": "excellent",
+    "mean_score": 0.9017520248889923,
+    "ocr_score": null,
+    "pages": {},
+    "parse_score": 1.0,
+    "table_score": null
+   }
+  },
+  "parse_score": 1.0,
+  "table_score": null
+ },
+ "document": {
+  "doclang_content": null,
+  "doctags_content": null,
+  "filename": "native.pdf",
+  "html_content": null,
+  "json_content": {
+   "body": {
+    "children": [
+     {
+      "$ref": "#/texts/0"
+     }
+    ],
+    "content_layer": "body",
+    "label": "unspecified",
+    "meta": null,
+    "name": "_root_",
+    "parent": null,
+    "self_ref": "#/body"
+   },
+   "form_items": [],
+   "furniture": {
+    "children": [],
+    "content_layer": "furniture",
+    "label": "unspecified",
+    "meta": null,
+    "name": "_root_",
+    "parent": null,
+    "self_ref": "#/furniture"
+   },
+   "groups": [],
+   "key_value_items": [],
+   "name": "native",
+   "origin": {
+    "binary_hash": 12796117660900378852,
+    "filename": "native.pdf",
+    "mimetype": "application/pdf",
+    "uri": null
+   },
+   "pages": {
+    "1": {
+     "image": null,
+     "page_no": 1,
+     "size": {
+      "height": 792.0,
+      "width": 612.0
+     }
+    }
+   },
+   "pictures": [],
+   "schema_name": "DoclingDocument",
+   "tables": [],
+   "texts": [
+    {
+     "children": [],
+     "content_layer": "body",
+     "formatting": null,
+     "hyperlink": null,
+     "label": "text",
+     "meta": null,
+     "orig": "Synthetic native text layer",
+     "parent": {
+      "$ref": "#/body"
+     },
+     "prov": [
+      {
+       "bbox": {
+        "b": 695.032,
+        "coord_origin": "BOTTOMLEFT",
+        "l": 72.0,
+        "r": 345.456,
+        "t": 717.232
+       },
+       "charspan": [
+        0,
+        27
+       ],
+       "page_no": 1
+      }
+     ],
+     "self_ref": "#/texts/0",
+     "text": "Synthetic native text layer"
+    }
+   ],
+   "version": "1.13.0"
+  },
+  "md_content": null,
+  "text_content": null
+ },
+ "errors": [],
+ "processing_time": 1.0,
+ "status": "success",
+ "timings": {}
+}

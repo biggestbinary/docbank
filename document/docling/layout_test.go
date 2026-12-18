@@ -1,0 +1,156 @@
+package docling
+
+import (
+	_ "embed"
+	"image/color"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/docbank/document"
+	"go.kenn.io/docbank/document/layout"
+	"go.kenn.io/docbank/document/media/mediatest"
+)
+
+// The layout-*.json fixtures are Docling Serve 1.32.0 results for the
+// synthetic layout-*.pdf sources and a synthetic scanned PNG, recorded with
+// layoutFields; only processing_time and unused Markdown and HTML were cleared.
+var (
+	//go:embed testdata/layout-scan.json
+	layoutScanResult []byte
+	//go:embed testdata/layout-table.json
+	layoutTableResult []byte
+	//go:embed testdata/layout-native.json
+	layoutNativeResult []byte
+	//go:embed testdata/layout-image.json
+	layoutImageResult []byte
+	//go:embed testdata/layout-scan.pdf
+	layoutScanPDF []byte
+	//go:embed testdata/layout-table.pdf
+	layoutTablePDF []byte
+	//go:embed testdata/layout-native.pdf
+	layoutNativePDF []byte
+)
+
+// recordedDoclingServe answers the async convert routes with one recorded
+// result and records what was submitted.
+func recordedDoclingServe(t *testing.T, result []byte, filename string) (string, *atomic.Value) {
+	t.Helper()
+	submitted := &atomic.Value{}
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		switch {
+		case request.Method == http.MethodPost && request.URL.Path == "/v1/convert/file/async":
+			require.NoError(t, request.ParseMultipartForm(32<<20))
+			submitted.Store(request.MultipartForm.Value)
+			writeJSON(t, response, doclingTask("task-1", "success"))
+		case request.Method == http.MethodGet && request.URL.Path == "/v1/result/task-1":
+			writeRecordedJSON(t, response, []byte(strings.Replace(string(result), `"filename": "`+recordedFilename(result)+`"`, `"filename": "`+filename+`"`, -1)))
+		case request.URL.Path == "/ready":
+			writeJSON(t, response, map[string]string{"status": "ok"})
+		default:
+			http.NotFound(response, request)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server.URL, submitted
+}
+
+func recordedFilename(result []byte) string {
+	for _, name := range []string{"scan.pdf", "table.pdf", "native.pdf", "scan.png"} {
+		if strings.Contains(string(result), `"filename": "`+name+`"`) {
+			return name
+		}
+	}
+	return ""
+}
+
+func renderLayout(t *testing.T, endpoint string, data []byte, family, mediaType string) document.RenditionResult {
+	t.Helper()
+	engine, err := NewLayoutEngine(LayoutProfile{Endpoint: endpoint, PollInterval: time.Millisecond}, nil)
+	require.NoError(t, err)
+	provider, err := layout.New(layout.Profile{Engine: engine})
+	require.NoError(t, err)
+	upload := mediatest.NewUpload(data, document.AuthorizedUploadMetadata{MediaFamily: family, MediaType: mediaType})
+	authorization := mediatest.Authorization(provider.Descriptor(), upload.Metadata())
+	authorization.MaxArtifacts, authorization.MaxArtifactBytes = 0, 0
+	result, err := document.RenderRendition(t.Context(), provider, upload, authorization)
+	require.NoError(t, err)
+	return result
+}
+
+func TestLayoutEngineReadsAScannedPDFWithMachineOCR(t *testing.T) {
+	endpoint, submitted := recordedDoclingServe(t, layoutScanResult, "document.pdf")
+	result := renderLayout(t, endpoint, layoutScanPDF, "pdf", "application/pdf")
+
+	require.Len(t, result.Evidence.Units, 1)
+	assert.Equal(t, document.EvidenceLocatorPage, result.Evidence.Units[0].Locator.Kind)
+	assert.Equal(t, int64(1), result.Evidence.Units[0].Locator.Start)
+	assert.Contains(t, result.Evidence.Units[0].Text, "quarterly lantern inventory")
+	assert.Equal(t, []string{document.RenditionWarningMachineOCR}, result.Receipt.Warnings)
+	fields := submitted.Load().(map[string][]string)
+	assert.Equal(t, []string{"true"}, fields["do_ocr"])
+	assert.Equal(t, []string{"true"}, fields["do_table_structure"])
+}
+
+func TestLayoutEngineKeepsTablesOnTheirPage(t *testing.T) {
+	endpoint, _ := recordedDoclingServe(t, layoutTableResult, "document.pdf")
+	result := renderLayout(t, endpoint, layoutTablePDF, "pdf", "application/pdf")
+
+	require.Len(t, result.Evidence.Units, 1)
+	text := result.Evidence.Units[0].Text
+	for _, row := range []string{"| Part | Color | Count |", "| Widget | Blue | 12 |", "| Sprocket | Red | 31 |"} {
+		assert.Contains(t, text, row)
+	}
+	assert.Equal(t, document.EvidenceComplete, result.Evidence.Completeness)
+}
+
+func TestLayoutEngineLeavesTextLayersUnflagged(t *testing.T) {
+	endpoint, _ := recordedDoclingServe(t, layoutNativeResult, "document.pdf")
+	result := renderLayout(t, endpoint, layoutNativePDF, "pdf", "application/pdf")
+
+	require.Len(t, result.Evidence.Units, 1)
+	assert.Contains(t, result.Evidence.Units[0].Text, "Synthetic native text layer")
+	assert.Empty(t, result.Receipt.Warnings)
+}
+
+func TestLayoutEngineReadsImages(t *testing.T) {
+	endpoint, _ := recordedDoclingServe(t, layoutImageResult, "document.png")
+	result := renderLayout(t, endpoint, mediatest.PNG(8, 8, color.White), "image", "image/png")
+
+	require.Len(t, result.Evidence.Units, 1)
+	assert.Contains(t, result.Evidence.Units[0].Text, "Synthetic scanned memo")
+	assert.Equal(t, []string{document.RenditionWarningMachineOCR}, result.Receipt.Warnings)
+}
+
+func TestLayoutEngineReachesOnlyLoopback(t *testing.T) {
+	_, err := NewLayoutEngine(LayoutProfile{Endpoint: "http://192.0.2.10:5001"}, nil)
+	require.Error(t, err)
+
+	engine, err := NewLayoutEngine(LayoutProfile{Endpoint: "http://127.0.0.1:5001"}, nil)
+	require.NoError(t, err)
+	assert.True(t, engine.LocalOnly())
+	assert.NotContains(t, engine.Identity(), "127.0.0.1", "the deployment is not part of the identity")
+}
+
+func TestLayoutEngineReportsReadiness(t *testing.T) {
+	endpoint, _ := recordedDoclingServe(t, layoutNativeResult, "document.pdf")
+	engine, err := NewLayoutEngine(LayoutProfile{Endpoint: endpoint}, nil)
+	require.NoError(t, err)
+	require.NoError(t, engine.Ready(t.Context()))
+
+	unready := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+		response.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(response, "{}")
+	}))
+	defer unready.Close()
+	engine, err = NewLayoutEngine(LayoutProfile{Endpoint: unready.URL}, nil)
+	require.NoError(t, err)
+	require.Error(t, engine.Ready(t.Context()))
+}
