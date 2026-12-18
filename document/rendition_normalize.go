@@ -40,11 +40,14 @@ func buildRenditionV1(evidence NormalizedEvidenceV1, policy RenditionPolicy, uni
 
 	var context headingContext
 	markdownUnits := make([]string, 0, len(evidence.Units))
+	// unitMarkdown and pieceOffset place each unit in its Markdown block: the
+	// block's index in markdownUnits and the unit's byte offset inside it.
+	var unitMarkdown, pieceOffset []int
 	remaining := policy.maxDocumentChars
 	truncated := false
 	for position, evidenceUnit := range evidence.Units {
 		presentation := renditionPresentation(evidenceUnit, policy.imageUnderstanding, len(markdownUnits) == 0)
-		overhead := utf8.RuneCountInString(presentation + strings.Repeat("\n\n---\n\n", min(len(markdownUnits), 1)))
+		overhead := utf8.RuneCountInString(presentation + strings.Repeat(unitSeparator, min(len(markdownUnits), 1)))
 		unitBudget := min(policy.maxUnitRunes, max(remaining-overhead, 0))
 		text, sourceTruncated, renditionTruncated, err := sanitizeRenditionUnit(
 			evidenceUnit, policy.imageUnderstanding, policy.maxLinkChars, policy.maxSourceUnitBytes, unitBudget,
@@ -71,7 +74,11 @@ func buildRenditionV1(evidence NormalizedEvidenceV1, policy RenditionPolicy, uni
 				pieces[0].headingPath = context.continues()
 			}
 		}
+		consumed := 0
 		for _, piece := range pieces {
+			unitMarkdown = append(unitMarkdown, len(markdownUnits))
+			pieceOffset = append(pieceOffset, consumed)
+			consumed += len(piece.text)
 			unit := normalizedRenditionUnit(evidenceUnit, piece.text)
 			unit.HeadingPath = append([]string(nil), piece.headingPath...)
 			unit.Order = len(result.Units)
@@ -99,12 +106,29 @@ func buildRenditionV1(evidence NormalizedEvidenceV1, policy RenditionPolicy, uni
 		return RenditionV1{}, invalidRenditionError("evidence produced no readable text")
 	}
 	if len(markdownUnits) > 0 {
-		result.Markdown = []byte(strings.Join(markdownUnits, "\n\n---\n\n") + "\n")
+		result.Markdown = []byte(strings.Join(markdownUnits, unitSeparator) + "\n")
+	}
+	if !policy.imageUnderstanding && len(markdownUnits) > 0 {
+		blockStart := make([]int, len(markdownUnits))
+		for index := 1; index < len(markdownUnits); index++ {
+			blockStart[index] = blockStart[index-1] + len(markdownUnits[index-1]) + len(unitSeparator)
+		}
+		starts := make([]int, len(result.Units))
+		for index, unit := range result.Units {
+			starts[index] = -1
+			if unit.Text != "" {
+				starts[index] = blockStart[unitMarkdown[index]] + pieceOffset[index]
+			}
+		}
+		annotateSectionLocators(result.Units, starts, result.Markdown)
 	}
 	result.MarkdownChecksum = checksumBytes(result.Markdown)
 	result.Checksum = renditionChecksum(result)
 	return result, nil
 }
+
+// unitSeparator joins the Markdown blocks of consecutive evidence units.
+const unitSeparator = "\n\n---\n\n"
 
 func normalizedRenditionUnit(evidenceUnit NormalizedEvidenceUnitV1, text string) NormalizedUnitV1 {
 	unit := NormalizedUnitV1{
@@ -120,13 +144,19 @@ func normalizedRenditionUnit(evidenceUnit NormalizedEvidenceUnitV1, text string)
 
 // refreshIdentity derives the checksum and ID from the unit's other fields.
 func (unit *NormalizedUnitV1) refreshIdentity() {
-	unit.Checksum = checksumStrings(
-		RenditionContractV1, unit.EvidenceUnitID, strconv.Itoa(unit.Order), unit.Text,
-		strings.Join(unit.HeadingPath, "\x00"),
-		string(unit.Locator.Kind), string(unit.Locator.IndexOrigin),
-		strconv.FormatInt(unit.Locator.Start, 10), strconv.FormatInt(unit.Locator.End, 10), unit.Locator.Name,
-	)
+	unit.Checksum = renditionUnitChecksum(unit.EvidenceUnitID, unit.Order, unit.Text, unit.HeadingPath, unit.Locator)
 	unit.ID = "rendition_unit_" + unit.Checksum
+}
+
+// renditionUnitChecksum is the identity of a rendition unit. Section anchors,
+// hashes and spans are derived from the finished Markdown and stay outside it.
+func renditionUnitChecksum(evidenceUnitID string, order int, text string, headingPath []string, locator EvidenceLocatorV1) string {
+	return checksumStrings(
+		RenditionContractV1, evidenceUnitID, strconv.Itoa(order), text,
+		strings.Join(headingPath, "\x00"),
+		string(locator.Kind), string(locator.IndexOrigin),
+		strconv.FormatInt(locator.Start, 10), strconv.FormatInt(locator.End, 10), locator.Name,
+	)
 }
 
 func lexicalSegments(unit NormalizedUnitV1, firstOrder, maxRunes int) []LexicalSegmentV1 {

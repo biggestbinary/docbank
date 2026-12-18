@@ -51,6 +51,12 @@ const (
 type mediaEvidenceInput struct {
 	excerpt string
 	span    *MediaTimeSpan
+	// evidenceUnitID and rawText place the chunk in a rendition unit: the
+	// evidence unit it was cut from, that unit's raw text, and the chunk's rune
+	// range inside it.
+	evidenceUnitID     string
+	rawText            string
+	runeStart, runeEnd int
 }
 
 func NewMediaEvidenceResolver(blobs MediaEvidenceBlobReader) *MediaEvidenceResolver {
@@ -94,6 +100,69 @@ func (resolver *MediaEvidenceResolver) resolveInput(ctx context.Context, artifac
 		input.span = new(*input.span)
 	}
 	return input, nil
+}
+
+// unitPlacement is what one search learns about an evidence unit once: which
+// stored rendition units were cut from it and, when it was cut at headings,
+// where each piece lies in the raw text. Every chunk of the unit reuses it.
+type unitPlacement struct {
+	pieces []store.RenditionUnitRecord
+	// cuts is non-nil only when document.VerifiedUnitCuts proved the stored
+	// pieces are the raw text cut at its headings.
+	cuts []document.UnitCut
+}
+
+// newUnitPlacement proves the placement of one evidence unit. A unit kept whole
+// has one stored unit and needs no proof. A unit cut at headings is placed only
+// when the raw text, cut the same way, reproduces every stored piece exactly (see
+// document.VerifiedUnitCuts); anything else, such as a heading the sanitizer
+// dropped or a piece a limit cut, leaves cuts nil, so a hit never names a
+// section it is not sure of.
+func newUnitPlacement(evidenceUnitID, rawText string, units []store.RenditionUnitRecord,
+	verify func(string, []document.RenditionPiece) []document.UnitCut,
+) *unitPlacement {
+	placement := &unitPlacement{}
+	for _, unit := range units {
+		if unit.EvidenceUnitID == evidenceUnitID {
+			placement.pieces = append(placement.pieces, unit)
+		}
+	}
+	// Without an anchor on any stored piece there is nothing to name, so the raw
+	// text need not be parsed to prove which piece holds a chunk.
+	anchored := false
+	for _, piece := range placement.pieces {
+		anchored = anchored || piece.Locator.AnchorID != ""
+	}
+	if !anchored {
+		return placement
+	}
+	stored := make([]document.RenditionPiece, len(placement.pieces))
+	for i, piece := range placement.pieces {
+		stored[i] = document.RenditionPiece{EvidenceUnitID: piece.EvidenceUnitID, Order: piece.Order,
+			HeadingPath: piece.HeadingPath, Locator: piece.Locator, Checksum: piece.Checksum}
+	}
+	placement.cuts = verify(rawText, stored)
+	return placement
+}
+
+// locate names the heading section holding the chunk's rune range, or nil when
+// no stored piece provably holds most of it.
+func (placement *unitPlacement) locate(runeStart, runeEnd int) *Locator {
+	if placement.cuts == nil {
+		return nil
+	}
+	index := document.PieceOfChunk(placement.cuts, runeStart, runeEnd)
+	if index < 0 {
+		return nil
+	}
+	return LocatorFromEvidence(placement.pieces[index].Locator, placement.pieces[index].HeadingPath)
+}
+
+// locate places the chunk once, for callers that hold a single chunk. A search
+// reads many chunks of the same unit through a shared unitPlacement instead.
+func (input mediaEvidenceInput) locate(units []store.RenditionUnitRecord) *Locator {
+	return newUnitPlacement(input.evidenceUnitID, input.rawText, units, document.VerifiedUnitCuts).
+		locate(input.runeStart, input.runeEnd)
 }
 
 func mediaEvidenceInputBytes(inputs map[string]mediaEvidenceInput) int64 {
@@ -152,7 +221,9 @@ func (resolver *MediaEvidenceResolver) load(ctx context.Context, artifacts store
 		if generation.Version == document.EmbeddingInputGenerationHeadingsVersion {
 			excerpt = document.FormatRenditionHeadingContext(input.HeadingPath, excerpt)
 		}
-		inputs[input.Key] = mediaEvidenceInput{excerpt: excerpt, span: span}
+		unit := evidence.Units[input.SourceSpan.UnitIndex]
+		inputs[input.Key] = mediaEvidenceInput{excerpt: excerpt, span: span, evidenceUnitID: unit.ID,
+			rawText: unit.Text, runeStart: input.SourceSpan.CharStart, runeEnd: input.SourceSpan.CharEnd}
 	}
 	return inputs, nil
 }

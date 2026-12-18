@@ -235,6 +235,49 @@ func ValidateRenditionBuildRecord(record RenditionBuildRecord) error {
 	return err
 }
 
+// RenditionUnits returns the units of one completed build in order, with their
+// heading paths and locators, and nothing else of the build. A search hit uses
+// it to name the section a chunk sits in.
+func (s *Store) RenditionUnits(ctx context.Context, buildID string) (_ []RenditionUnitRecord, retErr error) {
+	defer func() { retErr = preserveCanceledDBError(ctx, retErr) }()
+	if err := validateCatalogSHA256(buildID, "rendition build ID"); err != nil {
+		return nil, fmt.Errorf("rendition build %q: %w", buildID, ErrNotFound)
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT unit_id,evidence_unit_id,unit_order,checksum,heading_path_json,locator_json
+		FROM rendition_units WHERE build_id=$1 ORDER BY unit_order,unit_id`, buildID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { retErr = errors.Join(retErr, rows.Close()) }()
+	var units []RenditionUnitRecord
+	for rows.Next() {
+		if len(units) == maxRenditionUnits {
+			return nil, fmt.Errorf("rendition build %s exceeds unit limit", buildID)
+		}
+		var unit RenditionUnitRecord
+		var headingPath, locator string
+		if err := rows.Scan(&unit.ID, &unit.EvidenceUnitID, &unit.Order, &unit.Checksum,
+			&headingPath, &locator); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(headingPath), &unit.HeadingPath); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(locator), &unit.Locator); err != nil {
+			return nil, err
+		}
+		units = append(units, unit)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(units) == 0 {
+		return nil, fmt.Errorf("rendition build %s: %w", buildID, ErrNotFound)
+	}
+	return units, nil
+}
+
 // RenditionBuild returns one completed immutable build, including a dormant
 // build that has no attachment or serving head. Reading a build grants no
 // publication authority.
@@ -1327,6 +1370,40 @@ func validCapturedArtifactRole(role string) bool {
 }
 
 func validateCatalogLocatorV1(locator document.EvidenceLocatorV1) error {
+	if err := validateCatalogSectionLocator(locator); err != nil {
+		return err
+	}
+	return validateCatalogSourceLocator(locator)
+}
+
+// validateCatalogSectionLocator checks the section fields a rendition unit's
+// locator may carry: all absent, or an anchor with its hash, line span and
+// rune span.
+func validateCatalogSectionLocator(locator document.EvidenceLocatorV1) error {
+	if locator.AnchorID == "" && locator.HeadingSlug == "" && locator.ContentSHA256 == "" &&
+		locator.LineStart == 0 && locator.LineEnd == 0 && locator.RuneStart == 0 && locator.RuneEnd == 0 {
+		return nil
+	}
+	for _, value := range []string{locator.AnchorID, locator.HeadingSlug} {
+		if !utf8.ValidString(value) || utf8.RuneCountInString(value) > document.MaxTextAnchorChars {
+			return errors.New("section locator anchor must be bounded UTF-8")
+		}
+	}
+	if locator.AnchorID == "" {
+		return errors.New("section locator requires an anchor")
+	}
+	if err := validateCatalogSHA256(locator.ContentSHA256, "section locator content hash"); err != nil {
+		return err
+	}
+	const maxCoordinate = 1 << 31
+	if locator.LineStart < 1 || locator.LineEnd < locator.LineStart || locator.LineEnd >= maxCoordinate ||
+		locator.RuneStart < 0 || locator.RuneEnd < locator.RuneStart || locator.RuneEnd >= maxCoordinate {
+		return errors.New("section locator has an invalid line or rune span")
+	}
+	return nil
+}
+
+func validateCatalogSourceLocator(locator document.EvidenceLocatorV1) error {
 	if locator.Name != "" {
 		if err := validateCatalogUTF8(locator.Name, maxCatalogIdentifierBytes, "locator name", false); err != nil {
 			return err

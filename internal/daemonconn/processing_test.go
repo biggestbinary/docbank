@@ -1106,3 +1106,51 @@ func TestProcessingClientValidatesScopedSearchResponse(t *testing.T) {
 		})
 	}
 }
+
+func TestProcessingClientAcceptsSeveralSectionsOfOneDocumentOnlyAtSectionGranularity(t *testing.T) {
+	const (
+		vaultID   = "11111111-1111-4111-8111-111111111111"
+		versionID = "22222222-2222-4222-8222-222222222222"
+	)
+	section := func(rank int, anchor string) api.DocumentSearchResult {
+		return api.DocumentSearchResult{VaultUID: vaultID, NodeID: 7, ContentVersionID: versionID,
+			Rank: rank, LexicalRank: rank, Score: 0.5, Path: "/guide.md",
+			Evidence: []api.DocumentEvidenceReference{{Kind: "rendition_segment", BuildID: strings.Repeat("a", 64),
+				SegmentID: "segment-" + anchor}},
+			Locator: &api.DocumentSearchLocator{AnchorID: anchor, HeadingPath: []string{anchor},
+				ContentSHA256: strings.Repeat("c", 64), LineStart: 1, LineEnd: 2, RuneStart: 0, RuneEnd: 10}}
+	}
+	for _, testCase := range []struct {
+		name        string
+		granularity string
+		second      string
+		wantErr     bool
+	}{
+		{name: "section granularity, two sections", granularity: "section", second: "usage"},
+		{name: "section granularity, one section twice", granularity: "section", second: "setup", wantErr: true},
+		{name: "document granularity, two sections", granularity: "document", second: "usage", wantErr: true},
+		{name: "default granularity, two sections", second: "usage", wantErr: true},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			request := api.DocumentSearchRequest{Query: "visible", Mode: "lexical", Limit: 20, Profile: "private",
+				Granularity: testCase.granularity,
+				Fence:       api.DocumentSourceFence{VaultUID: vaultID, ContentVersionIDs: []string{versionID}}}
+			report := api.DocumentSearchReport{RequestedMode: "lexical", ActualMode: "lexical",
+				Coverage:     api.DocumentSearchCoverage{ScopedDocuments: 1, CompleteDocuments: 1, State: "complete"},
+				Degradations: []string{}, Trace: []api.DocumentSearchTrace{},
+				Results: []api.DocumentSearchResult{section(1, "setup"), section(2, testCase.second)}}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				assert.NoError(t, json.MarshalWrite(w, report))
+			}))
+			t.Cleanup(server.Close)
+			got, err := daemonconn.New(server.URL, serverKey).SearchDocuments(t.Context(), request)
+			if testCase.wantErr {
+				require.ErrorContains(t, err, "duplicates a document identity")
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, got.Results, 2)
+		})
+	}
+}

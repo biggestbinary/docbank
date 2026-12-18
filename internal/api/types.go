@@ -282,6 +282,9 @@ type DocumentSearchRequest struct {
 	// MinSimilarity drops vector candidates whose raw similarity is below it
 	// before fusion. Valid only for semantic and hybrid modes.
 	MinSimilarity *float64 `json:"min_similarity,omitzero"`
+	// Granularity is "document" (the default: one result per document) or
+	// "section" (one result per heading section, ranked independently).
+	Granularity string `json:"granularity,omitzero" enum:"document,section"`
 
 	Explain      bool `json:"explain,omitzero"`
 	Rerank       bool `json:"rerank,omitzero"`
@@ -345,6 +348,7 @@ type DocumentSearchValidationRequest struct {
 	BindingID string `json:"binding_id,omitzero" maxLength:"128"`
 
 	MinSimilarity *float64 `json:"min_similarity,omitzero"`
+	Granularity   string   `json:"granularity,omitzero" enum:"document,section"`
 	Explain       bool     `json:"explain,omitzero"`
 	Rerank        bool     `json:"rerank,omitzero"`
 	ContentFirst  bool     `json:"content_first,omitzero"`
@@ -437,6 +441,22 @@ type DocumentValiditySuccessor struct {
 	EffectiveFrom string `json:"effective_from,omitzero" format:"date"`
 }
 
+// DocumentSearchLocator names the heading section a search result sits in, with
+// the fields that resolve it in the retained Markdown (the same ones the text
+// outline and read_text_section report). The spans cover the whole section,
+// subsections included, not the matching passage. The node and version of the
+// result complete the citation node_id@content_version_id#anchor_id.
+type DocumentSearchLocator struct {
+	AnchorID      string   `json:"anchor_id" maxLength:"1100"`
+	HeadingSlug   string   `json:"heading_slug,omitzero" maxLength:"1100"`
+	HeadingPath   []string `json:"heading_path" maxItems:"6"`
+	ContentSHA256 string   `json:"content_sha256" pattern:"^[0-9a-f]{64}$"`
+	LineStart     int      `json:"line_start" minimum:"1"`
+	LineEnd       int      `json:"line_end" minimum:"1"`
+	RuneStart     int      `json:"rune_start" minimum:"0"`
+	RuneEnd       int      `json:"rune_end" minimum:"0"`
+}
+
 type DocumentSearchResult struct {
 	Validity         *DocumentResultValidity `json:"validity,omitzero"`
 	VaultUID         string                  `json:"vault_uid" format:"uuid"`
@@ -456,7 +476,11 @@ type DocumentSearchResult struct {
 	SemanticScore *float64 `json:"semantic_score,omitzero"`
 	// Warnings are the active rendition's provenance and confidence tokens:
 	// converted_format, machine_ocr, partial_ocr_failure, degraded_provenance.
-	Warnings []string                    `json:"warnings,omitzero" maxItems:"256"`
+	Warnings []string `json:"warnings,omitzero" maxItems:"256"`
+	// Locator is the best-matching section of the document, or the section the
+	// result stands for at section granularity. It is absent when the matching
+	// evidence has no section, such as a filename match.
+	Locator  *DocumentSearchLocator      `json:"locator,omitzero"`
 	Evidence []DocumentEvidenceReference `json:"evidence"`
 }
 

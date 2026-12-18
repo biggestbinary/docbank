@@ -58,6 +58,9 @@ type ExplainedLexicalCandidate struct {
 	BlobHash     string
 	Excerpt      string
 	Locator      document.EvidenceLocatorV1
+	// HeadingPath is the heading path of the rendition unit that matched, or
+	// nil for evidence without one.
+	HeadingPath []string
 	// Score is the raw lexical relevance of the evidence that surfaced the
 	// candidate: the negated SQLite FTS5 BM25 rank, or the PostgreSQL text
 	// rank. Higher is better. It is nil when the read has no lexical rank,
@@ -122,6 +125,26 @@ func headJoin(opts SearchOptions, cond string) string {
 		return ""
 	}
 	return " AND " + cond
+}
+
+// legacyShadowSQL hides, at section granularity, the plain-text build the
+// legacy migration publishes for a version whose real rendition is also in the
+// lexical generation. That build holds the same words with no sections, so it
+// would only add a second, unanchored result for the document. A version with
+// no other build keeps it as its fallback. It names the aliases of the
+// rendition content query: rb (build), a (attachment) and gb (generation).
+func legacyShadowSQL(opts SearchOptions, postgres bool) string {
+	if !opts.PerSection || len(opts.SelectedBuilds) != 0 {
+		return ""
+	}
+	legacy := storedStringSQL(postgres, "'"+legacyPlainTextProvider+"'")
+	return ` AND (rb.provider_operation_id<>` + legacy + ` OR NOT EXISTS (
+		SELECT 1 FROM rendition_heads rh2
+		JOIN rendition_attachments a2 ON a2.attachment_id=rh2.attachment_id
+		 AND a2.content_version_id=rh2.content_version_id AND a2.profile_fingerprint=rh2.profile_fingerprint
+		JOIN rendition_builds rb2 ON rb2.build_id=a2.build_id
+		JOIN rendition_lexical_generation_builds gb2 ON gb2.build_id=rb2.build_id AND gb2.generation_id=gb.generation_id
+		WHERE rh2.content_version_id=a.content_version_id AND rb2.provider_operation_id<>` + legacy + `))`
 }
 
 // SearchExplainedLexicalCandidates prefers filenames unless contentFirst is set.
@@ -261,7 +284,7 @@ func (s *Store) searchExplainedLexicalCandidates(ctx context.Context, query stri
 				JOIN content_versions cv ON cv.version_id=a.content_version_id
 				JOIN nodes n ON n.id=cv.node_id` + headJoin(opts, "n.current_version_id=cv.version_id") + `
 				WHERE rendition_lexical_fts MATCH ? AND gb.generation_id=?
-				 AND n.trashed_at IS NULL ` + renditionFilterSQL + `
+				 AND n.trashed_at IS NULL ` + renditionFilterSQL + legacyShadowSQL(opts, false) + `
 				ORDER BY rendition_lexical_fts.rank,n.name,n.id,
 				 rendition_lexical_fts.build_id,rendition_lexical_fts.segment_id`
 			args = slices.Concat(selectedArgs, []any{fq, generationID})
@@ -282,6 +305,7 @@ func (s *Store) searchExplainedLexicalCandidates(ctx context.Context, query stri
 		type candidateKey struct {
 			nodeID  int64
 			buildID string
+			anchor  string
 		}
 		seenContent := make(map[candidateKey]struct{}, remaining+1)
 		for rows.Next() {
@@ -296,12 +320,18 @@ func (s *Store) searchExplainedLexicalCandidates(ctx context.Context, query stri
 				return err
 			}
 			candidate.Node, candidate.Match = node, SearchMatchContent
-			if _, duplicate := nameSeen[node.ID]; duplicate && !contentFirst {
+			if _, duplicate := nameSeen[node.ID]; duplicate && !contentFirst &&
+				(!opts.PerSection || candidate.Locator.AnchorID == "") {
+				// A filename hit already stands for this document. At section
+				// granularity only content that names a section is a separate result.
 				continue
 			}
 			key := candidateKey{nodeID: node.ID}
 			if len(opts.SelectedBuilds) != 0 {
 				key.buildID = candidate.BuildID
+			}
+			if opts.PerSection {
+				key.anchor = candidate.Locator.AnchorID
 			}
 			if _, duplicate := seenContent[key]; duplicate {
 				continue
@@ -362,7 +392,7 @@ func (s *Store) searchExplainedLexicalCandidates(ctx context.Context, query stri
 		content = content[:remaining]
 	}
 	if contentFirst {
-		result, namesTruncated := appendNameTail(content, nameHits, limit)
+		result, namesTruncated := appendNameTail(content, nameHits, limit, opts.PerSection)
 		return result, truncated || namesTruncated, nil
 	}
 	result := explainedNameCandidates(nameHits)
@@ -370,9 +400,14 @@ func (s *Store) searchExplainedLexicalCandidates(ctx context.Context, query stri
 	return result, truncated, nil
 }
 
-func appendNameTail(content []ExplainedLexicalCandidate, nameHits []SearchHit, limit int) ([]ExplainedLexicalCandidate, bool) {
+func appendNameTail(content []ExplainedLexicalCandidate, nameHits []SearchHit, limit int, perSection bool) ([]ExplainedLexicalCandidate, bool) {
 	selected := make(map[int64]struct{}, len(content))
 	for _, candidate := range content {
+		// A filename hit has no section, so at section granularity only
+		// content with no section stands for the same result.
+		if perSection && candidate.Locator.AnchorID != "" {
+			continue
+		}
 		selected[candidate.Node.ID] = struct{}{}
 	}
 	for _, candidate := range explainedNameCandidates(nameHits) {
@@ -413,12 +448,17 @@ func scanExplainedLexicalRow(row interface{ Scan(dest ...any) error }, candidate
 			return Node{}, fmt.Errorf("decoding lexical evidence locator: %w", err)
 		}
 	}
-	if providerID == document.ImageUnderstandingProviderID {
+	if headingsJSON != "" {
 		var headings []string
 		if err := json.Unmarshal([]byte(headingsJSON), &headings); err != nil {
 			return Node{}, fmt.Errorf("decoding lexical evidence headings: %w", err)
 		}
-		candidate.excerptPrefix = document.FormatRenditionHeadingContext(headings, "")
+		if len(headings) != 0 {
+			candidate.HeadingPath = headings
+		}
+		if providerID == document.ImageUnderstandingProviderID {
+			candidate.excerptPrefix = document.FormatRenditionHeadingContext(headings, "")
+		}
 	}
 	candidate.setExcerpt(candidate.Excerpt)
 	return node, nil
@@ -466,6 +506,10 @@ type SearchOptions struct {
 	ModifiedSince     string
 	ModifiedBefore    string
 	ContentVersionIDs []string
+	// PerSection keeps the best lexical and semantic evidence of each heading
+	// section of a document instead of the best of the whole document. Evidence
+	// without a section locator keeps one entry per document.
+	PerSection bool
 }
 
 type SearchSelectedBuild struct {
@@ -1300,8 +1344,8 @@ func (s *Store) semanticCandidatesTx(ctx context.Context, tx metadataQuerier, pr
 			}
 			eligible[key] = entries
 		}
-		result.Candidates, result.Truncated, result.NextNeighbor = reduceSemanticCandidates(s.vaultID, vectorSpaceID,
-			neighbors[:prefix], limit, eligible, excludedNodes)
+		result.Candidates, result.Truncated, result.NextNeighbor = reduceSemanticCandidatesBy(s.vaultID, vectorSpaceID,
+			neighbors[:prefix], limit, eligible, excludedNodes, normalized.PerSection)
 		if result.Truncated || prefix == len(neighbors) {
 			break
 		}
@@ -1548,10 +1592,19 @@ func (s *Store) loadSemanticMemberships(ctx context.Context, tx metadataQuerier,
 	return eligible, rows.Err()
 }
 
-func reduceSemanticCandidates(vaultID, vectorSpaceID string, neighbors []vectorindex.Neighbor,
+// reduceSemanticCandidatesBy keeps the best chunk of each document, or with
+// perSection every chunk, so the caller can group them by the section each
+// one sits in. A chunk is one neighbor of one document either way.
+func reduceSemanticCandidatesBy(vaultID, vectorSpaceID string, neighbors []vectorindex.Neighbor,
 	limit int, eligible map[semanticEligibilityKey][]SemanticSearchCandidate, excludedNodes map[int64]struct{},
+	perSection bool,
 ) ([]SemanticSearchCandidate, bool, int) {
+	type chunkKey struct {
+		nodeID  int64
+		inputID string
+	}
 	seen := make(map[int64]struct{}, limit+1)
+	seenChunks := make(map[chunkKey]struct{}, limit+1)
 	candidates := make([]SemanticSearchCandidate, 0, min(limit+1, len(eligible)))
 	for index, neighbor := range neighbors {
 		entries := eligible[semanticEligibilityKey{VectorSetID: neighbor.SetID,
@@ -1560,10 +1613,18 @@ func reduceSemanticCandidates(vaultID, vectorSpaceID string, neighbors []vectori
 			if _, excluded := excludedNodes[entry.NodeID]; excluded {
 				continue
 			}
-			if _, duplicate := seen[entry.NodeID]; duplicate {
-				continue
+			if perSection {
+				key := chunkKey{entry.NodeID, neighbor.InputKey}
+				if _, duplicate := seenChunks[key]; duplicate {
+					continue
+				}
+				seenChunks[key] = struct{}{}
+			} else {
+				if _, duplicate := seen[entry.NodeID]; duplicate {
+					continue
+				}
+				seen[entry.NodeID] = struct{}{}
 			}
-			seen[entry.NodeID] = struct{}{}
 			candidate := entry
 			candidate.VaultID = vaultID
 			candidate.VectorSpaceID = vectorSpaceID

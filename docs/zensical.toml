@@ -70,6 +70,7 @@ nav = [
     {"Document timeline" = "architecture/document-timeline.md"},
     {"Section anchors" = "architecture/section-anchors.md"},
     {"Section citations" = "architecture/section-citations.md"},
+    {"Section search" = "architecture/section-search.md"},
     {"Visual previews" = "architecture/visual-previews.md"},
     {"Verified page images" = "architecture/page-images.md"},
     {"Storage" = "architecture/storage.md"},

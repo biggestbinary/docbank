@@ -448,6 +448,8 @@ type SearchRequest struct {
 	// MinSimilarity drops vector candidates scoring below it before fusion.
 	// It is valid only for semantic and hybrid requests.
 	MinSimilarity *float64
+	// Granularity is "document" (the default) or "section"; see retrieval.Granularity.
+	Granularity retrieval.Granularity
 }
 
 type SearchReport = retrieval.Report
@@ -1971,6 +1973,7 @@ func (service *Service) Search(ctx context.Context, request SearchRequest) (retr
 		searchScope.EmbeddingDescriptor = &descriptor
 		searchScope.VectorSpaceID = profile.vectorSpaces[prepared.bindingID]
 	}
+	searchScope.PerSection = prepared.granularity == retrieval.GranularitySection
 	candidateLimit := min(profile.portable.Retrieval.LexicalLimit+profile.portable.Retrieval.VectorLimit, document.MaxRetrievalCandidateLimit)
 	report, err := prepared.searcher.Search(ctx, retrieval.Query{Text: request.Query, Mode: prepared.mode,
 		LexicalLimit: profile.portable.Retrieval.LexicalLimit, VectorLimit: profile.portable.Retrieval.VectorLimit,
@@ -2052,6 +2055,7 @@ type preparedSearch struct {
 	authorization       document.EmbeddingAuthorization
 	rerankingAuthorizer *rerankingAuthorizer
 	minSimilarity       *float64
+	granularity         retrieval.Granularity
 	// building records that the built-in text index was rebuilding when the
 	// search was prepared, so every path labels its keyword fallback alike.
 	building bool
@@ -2078,6 +2082,12 @@ func (service *Service) prepareSearch(
 	requestedMode := mode
 	if err := retrieval.ValidateMinSimilarity(mode, request.MinSimilarity); err != nil {
 		return preparedSearch{}, err
+	}
+	if err := retrieval.ValidateGranularity(request.Granularity); err != nil {
+		return preparedSearch{}, err
+	}
+	if request.Granularity == retrieval.GranularitySection && request.MediaSources != nil {
+		return preparedSearch{}, fmt.Errorf("%w: granularity section does not apply to media_sources", retrieval.ErrInvalidSearchRequest)
 	}
 	building := request.Profile == "local-text" && service.building.Load()
 	if building && (mode == retrieval.ModeHybrid || mode == retrieval.ModeAuto) {
@@ -2176,7 +2186,8 @@ func (service *Service) prepareSearch(
 	}
 	return preparedSearch{searcher: searcher, mode: mode, requestedMode: requestedMode, limit: limit,
 		bindingID: request.BindingID, authorization: authorization,
-		rerankingAuthorizer: rerankingAuth, minSimilarity: floor, building: building}, nil
+		rerankingAuthorizer: rerankingAuth, minSimilarity: floor, building: building,
+		granularity: request.Granularity}, nil
 }
 
 func (service *Service) runEmbeddings(ctx context.Context, version store.ContentVersion,

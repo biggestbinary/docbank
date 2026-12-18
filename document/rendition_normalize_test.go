@@ -65,7 +65,12 @@ func TestBuildRenditionV1(t *testing.T) {
 	assert.Equal(t, [][]string{{"Damage report"}, {"Damage report", "Inspection"}, {"Follow-up"}},
 		[][]string{rendered.Units[0].HeadingPath, rendered.Units[1].HeadingPath, rendered.Units[2].HeadingPath})
 	assert.Equal(t, rendered.Units[0].EvidenceUnitID, rendered.Units[1].EvidenceUnitID)
-	assert.Equal(t, rendered.Units[0].Locator, rendered.Units[1].Locator)
+	base := func(l EvidenceLocatorV1) EvidenceLocatorV1 {
+		return EvidenceLocatorV1{Kind: l.Kind, IndexOrigin: l.IndexOrigin, Start: l.Start, End: l.End, Name: l.Name}
+	}
+	assert.Equal(t, base(rendered.Units[0].Locator), base(rendered.Units[1].Locator))
+	assert.Equal(t, "damage-report", rendered.Units[0].Locator.AnchorID)
+	assert.Equal(t, "damage-report/inspection", rendered.Units[1].Locator.AnchorID)
 	for index, unit := range rendered.Units {
 		assert.Equal(t, index, unit.Order)
 	}

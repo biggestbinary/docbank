@@ -43,6 +43,12 @@ type SemanticBackend interface {
 	ReleaseVectorIndexGeneration(ctx context.Context, leaseID string, fencingToken int64, at time.Time) error
 }
 
+// RenditionUnitBackend lets a semantic hit name the heading section of the
+// rendition unit its chunk was cut from.
+type RenditionUnitBackend interface {
+	RenditionUnits(ctx context.Context, buildID string) ([]store.RenditionUnitRecord, error)
+}
+
 type QueryEncoderResolver interface {
 	ResolveQueryEncoder(ctx context.Context, descriptor document.EmbeddingDescriptor) (document.EmbeddingProvider, error)
 }
@@ -67,6 +73,9 @@ type Searcher struct {
 	expansion     ExpansionConfig
 	reranking     RerankingConfig
 	mediaEvidence *MediaEvidenceResolver
+	// verifyUnitCuts proves a unit's stored pieces against its raw text; a test
+	// replaces it to count the proofs one search pays for.
+	verifyUnitCuts func(string, []document.RenditionPiece) []document.UnitCut
 }
 
 func NewSearcher(config SearcherConfig) (*Searcher, error) {
@@ -88,7 +97,7 @@ func NewSearcher(config SearcherConfig) (*Searcher, error) {
 	if config.Clock == nil {
 		config.Clock = store.Now
 	}
-	return &Searcher{backend: config.Backend, encoders: config.Encoders, owner: config.Owner,
+	return &Searcher{verifyUnitCuts: document.VerifiedUnitCuts, backend: config.Backend, encoders: config.Encoders, owner: config.Owner,
 		leaseDuration: config.LeaseDuration, clock: config.Clock, expansion: config.Expansion,
 		reranking: config.Reranking, mediaEvidence: config.MediaEvidence}, nil
 }
@@ -228,19 +237,28 @@ func (searcher *Searcher) revalidateReport(ctx context.Context, query Query, rep
 			report.Coverage.State = CoverageIncomplete
 		}
 	}
-	type documentKey struct {
-		nodeID         int64
-		version, build string
-	}
-	set := make(map[documentKey]string, len(revalidation.Candidates))
-	for _, candidate := range revalidation.Candidates {
-		set[documentKey{nodeID: candidate.NodeID, version: candidate.ContentVersionID, build: candidate.BuildID}] = candidate.Path
+	// Each survivor answers one request, the first unclaimed one with the same
+	// document, build and evidence. A valid section of a document must not
+	// revive a stale sibling of it.
+	keep := make([]bool, len(report.Results))
+	paths := make([]string, len(report.Results))
+	for _, survivor := range revalidation.Candidates {
+		matched := -1
+		for i := range requested {
+			if !keep[i] && survivesAs(requested[i], survivor.SearchCandidateIdentity) {
+				matched = i
+				break
+			}
+		}
+		if matched < 0 {
+			continue
+		}
+		keep[matched], paths[matched] = true, survivor.Path
 	}
 	results := report.Results[:0]
-	for _, result := range report.Results {
-		if currentPath, ok := set[documentKey{nodeID: result.Document.NodeID,
-			version: result.Document.ContentVersionID, build: result.Document.BuildID}]; ok {
-			result.Path = currentPath
+	for i, result := range report.Results {
+		if keep[i] {
+			result.Path = paths[i]
 			results = append(results, result)
 		}
 	}
@@ -252,6 +270,17 @@ func (searcher *Searcher) revalidateReport(ctx context.Context, query Query, rep
 	}
 	report.Results = results
 	return report, nil
+}
+
+// survivesAs reports whether a revalidated candidate is the requested one: the
+// same document and build and, when the backend echoes its evidence, the same
+// evidence.
+func survivesAs(requested, survivor store.SearchCandidateIdentity) bool {
+	if requested.NodeID != survivor.NodeID || requested.ContentVersionID != survivor.ContentVersionID ||
+		requested.BuildID != survivor.BuildID {
+		return false
+	}
+	return len(survivor.Evidence) == 0 || slices.Equal(requested.Evidence, survivor.Evidence)
 }
 
 func searchCandidateIdentity(result Result) store.SearchCandidateIdentity {
@@ -325,6 +354,9 @@ func mergeVariantReports(reports []Report, limit int) (Report, error) {
 				continue
 			}
 			current.Score += result.Score
+			if result.Locator != nil && (current.Locator == nil || result.locatorRank < current.locatorRank) {
+				current.Locator, current.locatorRank = result.Locator, result.locatorRank
+			}
 			current.LexicalScore = maxScore(current.LexicalScore, result.LexicalScore)
 			current.SemanticScore = maxScore(current.SemanticScore, result.SemanticScore)
 			current.Explanation = append(current.Explanation, result.Explanation...)
@@ -365,7 +397,8 @@ func compareResults(left, right Result) int {
 	return cmp.Or(cmp.Compare(right.Score, left.Score),
 		cmp.Compare(left.Document.VaultID, right.Document.VaultID),
 		cmp.Compare(left.Document.NodeID, right.Document.NodeID),
-		cmp.Compare(left.Document.ContentVersionID, right.Document.ContentVersionID), cmp.Compare(left.Document.BuildID, right.Document.BuildID))
+		cmp.Compare(left.Document.ContentVersionID, right.Document.ContentVersionID), cmp.Compare(left.Document.BuildID, right.Document.BuildID),
+		cmp.Compare(left.Document.AnchorID, right.Document.AnchorID))
 }
 
 func conservativeCoverage(reports []Report) Coverage {
@@ -526,39 +559,52 @@ func (searcher *Searcher) semantic(ctx context.Context, query Query) (_ []Candid
 	exhausted = exhausted || trimmed
 	candidates := make([]Candidate, 0, min(query.VectorLimit, len(neighbors)))
 	seen := make(map[int64]struct{})
+	type sectionChunk struct {
+		nodeID int64
+		anchor string
+	}
+	seenSections := make(map[sectionChunk]struct{})
+	placements := &chunkPlacements{builds: make(map[string][]store.RenditionUnitRecord),
+		units: make(map[placementKey]*unitPlacement)}
 	passed := make(map[vectorindex.RowIdentity]struct{})
 	pageLimit := query.VectorLimit
 	for {
-		seenBefore := len(seen)
+		seenBefore := len(seen) + len(seenSections)
 		resolveLimit := pageLimit
-		if len(candidates) == query.VectorLimit {
+		if len(candidates) == query.VectorLimit && !query.Scope.PerSection {
 			// Candidates are full, but unread neighbors remain beyond the
 			// current window: probe for a single additional eligible document
-			// so truncated is accurate.
+			// so truncated is accurate. A section search cannot probe for one
+			// chunk: the next chunk may repeat a section already returned.
 			resolveLimit = 1
+		}
+		// A section result is a chunk, so another chunk of a seen document is
+		// still a candidate; the resumed neighbor window skips what was read.
+		excluded := seen
+		if query.Scope.PerSection {
+			excluded = nil
 		}
 		resolution, err := backend.ResolveSemanticCandidates(ctx, query.ProcessingProfileFingerprint,
 			query.BindingID, authority.InputKind, authority.VectorSpace.ID, stored.SourceManifestChecksum,
-			neighbors, resolveLimit, query.Scope, seen)
+			neighbors, resolveLimit, query.Scope, excluded)
 		if err != nil {
 			return nil, coverage, false, err
 		}
 		if resolution.SourceManifestChecksum != stored.SourceManifestChecksum {
 			return nil, coverage, false, store.ErrVectorIndexSourceStale
 		}
-		truncated = truncated || resolution.Truncated
+		if !query.Scope.PerSection {
+			truncated = truncated || resolution.Truncated
+		}
 		for _, item := range resolution.Candidates {
-			if len(candidates) == query.VectorLimit {
-				truncated = true
-				break
-			}
-			if _, duplicate := seen[item.NodeID]; duplicate {
+			if _, duplicate := seen[item.NodeID]; duplicate && !query.Scope.PerSection {
 				continue
 			}
 			seen[item.NodeID] = struct{}{}
 			if item.VectorSpaceID != authority.VectorSpace.ID {
 				return nil, coverage, false, errors.New("semantic result escaped the active vector space")
 			}
+			var locator *Locator
 			reference := EvidenceReference{Kind: "embedding", VaultID: item.VaultID,
 				NodeID: item.NodeID, NodeRevision: item.NodeRevision, ContentVersionID: item.ContentVersionID,
 				VectorSpaceID: item.VectorSpaceID, EmbeddingSetID: item.EmbeddingSetID,
@@ -577,21 +623,49 @@ func (searcher *Searcher) semantic(ctx context.Context, query Query) (_ []Candid
 				}
 				item.Excerpt = input.excerpt
 				reference.TimeSpan = input.span
+				locator, err = searcher.locateChunk(ctx, placements, item.MediaEvidence, input)
+				if err != nil {
+					return nil, coverage, false, err
+				}
 			}
 			identity := DocumentIdentity{VaultID: item.VaultID, NodeID: item.NodeID, ContentVersionID: item.ContentVersionID}
 			if len(query.Scope.SelectedBuilds) != 0 {
 				identity.BuildID = item.MediaEvidence.BuildID
 			}
+			if query.Scope.PerSection {
+				if locator != nil {
+					identity.AnchorID = locator.AnchorID
+				}
+				// Chunks arrive best first; a section keeps its best one.
+				sectionKey := sectionChunk{item.NodeID, identity.AnchorID}
+				if _, duplicate := seenSections[sectionKey]; duplicate {
+					continue
+				}
+				seenSections[sectionKey] = struct{}{}
+			}
+			// Only a distinct result beyond the limit is lost; a duplicate of one
+			// already returned leaves nothing unread.
+			if len(candidates) == query.VectorLimit {
+				truncated = true
+				break
+			}
 			candidates = append(candidates, Candidate{Document: identity, Lane: LaneSemantic,
 				Rank: len(candidates) + 1, Score: item.Score, RawScore: new(item.Score), Path: item.Path, VectorSpaceID: item.VectorSpaceID,
-				Excerpt: item.Excerpt, Evidence: []EvidenceReference{reference}, photoBlobHash: photoFusionBlob(query.Scope, item.BlobHash)})
+				Excerpt: item.Excerpt, Evidence: []EvidenceReference{reference}, photoBlobHash: photoFusionBlob(query.Scope, item.BlobHash),
+				Locator: locator})
+		}
+		if len(candidates) == query.VectorLimit && query.Scope.PerSection && resolution.Truncated {
+			// Chunks remain unread, and a section search cannot tell whether
+			// one of them is a section not yet returned. A page that exhausted
+			// its neighbors, however many duplicates it held, leaves nothing.
+			truncated = true
 		}
 		if len(candidates) == query.VectorLimit && (truncated || exhausted) {
 			break
 		}
 		if resolution.Truncated {
 			if resolution.NextNeighbor < 0 || resolution.NextNeighbor >= len(neighbors) ||
-				(resolution.NextNeighbor == 0 && len(seen) == seenBefore) {
+				(resolution.NextNeighbor == 0 && len(seen)+len(seenSections) == seenBefore) {
 				return nil, coverage, false, errors.New("semantic candidate page did not advance through neighbors")
 			}
 			for _, neighbor := range neighbors[:resolution.NextNeighbor] {
@@ -640,6 +714,47 @@ func (searcher *Searcher) semantic(ctx context.Context, query Query) (_ []Candid
 	return candidates, coverage, truncated, nil
 }
 
+// chunkPlacements is what one semantic search has learned about renditions: the
+// stored units of each build, read once, and the proven placement of each
+// evidence unit, computed once however many of its chunks are hits.
+type chunkPlacements struct {
+	builds map[string][]store.RenditionUnitRecord
+	units  map[placementKey]*unitPlacement
+}
+
+type placementKey struct {
+	evidence, build, unit string
+}
+
+// locateChunk resolves the section of one chunk. A build whose units cannot be
+// read leaves the chunk without a section; it never fails the search.
+func (searcher *Searcher) locateChunk(ctx context.Context, cache *chunkPlacements,
+	artifacts store.SearchMediaEvidence, input mediaEvidenceInput,
+) (*Locator, error) {
+	backend, ok := searcher.backend.(RenditionUnitBackend)
+	if !ok || artifacts.BuildID == "" {
+		return nil, nil //nolint:nilnil // Absence is the truthful result without a unit reader.
+	}
+	key := placementKey{evidence: artifacts.EvidenceFingerprint, build: artifacts.BuildID, unit: input.evidenceUnitID}
+	placement, cached := cache.units[key]
+	if !cached {
+		units, read := cache.builds[artifacts.BuildID]
+		if !read {
+			var err error
+			if units, err = backend.RenditionUnits(ctx, artifacts.BuildID); err != nil {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				units = nil
+			}
+			cache.builds[artifacts.BuildID] = units
+		}
+		placement = newUnitPlacement(input.evidenceUnitID, input.rawText, units, searcher.verifyUnitCuts)
+		cache.units[key] = placement
+	}
+	return placement.locate(input.runeStart, input.runeEnd), nil
+}
+
 func normalizeQuery(query Query) (Query, error) {
 	query.Text = strings.TrimSpace(query.Text)
 	if query.Text == "" {
@@ -657,6 +772,12 @@ func normalizeQuery(query Query) (Query, error) {
 	query.Limit = options.CandidateLimit
 	if err := ValidateMinSimilarity(query.Mode, query.MinVectorScore); err != nil {
 		return Query{}, err
+	}
+	if err := ValidateGranularity(query.Granularity); err != nil {
+		return Query{}, err
+	}
+	if query.Granularity == GranularitySection {
+		query.Scope.PerSection = true
 	}
 	if query.LexicalLimit == 0 {
 		query.LexicalLimit = query.Limit
@@ -697,7 +818,10 @@ func (searcher *Searcher) collectLexical(ctx context.Context, query Query) ([]Ca
 		candidates[index] = Candidate{Document: DocumentIdentity{VaultID: searcher.backend.VaultID(),
 			NodeID: hit.Node.ID, ContentVersionID: hit.Node.CurrentVersionID}, Lane: LaneLexical,
 			Rank: index + 1, RawScore: hit.Score, Path: hit.Path, Excerpt: hit.Excerpt, photoBlobHash: photoFusionBlob(query.Scope, hit.Node.BlobHash),
-			Evidence: []EvidenceReference{reference}}
+			Evidence: []EvidenceReference{reference}, Locator: LocatorFromEvidence(hit.Locator, hit.HeadingPath)}
+		if query.Scope.PerSection && candidates[index].Locator != nil {
+			candidates[index].Document.AnchorID = candidates[index].Locator.AnchorID
+		}
 		if len(query.Scope.SelectedBuilds) != 0 {
 			candidates[index].Document.BuildID = hit.BuildID
 		}
@@ -713,6 +837,7 @@ func laneReport(requested, actual Mode, coverage Coverage,
 		contribution := 1 / float64(ReciprocalRankK+candidate.Rank)
 		result := Result{Document: candidate.Document, Rank: index + 1, Score: contribution,
 			Path: candidate.Path, Excerpt: candidate.Excerpt, Evidence: candidate.Evidence, rerankExcerpt: candidate.Excerpt,
+			Locator: candidate.Locator, locatorRank: candidate.Rank,
 			Explanation: []Contribution{{Lane: candidate.Lane, Rank: candidate.Rank,
 				Contribution: contribution}}}
 		if candidate.Lane == LaneLexical {

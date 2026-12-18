@@ -2291,6 +2291,25 @@ export interface DocumentSearchCoverage {
   state: string;
 }
 
+export interface DocumentSearchLocator {
+  /** @maxLength 1100 */
+  anchor_id: string;
+  /** @pattern ^[0-9a-f]{64}$ */
+  content_sha256: string;
+  /** @maxItems 6 */
+  heading_path: string[];
+  /** @maxLength 1100 */
+  heading_slug?: string;
+  /** @minimum 1 */
+  line_end: number;
+  /** @minimum 1 */
+  line_start: number;
+  /** @minimum 0 */
+  rune_end: number;
+  /** @minimum 0 */
+  rune_start: number;
+}
+
 export interface DocumentSearchRerankingReceipt {
   /**
      * @minimum 0
@@ -2310,6 +2329,7 @@ export interface DocumentSearchResult {
   lexical_rank?: number;
   /** @nullable */
   lexical_score?: number | null;
+  locator?: DocumentSearchLocator;
   /** @minimum 1 */
   node_id: number;
   /**
@@ -2354,6 +2374,14 @@ export interface DocumentSearchReport {
   trace: DocumentSearchTrace[];
   truncated: boolean;
 }
+
+export type DocumentSearchRequestGranularity = typeof DocumentSearchRequestGranularity[keyof typeof DocumentSearchRequestGranularity];
+
+
+export const DocumentSearchRequestGranularity = {
+  document: 'document',
+  section: 'section',
+} as const;
 
 export type DocumentSearchRequestMode = typeof DocumentSearchRequestMode[keyof typeof DocumentSearchRequestMode];
 
@@ -2412,6 +2440,7 @@ export interface DocumentSearchRequest {
   content_first?: boolean;
   explain?: boolean;
   fence?: DocumentSourceFence;
+  granularity?: DocumentSearchRequestGranularity;
   /**
      * @minimum 1
      * @maximum 100
@@ -2446,6 +2475,14 @@ export interface DocumentSearchValidation {
   valid: boolean;
 }
 
+export type DocumentSearchValidationRequestGranularity = typeof DocumentSearchValidationRequestGranularity[keyof typeof DocumentSearchValidationRequestGranularity];
+
+
+export const DocumentSearchValidationRequestGranularity = {
+  document: 'document',
+  section: 'section',
+} as const;
+
 export type DocumentSearchValidationRequestMode = typeof DocumentSearchValidationRequestMode[keyof typeof DocumentSearchValidationRequestMode];
 
 
@@ -2463,6 +2500,7 @@ export interface DocumentSearchValidationRequest {
   binding_id?: string;
   content_first?: boolean;
   explain?: boolean;
+  granularity?: DocumentSearchValidationRequestGranularity;
   /**
      * @minimum 1
      * @maximum 100

@@ -14,6 +14,15 @@ later are within the
 
 ### New features
 
+- Search results name the section they matched in. Each hit that comes from
+  retained text carries a `locator` (`anchor_id`, `heading_path`,
+  `content_sha256`, line and rune spans) you can pass to `read_text_section`,
+  and the new `granularity: "section"` option (`--granularity section` on the
+  CLI, `granularity` in MCP) ranks the sections of one document independently
+  instead of returning one result per document. Document rankings are
+  unchanged. A rendition built before this release has no section locators
+  until it is processed again. See [Section search](architecture/section-search.md).
+
 - The built-in `local-text` profile now indexes PDF, email (`.eml`), web
   archive, and EPUB files, and Office, OpenDocument, RTF and Visio files when
   `[office_pdf]` is configured. All of it runs on this machine, with no hosted

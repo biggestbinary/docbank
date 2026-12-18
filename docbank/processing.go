@@ -209,7 +209,8 @@ func (v *Vault) SearchDocuments(ctx context.Context, request DocumentSearchReque
 	report, err := v.processing.Search(ctx, internalprocessing.SearchRequest{Query: request.Query,
 		MediaSources: sources, AsOf: request.AsOf,
 		ContentFirst: request.ContentFirst, MinSimilarity: request.MinSimilarity,
-		Mode: string(request.Mode), Limit: request.Limit, Profile: request.Profile,
+		Granularity: retrieval.Granularity(request.Granularity),
+		Mode:        string(request.Mode), Limit: request.Limit, Profile: request.Profile,
 		BindingID: request.BindingID, Explain: request.Explain,
 		Fence: internalprocessing.SourceFence{VaultUID: request.Fence.VaultUID,
 			ContentVersionIDs: request.Fence.ContentVersionIDs}})
@@ -297,6 +298,11 @@ func fromSearchReport(report internalprocessing.SearchReport, explain bool) Docu
 			ContentVersionID: item.Document.ContentVersionID, Rank: item.Rank, Score: item.Score,
 			Path: item.Path, Excerpt: item.Excerpt, LexicalRank: item.LexicalRank,
 			SemanticRank: item.SemanticRank, LexicalScore: item.LexicalScore, SemanticScore: item.SemanticScore, Warnings: slices.Clone(item.Warnings), Evidence: make([]DocumentEvidenceReference, len(item.Evidence))}
+		if l := item.Locator; l != nil {
+			converted.Locator = &DocumentSearchLocator{AnchorID: l.AnchorID, HeadingSlug: l.HeadingSlug,
+				HeadingPath: slices.Clone(l.HeadingPath), ContentSHA256: l.ContentSHA256,
+				LineStart: l.LineStart, LineEnd: l.LineEnd, RuneStart: l.RuneStart, RuneEnd: l.RuneEnd}
+		}
 		if v := item.Validity; v != nil {
 			converted.Validity = &DocumentResultValidity{State: string(v.State), EffectiveFrom: v.EffectiveFrom, EffectiveTo: v.EffectiveTo, SupersededBy: make([]DocumentValiditySuccessor, 0, len(v.SupersededBy))}
 			for _, next := range v.SupersededBy {

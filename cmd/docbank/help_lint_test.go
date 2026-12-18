@@ -109,6 +109,9 @@ func TestHelpTreeLint(t *testing.T) {
 			out, err := captureHelp(rootCmd, cmd)
 			require.NoError(t, err)
 			budget := 2500
+			if cmd.CommandPath() == "docbank search" {
+				budget = 2600 // search carries the processing-search flags.
+			}
 			if cmd == rootCmd {
 				budget = 6500
 			}
