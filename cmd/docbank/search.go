@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/internal/api"
 	"go.kenn.io/docbank/internal/apiclient"
+	"go.kenn.io/docbank/internal/canonical"
 	"go.kenn.io/docbank/internal/daemonconn"
 	"go.kenn.io/docbank/internal/mcp"
 	"go.kenn.io/docbank/internal/processing"
@@ -576,15 +577,8 @@ func validateDocumentSearchOptions(query string, options documentSearchCLIOption
 	if len(options.ContentVersionIDs) > limit {
 		return usageError(fmt.Errorf("at most %d --source-version values are allowed; for long lists, POST /api/v1/search", limit))
 	}
-	seen := make(map[string]struct{}, len(options.ContentVersionIDs))
-	for _, versionID := range options.ContentVersionIDs {
-		if !daemonconn.IsCanonicalUUIDv4(versionID) {
-			return usageError(fmt.Errorf("source version %q must be a canonical UUIDv4", versionID))
-		}
-		if _, exists := seen[versionID]; exists {
-			return usageError(fmt.Errorf("source version %q is duplicated", versionID))
-		}
-		seen[versionID] = struct{}{}
+	if err := canonical.CheckUUIDv4Set(options.ContentVersionIDs); err != nil {
+		return usageError(fmt.Errorf("source version %w", err))
 	}
 	return nil
 }

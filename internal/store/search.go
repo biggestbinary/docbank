@@ -25,6 +25,7 @@ import (
 
 	"github.com/google/uuid"
 	"go.kenn.io/docbank/document"
+	"go.kenn.io/docbank/internal/canonical"
 	querypkg "go.kenn.io/docbank/internal/query"
 	"go.kenn.io/docbank/internal/vectorindex"
 	"go.kenn.io/kit/search/lexical"
@@ -3511,15 +3512,12 @@ func (s *Store) normalizeSearchOptionsWithQuerier(
 			fenceLimit)
 	}
 	if len(opts.ContentVersionIDs) != 0 {
-		ids := slices.Clone(opts.ContentVersionIDs)
-		sort.Strings(ids)
-		for index, id := range ids {
-			if err := validateUUIDv4(id); err != nil {
-				return SearchOptions{}, errors.New("search source fence contains an invalid content version ID")
-			}
-			if index > 0 && ids[index-1] == id {
+		ids, err := canonical.SortedUUIDv4Set(opts.ContentVersionIDs)
+		if err != nil {
+			if canonical.IsDuplicateID(err) {
 				return SearchOptions{}, errors.New("search source fence contains a duplicate content version ID")
 			}
+			return SearchOptions{}, errors.New("search source fence contains an invalid content version ID")
 		}
 		opts.ContentVersionIDs = ids
 		if err := rejectRepeatedFenceNodes(ctx, queryer, ids, s.postgresSchema != ""); err != nil {
