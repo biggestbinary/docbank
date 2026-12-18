@@ -168,32 +168,13 @@ func TestProviderDescriptorFingerprintTracksLimits(t *testing.T) {
 	require.Error(t, err)
 }
 
-// Every format the converter admits has a provider capability row with the
-// catalog's media type and family, and no row lacks a converter profile.
-func TestProviderCapabilitiesMatchRenderProfiles(t *testing.T) {
+// The capability rows are derived from the render profiles, so each admitted
+// format has exactly one row.
+func TestProviderCapabilitiesFollowRenderProfiles(t *testing.T) {
 	t.Parallel()
 	descriptor, err := ProviderDescriptor(ProviderProfile{MaxDocumentBytes: 1 << 20, MaxPages: 50})
 	require.NoError(t, err)
-	type key struct{ family, mediaType string }
-	covered := map[key]bool{}
-	for _, format := range descriptor.SupportedFormats {
-		covered[key{format.MediaFamily, format.MediaType}] = true
-	}
-	want := map[key]bool{}
-	for _, profile := range renderProfiles {
-		var found bool
-		for _, format := range document.FormatMetadataCatalog() {
-			if format.ID != profile.ID {
-				continue
-			}
-			found = true
-			family := format.Family
-			want[key{family, format.MediaType}] = true
-			assert.True(t, covered[key{family, format.MediaType}], "no capability for %s", profile.ID)
-		}
-		assert.True(t, found, "%s is not in the format catalog", profile.ID)
-	}
-	assert.Len(t, covered, len(want))
+	assert.Len(t, descriptor.SupportedFormats, len(renderProfiles))
 }
 
 // Memory and time limits are transient; the caller may retry them. Any other

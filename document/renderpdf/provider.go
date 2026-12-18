@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strconv"
 	"strings"
@@ -28,23 +29,6 @@ const (
 	renderProvider  = providerutil.Provider("renderpdf")
 	providerVersion = "renderpdf-provider/v1:convert-then-pdf-text;word=pages;other=degraded"
 )
-
-// officeFormats are the catalog rows this provider reads. Every one has a
-// render profile; the roster is checked against both tables in tests.
-var officeFormats = [...]struct{ family, mediaType string }{
-	{"word", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
-	{"word", "application/msword"},
-	{"word", "application/rtf"},
-	{"word", "application/vnd.oasis.opendocument.text"},
-	{"word", "application/vnd.ms-word.document.macroenabled.12"},
-	{"presentation", "application/vnd.ms-powerpoint"},
-	{"presentation", "application/vnd.oasis.opendocument.presentation"},
-	{"spreadsheet", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
-	{"spreadsheet", "application/vnd.ms-excel"},
-	{"spreadsheet", "application/vnd.oasis.opendocument.spreadsheet"},
-	{"drawing", "application/vnd.visio"},
-	{"drawing", "application/vnd.ms-visio.drawing.main+xml"},
-}
 
 // Provider converts an admitted Office, OpenDocument, RTF or Visio source to a
 // PDF inside the sandbox, then reads that PDF's text layer.
@@ -76,10 +60,16 @@ func ProviderDescriptor(profile ProviderProfile) (document.RenditionDescriptor, 
 		pdfproduction.PDFTextPolicy + "\x00" + formatdetect.DetectionImplementationID + "\x00" +
 		strings.Join(SupportedFormats(), ",") + "\x00" +
 		strconv.FormatInt(profile.MaxDocumentBytes, 10) + "\x00" + strconv.FormatInt(profile.MaxPages, 10)
-	formats := make([]document.RenditionFormatCapability, 0, len(officeFormats))
-	for _, format := range officeFormats {
+	// Every render profile is a catalog row; a profile without one is a build
+	// defect, not a runtime condition.
+	formats := make([]document.RenditionFormatCapability, 0, len(renderProfiles))
+	for index := range renderProfiles {
+		format, ok := formatdetect.DetectableFormatByID(renderProfiles[index].ID)
+		if !ok {
+			return document.RenditionDescriptor{}, fmt.Errorf("renderpdf: profile %q is not in the format catalog", renderProfiles[index].ID)
+		}
 		formats = append(formats, document.RenditionFormatCapability{
-			MediaFamily: format.family, MediaType: format.mediaType, InputKind: document.RenditionInputOriginalFile})
+			MediaFamily: format.Family, MediaType: format.MediaType, InputKind: document.RenditionInputOriginalFile})
 	}
 	return document.NewRenditionDescriptor(document.RenditionDescriptor{
 		ID: ProviderID, ContractVersion: document.RenditionProviderContractVersion,

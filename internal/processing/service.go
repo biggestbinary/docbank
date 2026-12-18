@@ -3429,6 +3429,13 @@ func extensionForMediaType(value string) string {
 	base, _, _ := mime.ParseMediaType(value)
 	// Use the spellings accepted by capability inspection, independent of the
 	// host MIME database's aliases. Sealed identities withhold the source name.
+	// The format catalog owns every format it lists; the literals below cover
+	// the remaining types.
+	for _, format := range document.FormatMetadataCatalog() {
+		if format.MediaType == base && len(format.Extensions) > 0 {
+			return "." + format.Extensions[0]
+		}
+	}
 	if extension := map[string]string{
 		"text/plain": ".txt", "text/markdown": ".md", "text/x-rst": ".rst",
 		"application/x-tex": ".tex", "application/x-ndjson": ".jsonl",
@@ -3436,16 +3443,7 @@ func extensionForMediaType(value string) string {
 		"text/x-go": ".go", "text/x-python": ".py", "text/javascript": ".js",
 		"image/jpeg": ".jpg", "audio/wav": ".wav", "audio/x-wav": ".wav", "video/mp4": ".mp4", "video/quicktime": ".mov",
 		"audio/mpeg": ".mp3", "audio/mp4": ".m4a", "audio/x-m4a": ".m4a", "message/rfc822": ".eml",
-		"application/epub+zip": ".epub", "multipart/related": ".mhtml", "application/vnd.oasis.opendocument.spreadsheet": ".ods",
-		"application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
-		"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":         ".xlsx",
-		"application/msword": ".doc", "application/vnd.ms-excel": ".xls", "application/vnd.ms-powerpoint": ".ppt",
-		"application/vnd.visio": ".vsd", "application/vnd.ms-visio.drawing.main+xml": ".vsdx",
-		"application/vnd.ms-word.document.macroenabled.12": ".docm",
-		"application/vnd.oasis.opendocument.text":          ".odt",
-		"application/vnd.oasis.opendocument.presentation":  ".odp",
-		"application/rtf": ".rtf",
-		"application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+		"application/epub+zip": ".epub",
 	}[base]; extension != "" {
 		return extension
 	}

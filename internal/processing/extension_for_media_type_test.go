@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"go.kenn.io/docbank/document"
 )
 
 // The spelling chosen for each media type is part of the filename handed to
@@ -55,5 +57,16 @@ func TestExtensionForMediaTypeTable(t *testing.T) {
 		"":                                                                          ".bin",
 	} {
 		assert.Equal(t, want, extensionForMediaType(mediaType), mediaType)
+	}
+}
+
+// The format catalog owns the spelling of every format it lists.
+func TestExtensionForMediaTypeFollowsFormatCatalog(t *testing.T) {
+	t.Parallel()
+	for _, format := range document.FormatMetadataCatalog() {
+		if len(format.Extensions) == 0 {
+			continue
+		}
+		assert.Equal(t, "."+format.Extensions[0], extensionForMediaType(format.MediaType), format.ID)
 	}
 }
