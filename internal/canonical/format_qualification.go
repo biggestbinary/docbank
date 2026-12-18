@@ -54,6 +54,9 @@ const (
 	documentDetectionID       = "docbank-document-format-detection:pdf+ooxml+epub+compound+rtf+utf8-structured-text:v1"
 	mediaDetectionID          = "docbank-media-detection:jpeg+png+webp+gif+iso-bmff:v1"
 	originalRetentionID       = "docbank-original-retention:verified-blob+ingest-authority:v1"
+	// The local layout provider with the Docling Serve engine contract.
+	localLayoutEvidence   = "TestLayoutQualifiesDocumentAndImageText"
+	localLayoutDescriptor = "c369f53c41acbfacc01d9576518e8078ab2df66885032ca130d5ce027a928c00"
 	// Independently pin the parser implementation, excluding its Go toolchain.
 	sourceMetadataExtractorID = "5c9177674fce408c705d148301c836297047147067b4a5d54bb1bf6eaaf9d314"
 )
@@ -92,6 +95,9 @@ var baseQualifications = []FormatQualification{
 	{CatalogID: "odp", Capability: FormatCapabilityDetect, Evidence: documentDetectionEvidence, ImplementationID: documentDetectionID, InputKind: FormatInputOriginalFile},
 	{CatalogID: "pdf", Capability: FormatCapabilityDetect, Evidence: documentDetectionEvidence, ImplementationID: documentDetectionID, InputKind: FormatInputOriginalFile},
 	{CatalogID: "pdf", Capability: FormatCapabilityMetadata, Evidence: "TestExtractSourceMetadataUsesAuthoritativePDFInfo", ImplementationID: sourceMetadataExtractorID, InputKind: FormatInputOriginalFile},
+	{CatalogID: "jpeg", Capability: FormatCapabilityText, Evidence: localLayoutEvidence, DescriptorFingerprint: localLayoutDescriptor, InputKind: FormatInputOriginalFile},
+	{CatalogID: "pdf", Capability: FormatCapabilityText, Evidence: localLayoutEvidence, DescriptorFingerprint: localLayoutDescriptor, InputKind: FormatInputOriginalFile},
+	{CatalogID: "png", Capability: FormatCapabilityText, Evidence: localLayoutEvidence, DescriptorFingerprint: localLayoutDescriptor, InputKind: FormatInputOriginalFile},
 	{CatalogID: "pdf", Capability: FormatCapabilityText, Evidence: "TestPDFTextCorpus", DescriptorFingerprint: "915bf5d1a85f1c2ae395f23827312fbcd54c533fbe09d95cfad58e2f456697c3", InputKind: FormatInputOriginalFile},
 	{CatalogID: "pdf", Capability: FormatCapabilityText, Evidence: "TestSyntheticMarkdownPDFOutput", DescriptorFingerprint: "129bea875ffc3ab1511ef447c82379298c1d358923bec6af91433786148cbc95", InputKind: FormatInputOriginalFile},
 	{CatalogID: "png", Capability: FormatCapabilityDetect, Evidence: "TestDetectBytesRecognizesSupportedContainers", ImplementationID: mediaDetectionID, InputKind: FormatInputOriginalFile},

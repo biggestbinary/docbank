@@ -2,7 +2,6 @@ package docling
 
 import (
 	_ "embed"
-	"image/color"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +16,7 @@ import (
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/document/layout"
 	"go.kenn.io/docbank/document/media/mediatest"
+	"go.kenn.io/docbank/internal/canonical"
 )
 
 // The layout-*.json fixtures are Docling Serve 1.32.0 results for the
@@ -37,6 +37,12 @@ var (
 	layoutTablePDF []byte
 	//go:embed testdata/layout-native.pdf
 	layoutNativePDF []byte
+	//go:embed testdata/layout-jpeg.json
+	layoutJPEGResult []byte
+	//go:embed testdata/layout-scan.png
+	layoutScanPNG []byte
+	//go:embed testdata/layout-scan.jpg
+	layoutScanJPEG []byte
 )
 
 // recordedDoclingServe answers the async convert routes with one recorded
@@ -63,7 +69,7 @@ func recordedDoclingServe(t *testing.T, result []byte, filename string) (string,
 }
 
 func recordedFilename(result []byte) string {
-	for _, name := range []string{"scan.pdf", "table.pdf", "native.pdf", "scan.png"} {
+	for _, name := range []string{"scan.pdf", "table.pdf", "native.pdf", "scan.png", "scan.jpg"} {
 		if strings.Contains(string(result), `"filename": "`+name+`"`) {
 			return name
 		}
@@ -122,7 +128,7 @@ func TestLayoutEngineLeavesTextLayersUnflagged(t *testing.T) {
 
 func TestLayoutEngineReadsImages(t *testing.T) {
 	endpoint, _ := recordedDoclingServe(t, layoutImageResult, "document.png")
-	result := renderLayout(t, endpoint, mediatest.PNG(8, 8, color.White), "image", "image/png")
+	result := renderLayout(t, endpoint, layoutScanPNG, "image", "image/png")
 
 	require.Len(t, result.Evidence.Units, 1)
 	assert.Contains(t, result.Evidence.Units[0].Text, "Synthetic scanned memo")
@@ -153,4 +159,34 @@ func TestLayoutEngineReportsReadiness(t *testing.T) {
 	engine, err = NewLayoutEngine(LayoutProfile{Endpoint: unready.URL}, nil)
 	require.NoError(t, err)
 	require.Error(t, engine.Ready(t.Context()))
+}
+
+// TestLayoutQualifiesDocumentAndImageText is the fixture evidence behind the
+// layout provider's text qualification for PDF, PNG and JPEG.
+func TestLayoutQualifiesDocumentAndImageText(t *testing.T) {
+	descriptor, err := layout.Descriptor(LayoutEngineContract)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		catalog, family, mediaType, filename, want string
+		source, result                           []byte
+	}{
+		{"pdf", "pdf", "application/pdf", "document.pdf", "| Widget | Blue | 12 |", layoutTablePDF, layoutTableResult},
+		{"pdf", "pdf", "application/pdf", "document.pdf", "quarterly lantern inventory", layoutScanPDF, layoutScanResult},
+		{"png", "image", "image/png", "document.png", "quarterly lantern inventory", layoutScanPNG, layoutImageResult},
+		{"jpeg", "image", "image/jpeg", "document.jpg", "quarterly lantern inventory", layoutScanJPEG, layoutJPEGResult},
+	} {
+		t.Run(tc.catalog+"/"+tc.want, func(t *testing.T) {
+			endpoint, _ := recordedDoclingServe(t, tc.result, tc.filename)
+			result := renderLayout(t, endpoint, tc.source, tc.family, tc.mediaType)
+			require.NotEmpty(t, result.Evidence.Units)
+			assert.Contains(t, result.Evidence.Units[0].Text, tc.want)
+			assert.Equal(t, descriptor.Fingerprint, result.Receipt.DescriptorFingerprint)
+			_, found := canonical.LookupFormatQualification(canonical.FormatQualificationQuery{
+				CatalogID: tc.catalog, Capability: canonical.FormatCapabilityText,
+				Evidence: "TestLayoutQualifiesDocumentAndImageText", DescriptorFingerprint: descriptor.Fingerprint,
+				InputKind: canonical.FormatInputOriginalFile,
+			})
+			assert.True(t, found, "layout descriptor %s is absent from the qualification manifest", descriptor.Fingerprint)
+		})
+	}
 }
