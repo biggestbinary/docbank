@@ -13,7 +13,7 @@ import (
 func TestPolicyFingerprintIncludesExecutedStageArguments(t *testing.T) {
 	runner := &recordingRunner{identity: testRunnerIdentity, output: flatODF(FlatTextKind, "<text:p/>")}
 	policy := testPolicy(t, runner)
-	_, err := Convert(t.Context(), testSource(t, zipDocument(t, "docx"), docxMediaType), "docx", policy)
+	_, err := Convert(t.Context(), testSource(t, zipDocument(t, "docx")), "docx", policy)
 	require.NoError(t, err)
 	encoded, err := encodePolicyFingerprint(policy.renderer, policy.runnerID, policy.limits, warmupFixtureDigests())
 	require.NoError(t, err)

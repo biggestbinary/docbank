@@ -54,7 +54,7 @@ func TestConvertSafeDOCXAndReceiptSource(t *testing.T) {
 	runner := &recordingRunner{identity: testRunnerIdentity, output: normalized}
 	policy := testPolicy(t, runner)
 	original := zipDocument(t, "docx")
-	source := testSource(t, original, docxMediaType)
+	source := testSource(t, original)
 	result, err := Convert(t.Context(), source, "docx", policy)
 	require.NoError(t, err)
 	require.NotNil(t, result)
@@ -167,7 +167,7 @@ func TestConvertRejectsUnsafeNormalizedOutputBeforePDFStage(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			runner := &recordingRunner{identity: testRunnerIdentity, output: []byte(testCase.normalized)}
 			policy := testPolicy(t, runner)
-			_, err := Convert(t.Context(), testSource(t, zipDocument(t, "docx"), docxMediaType), "docx", policy)
+			_, err := Convert(t.Context(), testSource(t, zipDocument(t, "docx")), "docx", policy)
 			require.ErrorIs(t, err, ErrSourceRejected)
 			assert.Len(t, runner.calls, 1)
 		})
@@ -178,12 +178,12 @@ func TestConvertRejectsSourceIdentityAndExtensionBeforeRunner(t *testing.T) {
 	runner := &recordingRunner{identity: testRunnerIdentity, output: flatODF(FlatTextKind, "<text:p/>")}
 	policy := testPolicy(t, runner)
 	original := zipDocument(t, "docx")
-	bad := testSource(t, original, docxMediaType)
+	bad := testSource(t, original)
 	bad.SHA256 = strings.Repeat("0", sha256.Size*2)
 	_, err := Convert(t.Context(), bad, "docx", policy)
 	require.ErrorIs(t, err, ErrSourceRejected)
 	assert.Empty(t, runner.calls)
-	_, err = Convert(t.Context(), testSource(t, original, docxMediaType), "DOCX", policy)
+	_, err = Convert(t.Context(), testSource(t, original), "DOCX", policy)
 	require.ErrorIs(t, err, ErrSourceRejected)
 	assert.Empty(t, runner.calls)
 }
@@ -204,7 +204,7 @@ func TestConvertDistinguishesSourceAndOutputLimits(t *testing.T) {
 			}
 			runner := &recordingRunner{identity: testRunnerIdentity, output: flatODF(FlatTextKind, strings.Repeat("x", 2048))}
 			policy := testPolicyWithLimits(t, runner, limits)
-			_, err := Convert(t.Context(), testSource(t, zipDocument(t, "docx"), docxMediaType), "docx", policy)
+			_, err := Convert(t.Context(), testSource(t, zipDocument(t, "docx")), "docx", policy)
 			require.ErrorIs(t, err, want)
 			if errors.Is(want, ErrSourceTooLarge) {
 				require.NotErrorIs(t, err, ErrOutputTooLarge)
@@ -220,13 +220,13 @@ func TestConvertRejectsStageAttestationMismatch(t *testing.T) {
 	runner.err = nil
 	policy := testPolicy(t, runner)
 	original := zipDocument(t, "docx")
-	result, err := Convert(t.Context(), testSource(t, original, docxMediaType), "docx", policy)
+	result, err := Convert(t.Context(), testSource(t, original), "docx", policy)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 
 	badRunner := &mismatchedRunner{recordingRunner{identity: testRunnerIdentity, output: flatODF(FlatTextKind, "<text:p/>")}}
 	badPolicy := testPolicy(t, badRunner)
-	_, err = Convert(t.Context(), testSource(t, original, docxMediaType), "docx", badPolicy)
+	_, err = Convert(t.Context(), testSource(t, original), "docx", badPolicy)
 	require.ErrorContains(t, err, "attestation")
 }
 
@@ -252,7 +252,7 @@ func TestConvertPreservesStageFailureCause(t *testing.T) {
 			runner := &recordingRunner{identity: testRunnerIdentity,
 				output: flatODF(FlatTextKind, "<text:p/>"), err: cause, failStage: stage}
 			policy := testPolicy(t, runner)
-			result, err := Convert(t.Context(), testSource(t, zipDocument(t, "docx"), docxMediaType), "docx", policy)
+			result, err := Convert(t.Context(), testSource(t, zipDocument(t, "docx")), "docx", policy)
 			assert.Nil(t, result)
 			require.ErrorIs(t, err, cause)
 		})
@@ -287,7 +287,12 @@ func testPolicyWithLimits(t *testing.T, runner Runner, limits Limits) Policy {
 	return policy
 }
 
-func testSource(t *testing.T, content []byte, mediaType string) ocr.Source {
+func testSource(t *testing.T, content []byte) ocr.Source {
+	t.Helper()
+	return testSourceWithMediaType(t, content, docxMediaType)
+}
+
+func testSourceWithMediaType(t *testing.T, content []byte, mediaType string) ocr.Source {
 	t.Helper()
 	source, err := ocr.NewSource(io.NopCloser(bytes.NewReader(content)), mediaType,
 		int64(len(content)), digest(content))
@@ -397,7 +402,7 @@ func TestConvertReportsCancellationDuringPDFVerification(t *testing.T) {
 	defer cancel()
 	normalized := flatODF(FlatTextKind, "<text:p xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\">Hello</text:p>")
 	runner := &cancelAfterPDFRunner{identity: testRunnerIdentity, output: normalized, cancel: cancel}
-	source := testSource(t, zipDocument(t, "docx"), docxMediaType)
+	source := testSource(t, zipDocument(t, "docx"))
 
 	_, err := Convert(ctx, source, "docx", testPolicy(t, runner))
 
