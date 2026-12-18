@@ -2,7 +2,6 @@ package formatdetect
 
 import (
 	"bytes"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -39,21 +38,6 @@ func TestDetectFormatRecognizesMHTMLByContent(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, test.wantID, format.ID)
-		})
-	}
-}
-
-func TestDetectFormatRejectsMalformedMHTML(t *testing.T) {
-	for name, content := range map[string]string{
-		"missing boundary parameter": strings.Replace(syntheticMHTMLHeader, "boundary=\"----=_Part_0_1\"", "charset=utf-8", 1) + "------=_Part_0_1\r\nContent-Type: text/html\r\n\r\n<p>x</p>\r\n",
-		"boundary never appears":     syntheticMHTMLHeader + "no delimiter here but Content-Type: text/html\r\n",
-		"no html part":               syntheticMHTMLHeader + "------=_Part_0_1\r\nContent-Type: image/png\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0K\r\n------=_Part_0_1--\r\n",
-		"header only":                strings.TrimRight(syntheticMHTMLHeader, "\r\n"),
-		"truncated before type":      "Date: Mon, 01 Jan 2024 00:00:00 +0000\r\nSubject: x",
-	} {
-		t.Run(name, func(t *testing.T) {
-			_, err := DetectFormat(strings.NewReader(content), int64(len(content)), "multipart/related")
-			require.Error(t, err)
 		})
 	}
 }

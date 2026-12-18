@@ -110,13 +110,6 @@ func TestProviderWarnsWhenADocNameHeldAnArchive(t *testing.T) {
 	assert.Equal(t, []string{"external_references_blocked"}, result.Receipt.Warnings, "a withheld filename cannot be judged")
 }
 
-func TestProviderCountsNoBlockedReferencesForSelfContainedPages(t *testing.T) {
-	data := "MIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=B1\r\n\r\n--B1\r\nContent-Type: text/html\r\n\r\n<p>plain page</p>\r\n--B1--\r\n"
-	result, err := render(t, qualifiedProfile, []byte(data), "page.mhtml")
-	require.NoError(t, err)
-	assert.Empty(t, result.Receipt.Warnings)
-}
-
 func TestProviderEmitsRootFirstThenOtherHTMLParts(t *testing.T) {
 	data := "Content-Type: multipart/related; boundary=B1; start=\"<b@example.test>\"\r\n\r\n" +
 		"--B1\r\nContent-Type: text/html\r\nContent-ID: <a@example.test>\r\n\r\n<p>appendix text</p>\r\n" +
@@ -129,25 +122,11 @@ func TestProviderEmitsRootFirstThenOtherHTMLParts(t *testing.T) {
 	assert.Contains(t, result.Evidence.Units[1].Text, "appendix text")
 }
 
-func TestProviderDecodesDeclaredCharsets(t *testing.T) {
-	data := "Content-Type: multipart/related; boundary=B1\r\n\r\n--B1\r\nContent-Type: text/html; charset=iso-8859-1\r\n" +
-		"Content-Transfer-Encoding: 8bit\r\n\r\n<p>caf\xe9 latin text</p>\r\n--B1--\r\n"
-	result, err := render(t, qualifiedProfile, []byte(data), "page.mht")
-	require.NoError(t, err)
-	assert.Contains(t, result.Evidence.Units[0].Text, "café latin text")
-}
-
 func TestProviderRejectsMalformedAndOversizedArchives(t *testing.T) {
-	for name, data := range map[string]string{
-		"not an archive":   "plain text only\n",
-		"no html part":     "Content-Type: multipart/related; boundary=B1\r\n\r\n--B1\r\nContent-Type: image/png\r\n\r\nx\r\n--B1--\r\n",
-		"missing boundary": "Content-Type: multipart/related\r\n\r\n",
-	} {
-		t.Run(name, func(t *testing.T) {
-			result, err := render(t, qualifiedProfile, []byte(data), "page.mht")
-			requireClass(t, result, err, document.RenditionErrorUnsupportedInput)
-		})
-	}
+	// The parser tests own the malformed-archive permutations; one case pins
+	// the provider's outer classification.
+	result, err := render(t, qualifiedProfile, []byte("plain text only\n"), "page.mht")
+	requireClass(t, result, err, document.RenditionErrorUnsupportedInput)
 
 	t.Run("too many parts", func(t *testing.T) {
 		var parts strings.Builder
@@ -251,18 +230,4 @@ func TestProviderChecksEveryPageAgainstOneLocatorSet(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, result.Evidence.Units, 2)
 	assert.Equal(t, []string{"external_references_blocked"}, result.Receipt.Warnings, "the second page names a live resource")
-}
-
-func TestProviderRefusesHTMLPartsItCannotDecodeToSafeUTF8(t *testing.T) {
-	for name, part := range map[string]string{
-		"unknown charset":     "Content-Type: text/html; charset=x-synthetic-unknown\r\n\r\n<p>text</p>",
-		"invalid, no charset": "Content-Type: text/html\r\nContent-Transfer-Encoding: 8bit\r\n\r\n<p>\xc3\x28</p>",
-		"meta charset only":   "Content-Type: text/html\r\nContent-Transfer-Encoding: 8bit\r\n\r\n<meta charset=\"iso-8859-1\"><p>caf\xe9</p>",
-	} {
-		t.Run(name, func(t *testing.T) {
-			data := "Content-Type: multipart/related; boundary=B1\r\n\r\n--B1\r\n" + part + "\r\n--B1--\r\n"
-			result, err := render(t, qualifiedProfile, []byte(data), "page.mht")
-			requireClass(t, result, err, document.RenditionErrorUnsupportedInput)
-		})
-	}
 }

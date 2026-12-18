@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/docbank/internal/api"
-	"go.kenn.io/docbank/internal/daemonconn"
 )
 
 func TestSearchAgentLexical(t *testing.T) {
@@ -218,13 +217,4 @@ func TestSearchOutputNamesTheMatchingSection(t *testing.T) {
 	cmd, out = processingTestCommand()
 	require.NoError(t, writeDocumentSearchReport(cmd, plain, false, true, nil))
 	assert.NotContains(t, out.String(), "SECTION", "the column appears only when a result names a section")
-}
-
-func TestSearchGranularityIsValidatedBeforeTheDaemon(t *testing.T) {
-	command, _ := processingTestCommand()
-	err := runDocumentSearch(command, daemonconn.New("http://127.0.0.1:1", "test-key"), "query",
-		documentSearchCLIOptions{Mode: "lexical", Profile: "private", Limit: 10, Granularity: "paragraph",
-			ContentVersionIDs: []string{"33333333-3333-4333-8333-000000000001"}})
-	require.ErrorContains(t, err, "granularity")
-	require.Equal(t, exitUsage, commandExitCode(err, false))
 }

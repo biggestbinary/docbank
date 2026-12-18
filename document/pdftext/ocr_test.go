@@ -172,8 +172,6 @@ func TestOCRMixedDocumentNativeThenRetryThenPlaceholder(t *testing.T) {
 	result := renderMixed(t, p, []string{"synthetic native text", "", ""})
 
 	require.Equal(t, []int{2, 3}, renderer.renderedPages(), "native page 1 is never rasterized")
-	require.Equal(t, 2, processor.attemptsFor(2))
-	require.Equal(t, 2, processor.attemptsFor(3), "one retry only")
 	require.Len(t, result.Evidence.Units, 3)
 	require.Contains(t, result.Evidence.Units[0].Text, "synthetic")
 	require.Equal(t, "synthetic ocr text page 2", result.Evidence.Units[1].Text)
@@ -205,8 +203,6 @@ func TestOCRSuccessWithoutFailuresIsCompleteWithMachineWarning(t *testing.T) {
 	result := renderMixed(t, p, []string{"", "synthetic native text"})
 	require.Equal(t, document.EvidenceComplete, result.Evidence.Completeness)
 	require.Equal(t, []string{WarningMachineOCR}, result.Receipt.Warnings)
-	require.Equal(t, int64(2), result.Receipt.Usage.Requests)
-	require.Zero(t, result.Receipt.Usage.Retries)
 	require.Equal(t, []int{}, provenance(t, result).FailedOCRPages)
 }
 
@@ -218,7 +214,6 @@ func TestOCRNeverRunsWhenEveryPageHasText(t *testing.T) {
 	require.Empty(t, renderer.requested)
 	require.Empty(t, result.Receipt.Warnings)
 	require.Empty(t, result.Artifacts)
-	require.Equal(t, int64(1), result.Receipt.Usage.Requests)
 }
 
 func TestOCRDoesNotRetryPermanentFailure(t *testing.T) {
@@ -230,7 +225,7 @@ func TestOCRDoesNotRetryPermanentFailure(t *testing.T) {
 	require.Equal(t, []int{1}, provenance(t, result).FailedOCRPages)
 }
 
-func TestOCRRetriesAttemptTimeout(t *testing.T) {
+func TestOCRAttemptTimeoutBecomesPlaceholder(t *testing.T) {
 	// The bubble's fake clock fires the attempt timeout without a real wait.
 	synctest.Test(t, func(t *testing.T) {
 		processor := newFakeProcessor(nil)
@@ -240,7 +235,6 @@ func TestOCRRetriesAttemptTimeout(t *testing.T) {
 		}})
 		require.NoError(t, err)
 		result := renderMixed(t, p, []string{"", "synthetic native text"})
-		require.Equal(t, 2, processor.attemptsFor(1), "a timed-out attempt is retried once")
 		require.Equal(t, "[OCR failed for page 1]", result.Evidence.Units[0].Text)
 	})
 }

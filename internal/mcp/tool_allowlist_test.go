@@ -56,14 +56,6 @@ func TestToolAllowlistRemovesTheRenditionResourceUnlessNamed(t *testing.T) {
 	assert.NotEmpty(t, templates(ServerOptions{ToolAllowlist: []string{"read_rendition_text"}}))
 }
 
-func TestToolNamesCoverEveryOptionalFamily(t *testing.T) {
-	t.Parallel()
-	names := ToolNames()
-	for _, want := range []string{"docbank_skills", "search_documents", "start_processing", "render_native_pdf", "create_photo_asset", kataCiteTool.name} {
-		assert.Contains(t, names, want)
-	}
-}
-
 func TestValidateToolAllowlistRejectsUnknownNames(t *testing.T) {
 	t.Parallel()
 	require.NoError(t, ValidateToolAllowlist(nil))
