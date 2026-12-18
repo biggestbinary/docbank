@@ -41,7 +41,7 @@ func TestLibreOfficeConvertsEveryOfficeFormat(t *testing.T) {
 	for _, test := range officeCases {
 		t.Run(test.id, func(t *testing.T) {
 			content := officeFixture(t, "synthetic."+test.id)
-			result, err := Convert(t.Context(), testSource(t, content, test.mediaType), test.id, policy)
+			result, err := Convert(t.Context(), testSourceWithMediaType(t, content, test.mediaType), test.id, policy)
 			require.NoError(t, err)
 			receipt := result.Receipt()
 			assert.Equal(t, test.id, receipt.SourceFormat)
@@ -60,7 +60,7 @@ func TestLibreOfficeStripsDOCMMacroPayload(t *testing.T) {
 	policy.runner = runner
 	content := officeFixture(t, "synthetic.docm")
 	require.Contains(t, string(content), "word/vbaProject.bin", "fixture must carry the macro part")
-	result, err := Convert(t.Context(), testSource(t, content, "application/vnd.ms-word.document.macroenabled.12"), "docm", policy)
+	result, err := Convert(t.Context(), testSourceWithMediaType(t, content, "application/vnd.ms-word.document.macroenabled.12"), "docm", policy)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Equal(t, 2, runner.count())
@@ -78,7 +78,7 @@ func TestLibreOfficeBlocksExternalReferenceFromLegacyFormats(t *testing.T) {
 	runner := &countingRunner{inner: policy.runner}
 	policy.runner = runner
 	rtf := []byte(`{\rtf1\ansi{\field{\*\fldinst HYPERLINK "http://127.0.0.1:9/never"}{\fldrslt docbank synthetic link cedar 7319}}}`)
-	result, err := Convert(t.Context(), testSource(t, rtf, "application/rtf"), "rtf", policy)
+	result, err := Convert(t.Context(), testSourceWithMediaType(t, rtf, "application/rtf"), "rtf", policy)
 	if err != nil {
 		assert.Nil(t, result)
 		return
