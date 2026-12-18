@@ -571,6 +571,7 @@ type Config struct {
 	PageRuntime        *pagerender.Profile                `toml:"page_runtime"`
 	EmailPDF           *EmailPDFConfig                    `toml:"email_pdf"`
 	OfficePDF          *OfficePDFConfig                   `toml:"office_pdf"`
+	LocalLayout        *LocalLayoutConfig                 `toml:"local_layout"`
 	Server             ServerConfig                       `toml:"server"`
 	Web                WebConfig                          `toml:"web"`
 	MCP                MCPConfig                          `toml:"mcp"`
@@ -937,6 +938,11 @@ func (c Config) Validate() error {
 			return fmt.Errorf("[office_pdf]: %w", err)
 		}
 	}
+	if c.LocalLayout != nil {
+		if err := c.LocalLayout.Validate(); err != nil {
+			return fmt.Errorf("[local_layout]: %w", err)
+		}
+	}
 	if c.Backup.ZstdLevel != 0 && (c.Backup.ZstdLevel < 1 || c.Backup.ZstdLevel > 19) {
 		return fmt.Errorf("[backup] zstd_level %d: want 0 or 1-19", c.Backup.ZstdLevel)
 	}
@@ -1186,8 +1192,8 @@ func validateProcessingProfiles(c Config) error {
 		}
 	}
 	for name, profile := range c.ProcessingProfiles {
-		if name == LocalFacesProfile {
-			return fmt.Errorf("profile %q is reserved", LocalFacesProfile)
+		if name == LocalFacesProfile || name == LocalLayoutProfile {
+			return fmt.Errorf("profile %q is reserved", name)
 		}
 		prefix := fmt.Sprintf("[processing_profiles.%s]", name)
 		if err := validateProfileName(name, prefix); err != nil {
@@ -1974,7 +1980,7 @@ func (c Config) validateSuppliedMediaEmbeddingProfile() error {
 		return fmt.Errorf("supplied_media_embedding_profile %q must not have surrounding whitespace", name)
 	}
 	switch name {
-	case "supplied-transcript", "supplied-captions", "pdf-text", LocalFacesProfile:
+	case "supplied-transcript", "supplied-captions", "pdf-text", LocalFacesProfile, LocalLayoutProfile:
 		return fmt.Errorf("supplied_media_embedding_profile %q cannot reference a built-in profile", name)
 	case LocalTextProfile:
 		if _, ok := c.ProcessingProfiles[LocalTextProfile]; !ok {
@@ -1997,6 +2003,10 @@ func (c Config) validateSuppliedMediaEmbeddingProfile() error {
 }
 
 func (c Config) validateWatchProfile(watch, name string) error {
+	if name == LocalLayoutProfile && c.LocalLayout != nil {
+		// The daemon builds this original-document rendition from [local_layout].
+		return nil
+	}
 	profile, err := c.ProcessingProfile(name)
 	if err != nil {
 		return fmt.Errorf("watch %q profile: %w", watch, err)

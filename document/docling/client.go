@@ -372,6 +372,8 @@ type doclingResult struct {
 	filename string
 	status   string
 	errors   []jsontext.Value
+	// confidence is Docling's optional per-page quality report.
+	confidence jsontext.Value
 }
 
 func (client *Client) submit(run *rendering, fields [][2]string) (taskResponse, error) {
@@ -582,9 +584,10 @@ func (client *Client) result(run *rendering, taskID string) (doclingResult, erro
 
 func parseResult(body []byte) (doclingResult, error) {
 	var wire struct {
-		Status   string           `json:"status"`
-		Document jsontext.Value   `json:"document"`
-		Errors   []jsontext.Value `json:"errors"`
+		Status     string           `json:"status"`
+		Document   jsontext.Value   `json:"document"`
+		Errors     []jsontext.Value `json:"errors"`
+		Confidence jsontext.Value   `json:"confidence"`
 	}
 	if err := json.Unmarshal(body, &wire); err != nil {
 		return doclingResult{}, provider.Malformed("Docling result JSON is invalid", err)
@@ -615,7 +618,8 @@ func parseResult(body []byte) (doclingResult, error) {
 	}
 	return doclingResult{markdown: []byte(documentWire.Markdown),
 		document: append([]byte(nil), documentWire.JSONContent...), filename: documentWire.Filename,
-		status: wire.Status, errors: append([]jsontext.Value(nil), wire.Errors...)}, nil
+		status: wire.Status, errors: append([]jsontext.Value(nil), wire.Errors...),
+		confidence: append(jsontext.Value(nil), wire.Confidence...)}, nil
 }
 
 func parseTask(body []byte) (taskResponse, error) {

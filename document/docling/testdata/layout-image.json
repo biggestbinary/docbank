@@ -1,0 +1,117 @@
+{
+ "confidence": {
+  "layout_score": 0.9293506741523743,
+  "low_grade": "excellent",
+  "low_score": 0.9322167654447555,
+  "mean_grade": "excellent",
+  "mean_score": 0.9580115870761872,
+  "ocr_score": 0.9866725000000001,
+  "pages": {
+   "1": {
+    "layout_score": 0.9293506741523743,
+    "low_grade": "excellent",
+    "low_score": 0.9322167654447555,
+    "mean_grade": "excellent",
+    "mean_score": 0.9580115870761872,
+    "ocr_score": 0.9866725000000001,
+    "pages": {},
+    "parse_score": null,
+    "table_score": null
+   }
+  },
+  "parse_score": null,
+  "table_score": null
+ },
+ "document": {
+  "doclang_content": null,
+  "doctags_content": null,
+  "filename": "scan.png",
+  "html_content": null,
+  "json_content": {
+   "body": {
+    "children": [
+     {
+      "$ref": "#/texts/0"
+     }
+    ],
+    "content_layer": "body",
+    "label": "unspecified",
+    "meta": null,
+    "name": "_root_",
+    "parent": null,
+    "self_ref": "#/body"
+   },
+   "form_items": [],
+   "furniture": {
+    "children": [],
+    "content_layer": "furniture",
+    "label": "unspecified",
+    "meta": null,
+    "name": "_root_",
+    "parent": null,
+    "self_ref": "#/furniture"
+   },
+   "groups": [],
+   "key_value_items": [],
+   "name": "scan",
+   "origin": {
+    "binary_hash": 7930258666724267368,
+    "filename": "scan.png",
+    "mimetype": "application/pdf",
+    "uri": null
+   },
+   "pages": {
+    "1": {
+     "image": null,
+     "page_no": 1,
+     "size": {
+      "height": 2200.0,
+      "width": 1700.0
+     }
+    }
+   },
+   "pictures": [],
+   "schema_name": "DoclingDocument",
+   "tables": [],
+   "texts": [
+    {
+     "children": [],
+     "content_layer": "body",
+     "formatting": null,
+     "hyperlink": null,
+     "label": "text",
+     "meta": null,
+     "orig": "Synthetic scanned memo The quarterly lantern inventory Tuesday. was reconciled on",
+     "parent": {
+      "$ref": "#/body"
+     },
+     "prov": [
+      {
+       "bbox": {
+        "b": 1795.6666666666665,
+        "coord_origin": "BOTTOMLEFT",
+        "l": 147.33333333333334,
+        "r": 779.6666666666666,
+        "t": 1993.3333333333333
+       },
+       "charspan": [
+        0,
+        81
+       ],
+       "page_no": 1
+      }
+     ],
+     "self_ref": "#/texts/0",
+     "text": "Synthetic scanned memo The quarterly lantern inventory Tuesday. was reconciled on"
+    }
+   ],
+   "version": "1.13.0"
+  },
+  "md_content": null,
+  "text_content": null
+ },
+ "errors": [],
+ "processing_time": 1.0,
+ "status": "success",
+ "timings": {}
+}

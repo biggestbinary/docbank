@@ -386,6 +386,13 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 		}
 	}
 
+	if cfg.LocalLayout != nil {
+		layoutProfile, err := localLayoutProfile(sigCtx, cfg.LocalLayout, logger)
+		if err != nil {
+			return nil, fmt.Errorf("configure local layout: %w", err)
+		}
+		processingProfiles[config.LocalLayoutProfile] = layoutProfile
+	}
 	for _, watch := range cfg.Watches {
 		for _, name := range watchProfileNames([]config.WatchConfig{watch}) {
 			if _, ok := processingProfiles[name]; !ok {
@@ -577,6 +584,11 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 	pdfText := &processing.PDFTextRunner{Service: processingService}
 	if err := pdfText.Initialize(sigCtx); err != nil {
 		return nil, fmt.Errorf("initializing automatic PDF text: %w", err)
+	}
+	if cfg.LocalLayout != nil {
+		if err := processingService.InitializeLocalConsent(sigCtx, config.LocalLayoutProfile); err != nil {
+			return nil, fmt.Errorf("initializing local layout consent: %w", err)
+		}
 	}
 
 	faces := &processing.FaceSetup{Service: processingService,

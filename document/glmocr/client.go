@@ -11,9 +11,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"net/netip"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -103,28 +101,11 @@ func newTransport(endpointURL string, config ClientConfig) (transport, error) {
 	httpClient := config.HTTPClient
 	enforcedLoopback := httpClient == nil
 	if httpClient == nil {
-		endpoint, err := url.Parse(endpointURL)
+		loopback, err := providerhttp.NewLoopbackClient(endpointURL, config.Timeout)
 		if err != nil {
-			return transport{}, fmt.Errorf("parse GLM-OCR endpoint for egress: %w", err)
+			return transport{}, fmt.Errorf("GLM-OCR egress: %w", err)
 		}
-		port, err := strconv.ParseUint(endpoint.Port(), 10, 16)
-		if err != nil || port == 0 {
-			return transport{}, errors.New("GLM-OCR endpoint has an invalid egress port")
-		}
-		egress, err := providerhttp.NewTransport(providerhttp.EgressPolicy{
-			Scheme: endpoint.Scheme, Host: endpoint.Hostname(), Port: uint16(port),
-			AllowedCIDRs: []netip.Prefix{
-				netip.MustParsePrefix("127.0.0.0/8"),
-				netip.MustParsePrefix("::1/128"),
-			},
-			ProxyMode: providerhttp.ProxyDisabled,
-		}, nil)
-		if err != nil {
-			return transport{}, fmt.Errorf("create GLM-OCR egress transport: %w", err)
-		}
-		httpClient = &http.Client{
-			Timeout: config.Timeout, Transport: egress, CheckRedirect: providerhttp.RefuseRedirects,
-		}
+		httpClient = loopback
 	} else {
 		httpClient = providerhttp.IsolateClient(httpClient)
 		if httpClient.Timeout <= 0 || httpClient.Timeout > config.Timeout {
