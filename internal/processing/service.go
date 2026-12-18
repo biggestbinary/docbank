@@ -46,7 +46,10 @@ import (
 )
 
 const (
-	MaxSourceFenceIDs  = store.MaxSearchSourceFenceIDs
+	// MaxSourceFenceIDs bounds a resolved fence, a coverage request and a
+	// similarity request. MaxSearchFenceIDs bounds a search request.
+	MaxSourceFenceIDs  = store.MaxResolvedSourceFenceIDs
+	MaxSearchFenceIDs  = store.MaxSearchSourceFenceIDs
 	MaxRenditionBytes  = int64(64 << 20)
 	DefaultSearchLimit = 20
 	MaxSearchLimit     = 100
@@ -1824,7 +1827,7 @@ func (service *Service) renditionFromView(ctx context.Context, node store.Node, 
 }
 
 func (service *Service) Coverage(ctx context.Context, profileName string, fence SourceFence) (Coverage, error) {
-	profile, ids, err := service.profileFence(profileName, fence)
+	profile, ids, err := service.profileFence(profileName, fence, MaxSourceFenceIDs)
 	if err != nil {
 		return Coverage{}, err
 	}
@@ -1925,7 +1928,7 @@ func (service *Service) Search(ctx context.Context, request SearchRequest) (retr
 		}
 		searchScope, err = service.catalog.NormalizeProcessingSearchFilters(ctx, *request.AllLive)
 	} else {
-		profile, ids, err = service.profileFence(request.Profile, request.Fence)
+		profile, ids, err = service.profileFence(request.Profile, request.Fence, MaxSearchFenceIDs)
 		searchScope.ContentVersionIDs = ids
 	}
 	if err != nil {
@@ -2615,7 +2618,7 @@ func selectSelectedMediaSearchBinding(profile document.ProcessingProfileV1,
 	return document.EmbeddingBindingV1{}, fmt.Errorf("embedding binding %q: %w", name, store.ErrNotFound)
 }
 
-func (service *Service) profileFence(name string, fence SourceFence) (configuredProfile, []string, error) {
+func (service *Service) profileFence(name string, fence SourceFence, limit int) (configuredProfile, []string, error) {
 	profile, ok := service.profiles[name]
 	if !ok || profile.hasFaces() {
 		return configuredProfile{}, nil, ErrProfileNotConfigured
@@ -2623,7 +2626,7 @@ func (service *Service) profileFence(name string, fence SourceFence) (configured
 	if fence.VaultUID != service.catalog.VaultID() {
 		return configuredProfile{}, nil, ErrForeignVault
 	}
-	ids, err := normalizeFenceIDs(fence.ContentVersionIDs)
+	ids, err := normalizeFenceIDs(fence.ContentVersionIDs, limit)
 	return profile, ids, err
 }
 
@@ -3189,9 +3192,10 @@ func retainedRenditionClasses(profile document.ProcessingProfileV1) []string {
 	return sortedUnique(classes)
 }
 
-func normalizeFenceIDs(ids []string) ([]string, error) {
-	if len(ids) < 1 || len(ids) > MaxSourceFenceIDs {
-		return nil, fmt.Errorf("source fence must contain between 1 and %d content versions", MaxSourceFenceIDs)
+func normalizeFenceIDs(ids []string, limit int) ([]string, error) {
+	if len(ids) < 1 || len(ids) > limit {
+		return nil, fmt.Errorf("%w: source fence must contain between 1 and %d content versions",
+			store.ErrInvalidProcessingSourceFence, limit)
 	}
 	result := slices.Clone(ids)
 	sort.Strings(result)

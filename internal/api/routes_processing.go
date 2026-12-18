@@ -904,7 +904,7 @@ func fromProcessingError(err error) error {
 	}
 	if scopeError, ok := errors.AsType[*store.ProcessingSourceFenceScopeError](err); ok {
 		result := NewError(http.StatusUnprocessableEntity, "scope_too_large",
-			detailPrefix+"source scope exceeds 4096 current live content versions; narrow the source scope")
+			detailPrefix+fmt.Sprintf("source scope exceeds %d content versions; narrow the source scope", scopeError.Limit))
 		result.ObservedScopeCount = scopeError.ObservedScopeCount
 		return result
 	}

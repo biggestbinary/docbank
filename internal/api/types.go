@@ -229,7 +229,16 @@ type ProcessingJobEvent struct {
 	Terminal bool              `json:"terminal,omitzero"`
 }
 
+// DocumentSourceFence names the exact content versions a search may read. Search
+// accepts up to 65,536. Coverage, similarity and resolved fences accept up to 4,096.
 type DocumentSourceFence struct {
+	VaultUID          string   `json:"vault_uid" format:"uuid"`
+	ContentVersionIDs []string `json:"content_version_ids" minItems:"1" maxItems:"65536" uniqueItems:"true"`
+}
+
+// DocumentSimilarFence is the source fence of a similarity request. It keeps the
+// 4,096-version bound because similarity scores every pair in the fence.
+type DocumentSimilarFence struct {
 	VaultUID          string   `json:"vault_uid" format:"uuid"`
 	ContentVersionIDs []string `json:"content_version_ids" minItems:"1" maxItems:"4096" uniqueItems:"true"`
 }
@@ -292,10 +301,10 @@ type DocumentSearchRequest struct {
 }
 
 type DocumentSimilarRequest struct {
-	Selector  ProcessingSelector  `json:"selector"`
-	BindingID string              `json:"binding_id,omitzero" maxLength:"128"`
-	Limit     int                 `json:"limit,omitzero" minimum:"1" maximum:"100"`
-	Fence     DocumentSourceFence `json:"fence"`
+	Selector  ProcessingSelector   `json:"selector"`
+	BindingID string               `json:"binding_id,omitzero" maxLength:"128"`
+	Limit     int                  `json:"limit,omitzero" minimum:"1" maximum:"100"`
+	Fence     DocumentSimilarFence `json:"fence"`
 }
 
 type DocumentSimilarSource struct {

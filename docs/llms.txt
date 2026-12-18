@@ -33,6 +33,7 @@ Every public page is also published as raw Markdown at the route listed below.
 - [Document processing](https://docbank.ai/docs/usage/document-processing.md): Preview, consent to, and run document processing. The original version is never changed.
 - [Cite documents in Kata](https://docbank.ai/docs/usage/kata-evidence.md): Quote verified document passages into Kata issues and reopen their evidence with current source status.
 - [Read retained versions](https://docbank.ai/docs/usage/retained-version-fences.md): Read, search and cite an earlier content version of a live file through an explicit source fence.
+- [Search a large fence](https://docbank.ai/docs/usage/large-search-fences.md): Search up to 65,536 exact content versions in one request, and know which operations keep the smaller 4,096-version bound.
 - [Automatic and processing search](https://docbank.ai/docs/usage/search.md): Choose automatic retrieval or an explicit profile and source-version set.
 - [Web application](https://docbank.ai/docs/usage/web.md): Find, read, organize, and export documents in the local, authenticated web app.
 - [Hosted vault providers](https://docbank.ai/docs/usage/providers.md): Connect Docbank to a service that hosts vaults for you, and see which vaults you can open.

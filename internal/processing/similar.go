@@ -19,7 +19,7 @@ type SimilarRequest struct {
 }
 
 func (service *Service) FindSimilar(ctx context.Context, request SimilarRequest) (retrieval.SimilarReport, error) {
-	profile, ids, err := service.profileFence(request.Selector.Profile, request.Fence)
+	profile, ids, err := service.profileFence(request.Selector.Profile, request.Fence, MaxSourceFenceIDs)
 	if err != nil {
 		return retrieval.SimilarReport{}, err
 	}

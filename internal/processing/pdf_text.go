@@ -150,7 +150,7 @@ func (service *Service) PDFSourcePagesWithoutText(ctx context.Context, versionID
 
 // PDFPageGaps reads bounded page omissions for the exact source fence.
 func (service *Service) PDFPageGaps(ctx context.Context, fence SourceFence) ([]PageTextGap, string, bool, error) {
-	profile, ids, err := service.profileFence(PDFTextProfileName, fence)
+	profile, ids, err := service.profileFence(PDFTextProfileName, fence, MaxSourceFenceIDs)
 	if err != nil {
 		return nil, "", false, err
 	}

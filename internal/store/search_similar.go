@@ -70,6 +70,9 @@ func (source *similarSourceCapture) load(ctx context.Context, s *Store, tx metad
 func (s *Store) AcquireSimilarSearchAuthority(ctx context.Context, profile, binding, owner string,
 	at time.Time, duration time.Duration, opts SearchOptions, source SimilarSource,
 ) (SimilarSearchAuthority, error) {
+	if err := s.boundResolvedSourceFence(opts.ContentVersionIDs); err != nil {
+		return SimilarSearchAuthority{}, err
+	}
 	opts, err := s.NormalizeSearchOptions(ctx, opts)
 	if err != nil {
 		return SimilarSearchAuthority{}, err
@@ -126,6 +129,9 @@ func (s *Store) ResolveSimilarCandidates(ctx context.Context, profile, binding s
 	}
 	if limit < 1 || limit > document.MaxRetrievalCandidateLimit {
 		return SimilarSearchResolution{}, errors.New("invalid similar search limit")
+	}
+	if err := s.boundResolvedSourceFence(opts.ContentVersionIDs); err != nil {
+		return SimilarSearchResolution{}, err
 	}
 	opts, err := s.NormalizeSearchOptions(ctx, opts)
 	if err != nil {

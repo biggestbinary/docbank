@@ -13,8 +13,10 @@ import (
 
 const (
 	// MaxDocumentSourceFenceIDs bounds the stable content-version authority a
-	// consumer may supply to one search or coverage request.
+	// consumer may supply to one coverage request.
 	MaxDocumentSourceFenceIDs = internalprocessing.MaxSourceFenceIDs
+	// MaxDocumentSearchFenceIDs bounds the content versions one search may name.
+	MaxDocumentSearchFenceIDs = internalprocessing.MaxSearchFenceIDs
 	// DefaultDocumentSearchLimit is used when DocumentSearchRequest.Limit is zero.
 	DefaultDocumentSearchLimit = internalprocessing.DefaultSearchLimit
 	// MaxDocumentSearchLimit bounds one public document-search response.
