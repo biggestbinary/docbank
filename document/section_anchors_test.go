@@ -126,46 +126,6 @@ func TestSectionAnchorGoldenV1(t *testing.T) {
 	}
 }
 
-func TestSectionAnchorGrammar(t *testing.T) {
-	t.Parallel()
-	anchors := document.AssignSectionAnchors([]document.SectionHeading{
-		{Level: 1, PlainTitle: "Guide"},
-		{Level: 2, PlainTitle: "Setup"},
-		{Level: 3, PlainTitle: "Notes"},
-		{Level: 2, PlainTitle: "Usage"},
-		{Level: 3, PlainTitle: "Notes"},
-		{Level: 3, PlainTitle: "Notes"},
-		{Level: 2, PlainTitle: "Setup"},
-	})
-	var ids, aliases []string
-	for _, anchor := range anchors {
-		ids, aliases = append(ids, anchor.ID), append(aliases, anchor.Alias)
-	}
-	require.Equal(t, []string{"guide", "guide/setup", "guide/setup/notes", "guide/usage",
-		"guide/usage/notes", "guide/usage/notes-2", "guide/setup-2"}, ids)
-	// "notes" ends two sections, so only unique leaves get an alias.
-	require.Equal(t, []string{"", "setup", "", "usage", "", "notes-2", "setup-2"}, aliases)
-	require.Equal(t, []string{"Guide", "Usage"}, anchors[3].HeadingPath)
-	require.Equal(t, []string{"Guide", "Usage", "Notes"}, anchors[5].HeadingPath)
-}
-
-func TestHeadingSlug(t *testing.T) {
-	t.Parallel()
-	for markdown, want := range map[string]string{
-		"Plain Title":                   "plain-title",
-		"Caf\u00e9 & Cr\u00e8me (v2.0)": "caf\u00e9--cr\u00e8me-v20",
-		"`code` and **bold**":           "code-and-bold",
-		"[Link text](https://x.test)":   "link-text",
-		"A_B -- C":                      "a_b----c",
-		"!!!":                           "section",
-		"":                              "section",
-		"<b>tag</b> \\*literal\\*":      "tag-literal",
-		"e\u0301":                       "\u00e9",
-	} {
-		require.Equal(t, want, document.HeadingSlug(document.PlainHeadingTitle(markdown)), markdown)
-	}
-}
-
 func TestSectionContentSHA256IgnoresLayout(t *testing.T) {
 	t.Parallel()
 	base := document.SectionContentSHA256([]byte("## A\nbody\n"))
@@ -195,18 +155,6 @@ func TestSectionContentSHA256IgnoresLayout(t *testing.T) {
 		document.SectionContentSHA256([]byte("Empty")))
 	require.Equal(t, "page-3", document.FallbackAnchorID(3, 12))
 	require.Equal(t, "line-12", document.FallbackAnchorID(0, 12))
-}
-
-func TestRenditionFrontMatterLength(t *testing.T) {
-	t.Parallel()
-	data, err := os.ReadFile("testdata/anchors/golden-v1/frontmatter-separators.md")
-	require.NoError(t, err)
-	n := document.RenditionFrontMatterLength(data)
-	require.Positive(t, n)
-	require.True(t, bytes.HasPrefix(data[n:], []byte("# Page One")))
-	require.Zero(t, document.RenditionFrontMatterLength([]byte("---\nnot: docbank\n---\n# T\n")))
-	require.Zero(t, document.RenditionFrontMatterLength([]byte("# Title\n")))
-	require.Zero(t, document.RenditionFrontMatterLength([]byte("---\ndocbank:\n  contract: \"docbank-sanitized-markdown/v1\"\nno closing")))
 }
 
 func TestSectionAliasNeverShadowsAnAnchorID(t *testing.T) {

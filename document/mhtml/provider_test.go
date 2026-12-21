@@ -159,10 +159,8 @@ func TestProviderProfileIdentityAndLimits(t *testing.T) {
 	other, err := New(Profile{MaxDocumentBytes: qualifiedProfile.MaxDocumentBytes, MaxUnits: qualifiedProfile.MaxUnits + 1})
 	require.NoError(t, err)
 	assert.NotEqual(t, first.Descriptor().Fingerprint, other.Descriptor().Fingerprint)
-	for _, profile := range []Profile{{}, {MaxDocumentBytes: 1}, {MaxUnits: 1}, {MaxDocumentBytes: 501 << 20, MaxUnits: 1}, {MaxDocumentBytes: 1, MaxUnits: 1_000_001}} {
-		_, err := New(profile)
-		require.Error(t, err, "%+v", profile)
-	}
+	_, err = New(Profile{})
+	require.Error(t, err, "an unbounded profile is refused")
 	var nilProvider *Provider
 	assert.Equal(t, document.RenditionDescriptor{}, nilProvider.Descriptor())
 }

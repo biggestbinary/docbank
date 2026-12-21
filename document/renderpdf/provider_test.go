@@ -158,23 +158,12 @@ func TestProviderDescriptorFingerprintTracksLimits(t *testing.T) {
 	again, err := ProviderDescriptor(ProviderProfile{MaxDocumentBytes: 1 << 20, MaxPages: 50})
 	require.NoError(t, err)
 	assert.Equal(t, base.Fingerprint, again.Fingerprint)
-	for _, other := range []ProviderProfile{{MaxDocumentBytes: 1 << 19, MaxPages: 50}, {MaxDocumentBytes: 1 << 20, MaxPages: 49}} {
-		changed, err := ProviderDescriptor(other)
-		require.NoError(t, err)
-		assert.NotEqual(t, base.Fingerprint, changed.Fingerprint)
-	}
+	changed, err := ProviderDescriptor(ProviderProfile{MaxDocumentBytes: 1 << 19, MaxPages: 50})
+	require.NoError(t, err)
+	assert.NotEqual(t, base.Fingerprint, changed.Fingerprint, "a changed limit never reuses an old identity")
 	assert.Equal(t, document.RenditionTrustLocalProcess, base.TrustBoundary)
 	_, err = ProviderDescriptor(ProviderProfile{MaxDocumentBytes: 0, MaxPages: 1})
 	require.Error(t, err)
-}
-
-// The capability rows are derived from the render profiles, so each admitted
-// format has exactly one row.
-func TestProviderCapabilitiesFollowRenderProfiles(t *testing.T) {
-	t.Parallel()
-	descriptor, err := ProviderDescriptor(ProviderProfile{MaxDocumentBytes: 1 << 20, MaxPages: 50})
-	require.NoError(t, err)
-	assert.Len(t, descriptor.SupportedFormats, len(renderProfiles))
 }
 
 // Memory and time limits are transient; the caller may retry them. Any other

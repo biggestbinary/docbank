@@ -144,15 +144,12 @@ func placeholder(page int) string {
 	return "[OCR failed for page " + strconv.Itoa(page) + "]"
 }
 
-// pageSource derives a stable page-source identity from the document digest;
-// the provider sees only bytes, so the version is synthetic and never stored.
+// pageSource names the bytes being rendered. The provider sees only bytes, not
+// the retained version, so VersionID is a random per-call label (the page
+// renderer requires a UUID) that is never stored or compared across calls.
 func pageSource(data []byte) document.PageSource {
 	digest := sha256.Sum256(data)
-	var id uuid.UUID
-	copy(id[:], digest[:16])
-	id[6] = id[6]&0x0f | 0x40
-	id[8] = id[8]&0x3f | 0x80
-	return document.PageSource{VersionID: id.String(), SHA256: hex.EncodeToString(digest[:]), Size: int64(len(data))}
+	return document.PageSource{VersionID: uuid.NewString(), SHA256: hex.EncodeToString(digest[:]), Size: int64(len(data))}
 }
 
 // recognize fills entries for the one-based missing pages, which lack native

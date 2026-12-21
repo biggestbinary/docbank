@@ -36,7 +36,7 @@ report the same version string.
 ## Runtime record and trust boundary
 
 Docbank is a single-user local service. `$DOCBANK_HOME` is private to the
-current user (0700 on Unix, a restricted DACL on Windows), and every process
+current user (mode 0700), and every process
 runs with that user's privileges. The real integrity threats
 are crashes, stale process state, PID reuse, accidental damage, and serving an
 object whose identity is false—not an adversary already able to rewrite the
@@ -49,8 +49,7 @@ archive state.
 
 Because the record carries bearer credentials, `daemonconn.WriteRecord` writes
 it owner-only: the vault root is ensured as a `0700` directory owned by the
-current user, and the file is created private (`0600` on Linux and macOS, a
-protected current-user DACL on Windows) before it is published. Kit's own
+current user, and the file is created private (`0600`) before it is published. Kit's own
 `RuntimeStore.Write` publishes `0644` (`daemon/runtime.go`), so docbank does
 not call it for the daemon record; it keeps the same path and JSON shape, and
 readers (`Read`, `List`, discovery) are unchanged. The managed embeddings

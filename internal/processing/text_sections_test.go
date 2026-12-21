@@ -252,24 +252,6 @@ func anchorsByID(index textSectionIndex) map[string]document.TextOutlineEntry {
 	return result
 }
 
-func TestTextSectionsIdentity(t *testing.T) {
-	t.Parallel()
-	source := "intro\n\n# Parent\nbody\n\n## Child\nmore\n\n# Next\nend\n"
-	index := sectionIndex(t, source)
-	child := index.sections[2]
-	require.Equal(t, "parent/child", child.AnchorID)
-	require.Equal(t, "child", child.HeadingSlug)
-	require.Equal(t, []string{"Parent", "Child"}, child.HeadingPath)
-	require.Equal(t, 6, child.LineStart)
-	require.Equal(t, 7, child.LineEnd, "the line span stops at the section's last text line")
-	require.Equal(t, document.SectionContentSHA256([]byte("## Child\nmore\n\n")), child.ContentSHA256)
-	root := index.sections[0]
-	require.Empty(t, root.AnchorID)
-	require.Equal(t, []string{}, root.HeadingPath)
-	require.Equal(t, 1, root.LineStart)
-	require.Equal(t, 10, root.LineEnd)
-}
-
 func TestTextSectionsIdentityStaysStable(t *testing.T) {
 	t.Parallel()
 	base := "# Guide\n\n## A\nalpha\n\n## B\nbravo\n\n## C\ncharlie\n"

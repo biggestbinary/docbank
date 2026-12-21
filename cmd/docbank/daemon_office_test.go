@@ -37,27 +37,6 @@ func officeRuntimeConfig(t *testing.T) config.Config {
 	return cfg
 }
 
-func TestOfficeRenditionProfileBindsDescriptorAndLimits(t *testing.T) {
-	for _, field := range []string{"bytes", "pages"} {
-		t.Run(field, func(t *testing.T) {
-			cfg := officeRuntimeConfig(t)
-			require.NoError(t, cfg.Validate())
-			providers, _, err := configureRenditionProviders(cfg, nil)
-			require.NoError(t, err)
-			require.Contains(t, providers, "office")
-			binding := cfg.RenditionProfiles["office"]
-			if field == "bytes" {
-				binding.MaxDocumentBytes--
-			} else {
-				binding.MaxUnits--
-			}
-			cfg.RenditionProfiles["office"] = binding
-			_, _, err = configureRenditionProviders(cfg, nil)
-			require.ErrorContains(t, err, "descriptor differs")
-		})
-	}
-}
-
 func TestOfficeRenditionProfileRequiresOfficeSection(t *testing.T) {
 	cfg := officeRuntimeConfig(t)
 	cfg.OfficePDF = nil

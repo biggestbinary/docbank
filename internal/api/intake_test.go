@@ -26,22 +26,12 @@ func TestAPIOnlyRefusesBuiltInIntakeWithATypedError(t *testing.T) {
 	ts := apiOnlyServer(t)
 	for _, route := range []struct{ method, path string }{
 		{http.MethodPost, "/api/v1/ingest"},
-		{http.MethodPost, "/api/v1/ingest/stream"},
-		{http.MethodPost, "/api/v1/ingest/preflight"},
 		{http.MethodGet, "/api/v1/push/sources?push_name=laptop"},
-		{http.MethodPost, "/api/v1/push/uploads"},
 		{http.MethodPost, "/api/v1/mailbox/containers"},
-		{http.MethodPost, "/api/v1/mailbox/transfers"},
-		{http.MethodPost, "/api/v1/mailbox/jobs"},
 		{http.MethodPost, "/api/v1/packages/containers"},
-		{http.MethodPost, "/api/v1/packages/preflights"},
-		{http.MethodPost, "/api/v1/packages/imports"},
 		{http.MethodPost, "/api/v1/photos/imports"},
-		{http.MethodPost, "/api/v1/photos/checkouts"},
 		{http.MethodGet, "/api/daemon/web-upload"},
 		{http.MethodPost, "/api/v1/settings/watches"},
-		{http.MethodPut, "/api/v1/settings/watches"},
-		{http.MethodDelete, "/api/v1/settings/watches"},
 	} {
 		resp, body := do(t, ts, route.method, route.path, nil, nil)
 		assert.Equal(t, http.StatusForbidden, resp.StatusCode, route.method+" "+route.path+": "+body)

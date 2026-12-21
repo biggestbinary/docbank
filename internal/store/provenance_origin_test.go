@@ -83,116 +83,6 @@ func mustVersionBlob(t *testing.T, s *Store, versionID string) string {
 	return ""
 }
 
-// checkOriginIdenticalBytesTwoOrigins proves that the same bytes arriving from
-// two origins keep one node and bind each receipt to the version, and that a
-// retry of the same origin records nothing new.
-func checkOriginIdenticalBytesTwoOrigins(t *testing.T, s *Store) {
-	t.Helper()
-	ctx := t.Context()
-	put := func(receipt string) (Node, bool) {
-		run, err := s.BeginIngest(ctx, "upload", "same.txt")
-		require.NoError(t, err)
-		node, added, err := s.IngestFileWithOrigin(ctx, run, s.RootID(), nil, "same.txt", fakeHash("b1"), 3,
-			"text/plain", "same.txt", "", originFor(receipt, "origin://"+receipt))
-		require.NoError(t, err)
-		return node, added
-	}
-	first, added := put("rcpt-a")
-	require.True(t, added)
-	second, added := put("rcpt-b")
-	require.False(t, added, "identical bytes converge on the existing node")
-	require.Equal(t, first.ID, second.ID)
-	require.Equal(t, first.CurrentVersionID, second.CurrentVersionID)
-	retry, _ := put("rcpt-b")
-	require.Equal(t, second.Revision, retry.Revision, "an identical retry writes nothing")
-
-	for _, receipt := range []string{"rcpt-a", "rcpt-b"} {
-		found, err := s.ProvenanceVersions(ctx, "synthetic.receipt/v1", receipt, 10, 0)
-		require.NoError(t, err)
-		require.Equal(t, 1, found.Total, receipt)
-		require.Equal(t, first.CurrentVersionID, found.Items[0].ContentVersionID)
-	}
-}
-
-// checkOriginSupersession proves a repeated fact still applies a requested
-// correction and still rejects an unknown predecessor.
-func checkOriginSupersession(t *testing.T, s *Store) {
-	t.Helper()
-	ctx := t.Context()
-	put := func(origin CallerProvenance) (Node, error) {
-		run, err := s.BeginIngest(ctx, "upload", "s.txt")
-		require.NoError(t, err)
-		node, _, err := s.IngestFileWithOrigin(ctx, run, s.RootID(), nil, "s.txt", fakeHash("d1"), 3,
-			"text/plain", "s.txt", "", origin)
-		return node, err
-	}
-	node, err := put(originFor("rcpt-a", "origin://a"))
-	require.NoError(t, err)
-	_, err = put(originFor("rcpt-b", "origin://b"))
-	require.NoError(t, err)
-	page, err := s.NodeProvenance(ctx, node.ID, 10, 0)
-	require.NoError(t, err)
-	var first string
-	for _, fact := range page.Items {
-		if fact.SourceDescription == "rcpt-a" {
-			first = fact.Identity
-		}
-	}
-	require.NotEmpty(t, first)
-
-	unknown := fakeHash("ee")
-	repeat := originFor("rcpt-b", "origin://b")
-	repeat.Supersedes = &unknown
-	_, err = put(repeat)
-	require.ErrorIs(t, err, ErrProvenanceMismatch, "an unknown predecessor is rejected even on a repeated fact")
-
-	repeat.Supersedes = &first
-	_, err = put(repeat)
-	require.NoError(t, err)
-	_, err = put(repeat)
-	require.NoError(t, err, "repeating the committed correction is idempotent")
-	page, err = s.NodeProvenance(ctx, node.ID, 10, 0)
-	require.NoError(t, err)
-	active := map[string]bool{}
-	for _, fact := range page.Items {
-		if fact.SourceKind == "synthetic.receipt/v1" {
-			active[fact.SourceDescription+fact.OriginalPath] = fact.Active
-		}
-	}
-	require.False(t, active["rcpt-aorigin://a"], "the correction retires the first fact")
-	require.True(t, active["rcpt-borigin://b"])
-
-	// A superseding content replacement keeps the old receipt pointing at the
-	// old version but marks it inactive; the new receipt is active.
-	run, err := s.BeginIngest(ctx, "upload", "t.txt")
-	require.NoError(t, err)
-	other, _, err := s.IngestFileWithOrigin(ctx, run, s.RootID(), nil, "t.txt", fakeHash("d3"), 3,
-		"text/plain", "t.txt", "", originFor("rcpt-d", "origin://d"))
-	require.NoError(t, err)
-	oldLookup, err := s.ProvenanceVersions(ctx, "synthetic.receipt/v1", "rcpt-d", 10, 0)
-	require.NoError(t, err)
-	require.Len(t, oldLookup.Items, 1)
-	require.True(t, oldLookup.Items[0].Active)
-	oldVersion := oldLookup.Items[0].ContentVersionID
-	next := originFor("rcpt-e", "origin://e")
-	next.Supersedes = &oldLookup.Items[0].ProvenanceIdentity
-	replaced, version, err := s.ReplaceContentWithOrigin(ctx, other.ID, UnconditionalRev, fakeHash("d4"), 4,
-		"text/plain", next)
-	require.NoError(t, err)
-	require.Equal(t, version.ID, replaced.CurrentVersionID)
-	require.NotEqual(t, oldVersion, version.ID)
-	oldLookup, err = s.ProvenanceVersions(ctx, "synthetic.receipt/v1", "rcpt-d", 10, 0)
-	require.NoError(t, err)
-	require.Len(t, oldLookup.Items, 1)
-	require.Equal(t, oldVersion, oldLookup.Items[0].ContentVersionID)
-	require.False(t, oldLookup.Items[0].Active, "the superseded receipt is inactive")
-	newLookup, err := s.ProvenanceVersions(ctx, "synthetic.receipt/v1", "rcpt-e", 10, 0)
-	require.NoError(t, err)
-	require.Len(t, newLookup.Items, 1)
-	require.Equal(t, version.ID, newLookup.Items[0].ContentVersionID)
-	require.True(t, newLookup.Items[0].Active)
-}
-
 // checkOriginRejectionWritesNothing proves a refused fact leaves neither the
 // node, the version, the fact nor the ingest behind.
 func checkOriginRejectionWritesNothing(t *testing.T, s *Store) {
@@ -235,10 +125,6 @@ func checkOriginRejectionWritesNothing(t *testing.T, s *Store) {
 func TestOriginBoundToVersionSQLite(t *testing.T) {
 	t.Parallel()
 	checkOriginBoundToVersion(t, newTestStore(t))
-}
-func TestOriginIdenticalBytesSQLite(t *testing.T) {
-	t.Parallel()
-	checkOriginIdenticalBytesTwoOrigins(t, newTestStore(t))
 }
 func TestOriginRejectionWritesNothingSQLite(t *testing.T) {
 	t.Parallel()

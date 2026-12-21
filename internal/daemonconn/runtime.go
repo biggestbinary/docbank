@@ -85,10 +85,11 @@ func NewRecord(addr, apiKey, token, webAddress string) kitdaemon.RuntimeRecord {
 
 // WriteRecord publishes rec as the runtime record in root and returns its path.
 // The record carries api_key and shutdown_token, so the file is private to the
-// current user (mode 0600 on Unix, a protected current-user DACL on Windows)
-// from the moment it appears. Kit's RuntimeStore.Write publishes 0644, so
-// WriteRecord prepares the directory (mode 0700, current owner) and writes the
-// same record through the same store path and format with a private file.
+// current user (mode 0600) from the moment it appears. Kit's
+// RuntimeStore.Write publishes 0644, so WriteRecord prepares the directory
+// (mode 0700, current owner) and writes the same record through the same store
+// path and format with a private file. This is a stopgap for a kit gap: delete
+// it once RuntimeStore.Write can publish a private file (Kata docbank#bmab).
 // A canceled ctx stops the write before it publishes anything.
 func WriteRecord(ctx context.Context, root string, rec kitdaemon.RuntimeRecord) (string, error) {
 	if err := ctx.Err(); err != nil {

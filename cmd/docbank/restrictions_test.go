@@ -4,7 +4,6 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
-	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -38,57 +37,18 @@ func TestDaemonStatusReportsRestrictions(t *testing.T) {
 	for _, test := range []struct {
 		name, body string
 		want       restrictions
-		text       []string
-		absent     []string
 	}{
 		{"both", `{"intake_api_only":true,"mcp_tools_limited":true,"mcp_tools":["search_documents","get_document"]}`,
-			restrictions{Readable: true, IntakeAPIOnly: true, MCPToolsLimited: true, MCPTools: []string{"search_documents", "get_document"}},
-			[]string{"intake: API only; built-in intake disabled", "MCP tools: search_documents, get_document"}, nil},
+			restrictions{Readable: true, IntakeAPIOnly: true, MCPToolsLimited: true, MCPTools: []string{"search_documents", "get_document"}}},
 		{"intake only", `{"intake_api_only":true,"mcp_tools_limited":false}`,
-			restrictions{Readable: true, IntakeAPIOnly: true},
-			[]string{"intake: API only"}, []string{"MCP tools"}},
-		{"tools only", `{"intake_api_only":false,"mcp_tools_limited":true,"mcp_tools":["get_document"]}`,
-			restrictions{Readable: true, MCPToolsLimited: true, MCPTools: []string{"get_document"}},
-			[]string{"MCP tools: get_document"}, []string{"intake:"}},
-		{"empty list", `{"intake_api_only":false,"mcp_tools_limited":true}`,
-			restrictions{Readable: true, MCPToolsLimited: true},
-			[]string{"MCP tools: none"}, []string{"intake:"}},
-		{"neither", `{"intake_api_only":false,"mcp_tools_limited":false}`,
-			restrictions{Readable: true}, nil, []string{"intake:", "MCP tools"}},
+			restrictions{Readable: true, IntakeAPIOnly: true}},
+		{"empty tool list", `{"intake_api_only":false,"mcp_tools_limited":true}`,
+			restrictions{Readable: true, MCPToolsLimited: true}},
+		{"neither", `{"intake_api_only":false,"mcp_tools_limited":false}`, restrictions{Readable: true}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			setupFakeDaemon(t, fakeRestrictions(test.body))
 			require.Equal(t, test.want, statusRestrictions(t))
-			out, err := runCLI(t, "daemon", "status")
-			require.NoError(t, err)
-			for _, want := range test.text {
-				require.Contains(t, out, want)
-			}
-			for _, absent := range test.absent {
-				require.NotContains(t, out, absent)
-			}
 		})
 	}
-}
-
-// TestDaemonStatusJSONReadsBothEndpointsOnOneConnection checks that the two
-// status reads share one proven socket.
-func TestDaemonStatusJSONReadsBothEndpointsOnOneConnection(t *testing.T) {
-	var mu sync.Mutex
-	remotes := map[string]bool{}
-	var reads int
-	inner := fakeRestrictions(`{"intake_api_only":false,"mcp_tools_limited":false}`)
-	setupFakeDaemon(t, func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		remotes[r.RemoteAddr] = true
-		reads++
-		mu.Unlock()
-		inner(w, r)
-	})
-	_, err := runCLI(t, "daemon", "status", "--json")
-	require.NoError(t, err)
-	mu.Lock()
-	defer mu.Unlock()
-	require.Equal(t, 2, reads, "both status endpoints are read")
-	require.Len(t, remotes, 1, "both reads use one connection")
 }

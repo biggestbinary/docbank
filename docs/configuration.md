@@ -80,9 +80,8 @@ backups, and delete them only when no daemon or restore is running. On graceful
 shutdown, `docbank daemon stop` removes its own runtime record.
 
 The runtime record holds the daemon's API key and shutdown token, so Docbank
-writes it readable only by you: mode `0600` inside a `0700` vault directory on
-Linux and macOS, and a current-user-only access list on Windows. Other local
-users cannot read the key even on a shared host.
+writes it readable only by you: mode `0600` inside a `0700` vault directory.
+Other local users cannot read the key even on a shared host.
 
 To capture every retained blob from a verified location, including content held
 only in a secondary store, run `docbank backup create`. You can restore the
