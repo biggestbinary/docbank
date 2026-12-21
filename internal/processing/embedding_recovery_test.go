@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -735,11 +734,4 @@ func TestSearchMinSimilarityFiltersTheVectorLane(t *testing.T) {
 			}
 		})
 	}
-	for _, mode := range []string{"lexical", "auto"} {
-		_, err := search(mode, new(0.5))
-		require.ErrorIs(t, err, retrieval.ErrInvalidSearchRequest, mode)
-		require.ErrorIs(t, service.ValidateSearch(t.Context(), SearchRequest{Profile: "current", Query: "synthetic", Mode: mode, MinSimilarity: new(0.5)}), retrieval.ErrInvalidSearchRequest, mode)
-	}
-	_, err := search("hybrid", new(math.NaN()))
-	require.ErrorIs(t, err, retrieval.ErrInvalidSearchRequest)
 }

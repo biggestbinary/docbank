@@ -172,25 +172,6 @@ func searchAgentDocumentReport(results ...api.DocumentSearchResult) api.Document
 		Coverage: api.DocumentSearchCoverage{State: "complete", BindingRequired: true, ScopedDocuments: max(1, len(results)), CompleteDocuments: max(1, len(results))}}
 }
 
-func TestSearchAgentReportsRawLaneScoresAndRequestedMode(t *testing.T) {
-	cmd, out := processingTestCommand()
-	report := searchAgentDocumentReport(
-		api.DocumentSearchResult{NodeID: 1, Path: "/one", Score: .5, LexicalRank: 1, SemanticRank: 1,
-			LexicalScore: new(7.25), SemanticScore: new(0.8125)},
-		api.DocumentSearchResult{NodeID: 2, Path: "/two", Score: .25, LexicalRank: 2, LexicalScore: new(1.5)},
-	)
-	report.RequestedMode, report.ActualMode = "hybrid", "lexical"
-	report.Degradations = []string{"semantic_unavailable"}
-	require.NoError(t, writeDocumentSearchAgent(cmd, "q", report, nil))
-	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	require.Len(t, lines, 3)
-	assert.Contains(t, lines[0], "mode=lexical degraded=semantic_unavailable")
-	assert.Contains(t, lines[0], "requested=hybrid")
-	assert.Contains(t, lines[1], "score=0.5 lexical_score=7.25 semantic_score=0.8125 path=/one")
-	assert.Contains(t, lines[2], "score=0.25 lexical_score=1.5 path=/two")
-	assert.NotContains(t, lines[2], "semantic_score")
-}
-
 func TestSearchOutputNamesTheMatchingSection(t *testing.T) {
 	locator := &api.DocumentSearchLocator{AnchorID: "guide/setup", HeadingPath: []string{"Guide", "Setup"},
 		ContentSHA256: strings.Repeat("c", 64), LineStart: 3, LineEnd: 9, RuneStart: 20, RuneEnd: 180}

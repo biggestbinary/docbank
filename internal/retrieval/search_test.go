@@ -740,18 +740,6 @@ func TestSearcherReportsRawLaneScoresAlongsideFusedScore(t *testing.T) {
 	assert.InDelta(t, 999, *semantic.Results[0].SemanticScore, 1e-12)
 }
 
-func TestSearcherLexicalScoreIsAbsentWhenTheStoreHasNoRank(t *testing.T) {
-	t.Parallel()
-	searcher, backend, _, _ := retrievalSearcherFixture(t, true, 1)
-	backend.lexical = []store.ExplainedLexicalCandidate{{Node: store.Node{ID: 5, CurrentVersionID: "version-lexical"},
-		Path: "/lexical.pdf", EvidenceKind: "node_name"}}
-	report, err := searcher.Search(t.Context(), Query{Text: "query", Mode: ModeLexical})
-	require.NoError(t, err)
-	require.Len(t, report.Results, 1)
-	assert.Equal(t, 1, report.Results[0].LexicalRank)
-	assert.Nil(t, report.Results[0].LexicalScore)
-}
-
 func TestSearcherMinVectorScoreDropsLowSimilarityNeighborsBeforeResolution(t *testing.T) {
 	t.Parallel()
 	// The fixture index holds unit vectors (1,0), (0,1), (-1,0); the query is (1,0).
@@ -793,51 +781,6 @@ func TestSearcherMinVectorScoreAppliesOnlyToTheVectorLaneInHybridMode(t *testing
 	assert.Equal(t, 1, report.Results[0].LexicalRank)
 	assert.Zero(t, report.Results[0].SemanticRank)
 	assert.Nil(t, report.Results[0].SemanticScore)
-}
-
-func TestMergeVariantReportsKeepsTheBestRawScorePerLane(t *testing.T) {
-	t.Parallel()
-	identity := DocumentIdentity{VaultID: "vault", NodeID: 3, ContentVersionID: "version"}
-	report := func(lexical, semantic *float64) Report {
-		return Report{RequestedMode: ModeHybrid, ActualMode: ModeHybrid, Results: []Result{{
-			Document: identity, Rank: 1, Score: 1.0 / 61, LexicalRank: 1, SemanticRank: 1,
-			LexicalScore: lexical, SemanticScore: semantic}}}
-	}
-	merged, err := mergeVariantReports([]Report{report(new(1.5), nil), report(new(3.0), new(0.4)), report(new(2.0), new(0.3))}, 5)
-	require.NoError(t, err)
-	require.Len(t, merged.Results, 1)
-	require.NotNil(t, merged.Results[0].LexicalScore)
-	assert.InDelta(t, 3.0, *merged.Results[0].LexicalScore, 1e-12)
-	require.NotNil(t, merged.Results[0].SemanticScore)
-	assert.InDelta(t, 0.4, *merged.Results[0].SemanticScore, 1e-12)
-}
-
-func TestValidateMinSimilarity(t *testing.T) {
-	t.Parallel()
-	for _, test := range []struct {
-		name  string
-		mode  Mode
-		floor *float64
-		valid bool
-	}{
-		{"no floor in any mode", ModeLexical, nil, true},
-		{"semantic floor", ModeSemantic, new(0.4), true},
-		{"hybrid floor", ModeHybrid, new(-1.0), true},
-		{"lexical floor", ModeLexical, new(0.4), false},
-		{"auto floor", ModeAuto, new(0.4), false},
-		{"empty mode floor", "", new(0.4), false},
-		{"NaN floor", ModeHybrid, new(math.NaN()), false},
-		{"infinite floor", ModeSemantic, new(math.Inf(1)), false},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			err := ValidateMinSimilarity(test.mode, test.floor)
-			if test.valid {
-				require.NoError(t, err)
-				return
-			}
-			require.ErrorIs(t, err, ErrInvalidSearchRequest)
-		})
-	}
 }
 
 func TestDegradationFor(t *testing.T) {

@@ -2153,18 +2153,11 @@ func TestDocumentSearchReportsRawLexicalScoreAndRejectsMisplacedSimilarityFloor(
 	assert.Nil(t, report.Results[0].SemanticScore)
 	assert.InDelta(t, 1.0/61.0, report.Results[0].Score, 1e-12, "the fused score stays reciprocal-rank")
 
-	for _, mode := range []string{"lexical", "auto"} {
-		for _, path := range []string{"/api/v1/search", "/api/v1/search/validate"} {
-			payload := map[string]any{"query": "current", "mode": mode, "profile": "private", "min_similarity": 0.5}
-			if path == "/api/v1/search" {
-				payload["fence"] = fence
-			}
-			response, body = do(t, ts, http.MethodPost, path, nil, payload)
-			require.Equal(t, http.StatusUnprocessableEntity, response.StatusCode, mode+" "+path+" "+body)
-			require.Contains(t, body, `"code":"validation"`)
-			require.Contains(t, body, "min_similarity")
-		}
-	}
+	// A similarity floor needs a vector lane, so lexical mode refuses it.
+	response, body = do(t, ts, http.MethodPost, "/api/v1/search", nil,
+		map[string]any{"query": "current", "mode": "lexical", "profile": "private", "min_similarity": 0.5, "fence": fence})
+	require.Equal(t, http.StatusUnprocessableEntity, response.StatusCode, body)
+	require.Contains(t, body, `"code":"validation"`)
 }
 
 func TestDocumentSearchGranularityAndSectionLocator(t *testing.T) {

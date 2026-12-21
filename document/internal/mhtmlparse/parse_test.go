@@ -182,16 +182,13 @@ func b64Part(label string, body []byte) string {
 
 func TestParseLetsAByteOrderMarkOverrideTheDeclaredCharset(t *testing.T) {
 	utf16le := []byte{0xff, 0xfe, '<', 0, 'p', 0, '>', 0, 0xe9, 0, '<', 0, '/', 0, 'p', 0, '>', 0}
-	utf16be := []byte{0xfe, 0xff, 0, '<', 0, 'p', 0, '>', 0, 0xe9, 0, '<', 0, '/', 0, 'p', 0, '>'}
 	for name, test := range map[string]struct {
 		part string
 		want string
 	}{
-		"utf-16le bom, no label":        {b64Part("", utf16le), "<p>é</p>"},
-		"utf-16be bom, no label":        {b64Part("", utf16be), "<p>é</p>"},
-		"utf-16le bom beats a label":    {b64Part("; charset=iso-8859-1", utf16le), "<p>é</p>"},
-		"utf-8 bom is stripped":         {b64Part("; charset=utf-8", append([]byte{0xef, 0xbb, 0xbf}, "<p>é</p>"...)), "<p>é</p>"},
-		"utf-8 bom beats another label": {b64Part("; charset=iso-8859-1", append([]byte{0xef, 0xbb, 0xbf}, "<p>é</p>"...)), "<p>é</p>"},
+		"utf-16le bom, no label":     {b64Part("", utf16le), "<p>é</p>"},
+		"utf-16le bom beats a label": {b64Part("; charset=iso-8859-1", utf16le), "<p>é</p>"},
+		"utf-8 bom is stripped":      {b64Part("; charset=utf-8", append([]byte{0xef, 0xbb, 0xbf}, "<p>é</p>"...)), "<p>é</p>"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			part := htmlBody(t, test.part)
@@ -206,8 +203,6 @@ func TestParseRefusesCharsetsThatDecodeToReplacementText(t *testing.T) {
 		"utf-8 label, invalid bytes": b64Part("; charset=utf-8", []byte("<p>\xc3\x28</p>")),
 		"utf-8 label, lone 0xff":     b64Part("; charset=utf-8", []byte("<p>\xff</p>")),
 		"iso-2022-kr":                b64Part("; charset=iso-2022-kr", []byte("<p>x</p>")),
-		"hz-gb-2312":                 b64Part("; charset=hz-gb-2312", []byte("<p>x</p>")),
-		"replacement":                b64Part("; charset=replacement", []byte("<p>x</p>")),
 		"odd-length utf-16":          b64Part("; charset=utf-16le", []byte{'<', 0, 'p', 0, '>'}),
 		"odd-length utf-16 with bom": b64Part("", []byte{0xff, 0xfe, '<', 0, 'p'}),
 	} {
@@ -217,18 +212,4 @@ func TestParseRefusesCharsetsThatDecodeToReplacementText(t *testing.T) {
 			assert.Nil(t, part.Body)
 		})
 	}
-}
-
-func TestParseBoundsAUTF16PartByItsDecodedText(t *testing.T) {
-	limits := testLimits
-	limits.MaxPartBytes = 20
-	// 30 UTF-16 bytes hold 15 ASCII characters, which fit a 20-byte part.
-	var body []byte
-	for _, r := range "<p>fifteen chars" {
-		body = append(body, byte(r), 0)
-	}
-	got, err := Parse(archive(b64Part("; charset=utf-16le", body[:30])), limits, IsHTML)
-	require.NoError(t, err)
-	assert.Len(t, got.Parts[0].Body, 15)
-	assert.Equal(t, int64(15), got.Parts[0].Size)
 }

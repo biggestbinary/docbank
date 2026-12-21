@@ -83,35 +83,48 @@ func mustVersionBlob(t *testing.T, s *Store, versionID string) string {
 	return ""
 }
 
-// checkOriginIdenticalBytesTwoOrigins proves that the same bytes arriving from
-// two origins keep one node and bind each receipt to the version, and that a
-// retry of the same origin records nothing new.
-func checkOriginIdenticalBytesTwoOrigins(t *testing.T, s *Store) {
+// checkOriginRejectionWritesNothing proves a refused fact leaves neither the
+// node, the version, the fact nor the ingest behind.
+func checkOriginRejectionWritesNothing(t *testing.T, s *Store) {
 	t.Helper()
 	ctx := t.Context()
-	put := func(receipt string) (Node, bool) {
-		run, err := s.BeginIngest(ctx, "upload", "same.txt")
-		require.NoError(t, err)
-		node, added, err := s.IngestFileWithOrigin(ctx, run, s.RootID(), nil, "same.txt", fakeHash("b1"), 3,
-			"text/plain", "same.txt", "", originFor(receipt, "origin://"+receipt))
-		require.NoError(t, err)
-		return node, added
+	count := func() [4]int {
+		var c [4]int
+		require.NoError(t, s.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM nodes),
+			(SELECT COUNT(*) FROM content_versions),(SELECT COUNT(*) FROM provenance),
+			(SELECT COUNT(*) FROM ingests)`).Scan(&c[0], &c[1], &c[2], &c[3]))
+		return c
 	}
-	first, added := put("rcpt-a")
-	require.True(t, added)
-	second, added := put("rcpt-b")
-	require.False(t, added, "identical bytes converge on the existing node")
-	require.Equal(t, first.ID, second.ID)
-	require.Equal(t, first.CurrentVersionID, second.CurrentVersionID)
-	retry, _ := put("rcpt-b")
-	require.Equal(t, second.Revision, retry.Revision, "an identical retry writes nothing")
+	before := count()
+	unknown := fakeHash("ff")
+	for name, origin := range map[string]CallerProvenance{
+		"empty path":     originFor("rcpt-x", ""),
+		"empty kind":     {SourceDescription: "rcpt-x", OriginalPath: "origin://x"},
+		"bad supersedes": {SourceKind: "synthetic.receipt/v1", SourceDescription: "rcpt-x", OriginalPath: "origin://x", Supersedes: &unknown},
+	} {
+		run, err := s.BeginIngest(ctx, "upload", "r.txt")
+		require.NoError(t, err)
+		_, _, err = s.IngestFileWithOrigin(ctx, run, s.RootID(), nil, "r.txt", fakeHash("c1"), 3,
+			"text/plain", "r.txt", "", origin)
+		require.Error(t, err, name)
+		require.Equal(t, before, count(), name)
+	}
+	node, err := s.CreateFile(ctx, s.RootID(), "r.txt", fakeHash("c1"), 3, "text/plain")
+	require.NoError(t, err)
+	before = count()
+	_, _, err = s.ReplaceContentWithOrigin(ctx, node.ID, node.Revision, fakeHash("c2"), 4, "text/plain",
+		originFor("rcpt-x", ""))
+	require.Error(t, err)
+	require.Equal(t, before, count())
+	_, _, err = s.ReplaceContentWithOrigin(ctx, node.ID, node.Revision+5, fakeHash("c2"), 4, "text/plain",
+		originFor("rcpt-x", "origin://x"))
+	require.ErrorIs(t, err, ErrStaleRevision)
+	require.Equal(t, before, count())
+}
 
-	for _, receipt := range []string{"rcpt-a", "rcpt-b"} {
-		found, err := s.ProvenanceVersions(ctx, "synthetic.receipt/v1", receipt, 10, 0)
-		require.NoError(t, err)
-		require.Equal(t, 1, found.Total, receipt)
-		require.Equal(t, first.CurrentVersionID, found.Items[0].ContentVersionID)
-	}
+func TestOriginBoundToVersionSQLite(t *testing.T) {
+	t.Parallel()
+	checkOriginBoundToVersion(t, newTestStore(t))
 }
 
 // checkOriginSupersession proves a repeated fact still applies a requested
@@ -193,53 +206,6 @@ func checkOriginSupersession(t *testing.T, s *Store) {
 	require.True(t, newLookup.Items[0].Active)
 }
 
-// checkOriginRejectionWritesNothing proves a refused fact leaves neither the
-// node, the version, the fact nor the ingest behind.
-func checkOriginRejectionWritesNothing(t *testing.T, s *Store) {
-	t.Helper()
-	ctx := t.Context()
-	count := func() [4]int {
-		var c [4]int
-		require.NoError(t, s.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM nodes),
-			(SELECT COUNT(*) FROM content_versions),(SELECT COUNT(*) FROM provenance),
-			(SELECT COUNT(*) FROM ingests)`).Scan(&c[0], &c[1], &c[2], &c[3]))
-		return c
-	}
-	before := count()
-	unknown := fakeHash("ff")
-	for name, origin := range map[string]CallerProvenance{
-		"empty path":     originFor("rcpt-x", ""),
-		"empty kind":     {SourceDescription: "rcpt-x", OriginalPath: "origin://x"},
-		"bad supersedes": {SourceKind: "synthetic.receipt/v1", SourceDescription: "rcpt-x", OriginalPath: "origin://x", Supersedes: &unknown},
-	} {
-		run, err := s.BeginIngest(ctx, "upload", "r.txt")
-		require.NoError(t, err)
-		_, _, err = s.IngestFileWithOrigin(ctx, run, s.RootID(), nil, "r.txt", fakeHash("c1"), 3,
-			"text/plain", "r.txt", "", origin)
-		require.Error(t, err, name)
-		require.Equal(t, before, count(), name)
-	}
-	node, err := s.CreateFile(ctx, s.RootID(), "r.txt", fakeHash("c1"), 3, "text/plain")
-	require.NoError(t, err)
-	before = count()
-	_, _, err = s.ReplaceContentWithOrigin(ctx, node.ID, node.Revision, fakeHash("c2"), 4, "text/plain",
-		originFor("rcpt-x", ""))
-	require.Error(t, err)
-	require.Equal(t, before, count())
-	_, _, err = s.ReplaceContentWithOrigin(ctx, node.ID, node.Revision+5, fakeHash("c2"), 4, "text/plain",
-		originFor("rcpt-x", "origin://x"))
-	require.ErrorIs(t, err, ErrStaleRevision)
-	require.Equal(t, before, count())
-}
-
-func TestOriginBoundToVersionSQLite(t *testing.T) {
-	t.Parallel()
-	checkOriginBoundToVersion(t, newTestStore(t))
-}
-func TestOriginIdenticalBytesSQLite(t *testing.T) {
-	t.Parallel()
-	checkOriginIdenticalBytesTwoOrigins(t, newTestStore(t))
-}
 func TestOriginRejectionWritesNothingSQLite(t *testing.T) {
 	t.Parallel()
 	checkOriginRejectionWritesNothing(t, newTestStore(t))

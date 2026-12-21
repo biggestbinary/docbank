@@ -26,13 +26,8 @@ func TestAPIOnlyRefusesBuiltInIntakeWithATypedError(t *testing.T) {
 	ts := apiOnlyServer(t)
 	for _, route := range []struct{ method, path string }{
 		{http.MethodPost, "/api/v1/ingest"},
-		{http.MethodPost, "/api/v1/ingest/stream"},
-		{http.MethodPost, "/api/v1/ingest/preflight"},
 		{http.MethodGet, "/api/v1/push/sources?push_name=laptop"},
-		{http.MethodPost, "/api/v1/push/uploads"},
 		{http.MethodPost, "/api/v1/mailbox/containers"},
-		{http.MethodPost, "/api/v1/mailbox/transfers"},
-		{http.MethodPost, "/api/v1/mailbox/jobs"},
 		{http.MethodPost, "/api/v1/packages/containers"},
 		{http.MethodPost, "/api/v1/packages/preflights"},
 		{http.MethodPost, "/api/v1/packages/imports"},

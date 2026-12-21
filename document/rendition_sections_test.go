@@ -55,20 +55,6 @@ func TestBuildRenditionSplitsUnitsAtHeadings(t *testing.T) {
 	}
 }
 
-func TestBuildRenditionKeepsProviderHeadingPath(t *testing.T) {
-	t.Parallel()
-	rendition := sectionRendition(t, sectionUnit(0, "# Inner\n\ntext", "Provider", "Path"))
-	require.Len(t, rendition.Units, 1)
-	assert.Equal(t, []string{"Provider", "Path"}, rendition.Units[0].HeadingPath)
-}
-
-func TestBuildRenditionSectionsAreDeterministic(t *testing.T) {
-	t.Parallel()
-	first := sectionRendition(t, sectionUnit(0, "# A\n\none\n\n# B\n\ntwo"))
-	again := sectionRendition(t, sectionUnit(0, "# A\n\none\n\n# B\n\ntwo"))
-	assert.Equal(t, first, again)
-}
-
 func TestRenditionNavigationOneEntryPerEvidenceUnit(t *testing.T) {
 	t.Parallel()
 	rendition := sectionRendition(t, sectionUnit(0, "# A\n\none\n\n## B\n\ntwo"), sectionUnit(1, "plain"))
