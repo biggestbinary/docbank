@@ -262,11 +262,39 @@ diff or commit message contains it.
 | 2b | `50gn` | Helps every docbank user: upstream `local-text` reads plain text only and has no local email or web-archive path. Split. | Order: 2a; then #21 + #8 (Office and PDF stability); then #14 + #15 + the #18 replay fix together. OCR commit `7f4d6e10e` and the `local-text-upgrade` eval stay fork-only unless a usage audit shows we use them. |
 | 4 | `6gjs` | Eligible after small edits. | Upstream sees no key rename: it only gains `[intake] api_only` and `[mcp] tools`. The `[substrate]` rename is fork history. Squash fixup `c532fd406` and fix the `ed51f42b4` message to say protocol 145. |
 
+### PR readiness
+
+An item is ready for the upstream PR only when every column is ✅.
+"Used" means our consumers or the live instance call it (cite the evidence).
+"Real run" means the collector -> docbank -> librarian end-to-end test
+(the_librarian#qkr4) exercised it. Update a row when its state changes.
+
+Status: ✅ done, ⏳ in progress, ❌ not done, — not needed.
+Decision: PR (send upstream), Fork (keep on fork only), Remove.
+
+| Series | Item (fork PRs) | Decision | Used (evidence) | Review edits | Tests trimmed | Precision demo | Real run | Ready |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | Owner-only runtime record (#1) | PR | ✅ live `daemon status` reads it | ✅ `WriteRecord` takes the daemon context (#44) | ⏳ pxgy | — | ❌ | ❌ |
+| 1 | Windows protected DACL (#1) | Remove | ❌ Linux only | — | — | — | — | — |
+| 1 | Per-page PDF text-or-OCR (#5, #19) | Fork | ❌ daemon never sets `PDFOCR` | ⏳ fake version UUID (pxgy); receipt counts fixed (#44) | ✅ GLM-OCR endpoint loop dropped (#44) | — | — | — |
+| 2a | Web archives: MHTML, MHT, Confluence Word `.doc` (#7, #9, #11, #20) | PR | ✅ 93 of 100 sampled Confluence `.doc` files are MHTML | ✅ fuzz claim removed | ✅ CSS matrix repeat dropped (#44) | — | ❌ | ❌ |
+| 2a | Sandboxed Office renditions (#6) | Fork | ❌ `[office_pdf]` not configured; ODF and Visio needed after the_librarian#8v3h | ⏳ explicit `officeRuntimeFor` (pxgy) | ⏳ pxgy | — | — | — |
+| 3 | Lane scores, floor, actual mode (#3, #12) | PR | ✅ `docbank_retriever.py` | ✅ | ✅ error-prose asserts dropped (#44) | ❌ eval (pxgy) | ❌ | ❌ |
+| 3 | Origin bound to version (#16, #25) | PR | ✅ `docbank_document_store.py`, collector `docbank_publish.py` | ✅ one replacement path (#44) | ⏳ pxgy | ❌ eval (pxgy) | ❌ | ❌ |
+| 3 | Retained-version fences (#17) | PR | ✅ `docbank_retriever.py`, `docbank_reads.py` | ✅ | ⏳ pxgy | ❌ eval (pxgy) | ❌ | ❌ |
+| 3 | Section anchors, fail-closed citations (#22, #23, #24) | PR | ✅ `docbank_reads.py` | ✅ | ⏳ pxgy | ❌ eval (pxgy) | ❌ | ❌ |
+| 2b | Office and PDF stability (#21, #8) | PR | ⏳ split and audit (50gn) | ⏳ | ⏳ | — | ❌ | ❌ |
+| 2b | Local-text routing, consent carry-over, replay (#14, #15, #18) | PR | ⏳ routes the MHTML `.doc` files (50gn) | ⏳ | ⏳ | — | ❌ | ❌ |
+| 2b | OCR for pages without text (`7f4d6e10e`) | Fork | ⏳ audit (50gn) | — | — | — | — | — |
+| 4 | `[intake] api_only`, `GET /api/v1/restrictions` (#2, #10, #26) | PR | ✅ live vault config, `docbank_document_store.py` | ⏳ squash fixup, protocol 145 (pxgy) | ⏳ pxgy | — | ❌ | ❌ |
+| 4 | `[mcp] tools` (#26) | PR | ✅ live vault sets `tools = []`: no docbank MCP tools reach agent context | ⏳ with the row above | ⏳ pxgy | — | ❌ | ❌ |
+| 4 | Unknown MCP tool name fails startup (#26) | Fork | ❌ never runs with an empty list | — | — | — | — | — |
+
 Still open:
 
-1. A usage audit: remove features our consumers do not use, keep fork-only
-   features we will need, and propose only features we use. Trim tests that
-   check harmless edge cases, text or hard-coded values.
+1. Apply the readiness rows above. Fork PR #44 landed the first `pxgy` pass
+   for series 1, 2a and 3. Kata `pxgy` continues in a new fork PR with the
+   remaining rows and series 4. Kata `50gn` splits series 2b.
 2. Windows and PostgreSQL runs were not done for any series.
 
 ## Patch notes
