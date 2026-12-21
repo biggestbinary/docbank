@@ -90,6 +90,9 @@ func DiscoverRuntime(ctx context.Context, roots []string) (RuntimeManifest, erro
 }
 
 func discoverRuntimePath(ctx context.Context, path, guest string, selectedRoot bool, manifest *RuntimeManifest, seen map[string]struct{}, total *int64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	info, err := os.Lstat(path)
 	if err != nil {
 		return err

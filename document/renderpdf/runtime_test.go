@@ -1,6 +1,7 @@
 package renderpdf
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -29,6 +30,18 @@ func TestRuntimeDiscoveryRejectsSpecialFiles(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, "safe"), []byte("safe"), 0o644))
 	_, err = DiscoverRuntime(t.Context(), []string{root})
 	require.ErrorIs(t, err, sandbox.ErrRuntimeSpecialFile)
+}
+
+func TestRuntimeDiscoveryStopsWhenCanceled(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "libmergedlo.so")
+	require.NoError(t, os.WriteFile(file, []byte{0x7f, 'E', 'L', 'F', 1, 2, 3}, 0o644))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for name, discoveryRoot := range map[string]string{"directory": root, "file": file} {
+		_, err := DiscoverRuntime(ctx, []string{discoveryRoot})
+		require.ErrorIs(t, err, context.Canceled, name)
+	}
 }
 
 func TestRuntimeExecutableMappingIncludesMode0644ELF(t *testing.T) {

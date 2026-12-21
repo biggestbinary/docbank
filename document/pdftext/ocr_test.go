@@ -241,6 +241,7 @@ func TestOCRAttemptTimeoutBecomesPlaceholder(t *testing.T) {
 		require.NoError(t, err)
 		result := renderMixed(t, p, []string{"", "synthetic native text"})
 		require.Equal(t, "[OCR failed for page 1]", result.Evidence.Units[0].Text)
+		require.Equal(t, int64(1), result.Receipt.Usage.Requests, "a timeout that reports no request adds none to the base request")
 	})
 }
 

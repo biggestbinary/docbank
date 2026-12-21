@@ -969,10 +969,14 @@ passing the approved executable digest as `executableSHA256`:
 ```go
 package renderer
 
-import "go.kenn.io/docbank/document/renderpdf"
+import (
+    "context"
 
-func newOfficeRenderPolicy(executableSHA256 string) (renderpdf.Policy, error) {
-    manifest, err := renderpdf.DiscoverRuntime(renderpdf.DefaultRuntimeRoots())
+    "go.kenn.io/docbank/document/renderpdf"
+)
+
+func newOfficeRenderPolicy(ctx context.Context, executableSHA256 string) (renderpdf.Policy, error) {
+    manifest, err := renderpdf.DiscoverRuntime(ctx, renderpdf.DefaultRuntimeRoots())
     if err != nil {
         return renderpdf.Policy{}, err
     }
