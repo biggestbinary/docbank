@@ -2199,7 +2199,7 @@ docbank daemon stop
 |---------|----------|
 | `daemon run` | Run in the foreground until signaled or stopped; log to stderr |
 | `daemon start` | Reuse a compatible daemon unchanged, or start detached until stopped; write JSON logs to `$DOCBANK_HOME/logs/` |
-| `daemon status` | Report pid, address, version, and uptime without starting a daemon |
+| `daemon status` | Report pid, address, version, uptime, and intake and MCP tool limits without starting a daemon |
 | `daemon restart` | Stop a running daemon, then start it; also works when none is running |
 | `daemon stop` | Stop gracefully, or print `no daemon running`; never start a daemon |
 

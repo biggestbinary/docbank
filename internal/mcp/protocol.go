@@ -50,7 +50,12 @@ type ServerOptions struct {
 	AllowReportWrites   bool
 	AllowKataWrites     bool
 	DisableHostedVaults bool
-	Logger              *slog.Logger
+	// ToolAllowlist, when non-nil, limits the catalog to the named tools and
+	// removes the rendition text resource unless read_rendition_text is named.
+	// It only narrows what the Allow* options enable. An empty non-nil list
+	// offers no tools, so a configured list fails closed.
+	ToolAllowlist []string
+	Logger        *slog.Logger
 }
 
 // NewServer creates a read-only Docbank MCP server.
@@ -118,7 +123,9 @@ func newServerWithOptionsAndDaemon(
 	})
 	plans := newProcessingPlanRegistry()
 	registerToolCatalog(sdk, options, daemon, plans, logger)
-	registerResourceSurface(sdk, daemon, logger)
+	if options.allowsTool("read_rendition_text") {
+		registerResourceSurface(sdk, daemon, logger)
+	}
 	sdk.AddReceivingMiddleware(normalizeDiscovery)
 	sdk.AddReceivingMiddleware(normalizeToolCatalog)
 	sdk.AddReceivingMiddleware(normalizeResourceCatalogs)
