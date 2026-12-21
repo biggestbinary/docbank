@@ -32,7 +32,7 @@ const (
 	// AdapterContract selects this provider in a daemon rendition profile.
 	AdapterContract = "docbank-local-text-rendition/v1"
 	// ProviderID identifies the composite descriptor.
-	ProviderID = "localtext.in-process-v1"
+	ProviderID = document.LocalTextProviderID
 
 	provider = providerutil.Provider("localtext")
 	// Changes to routing or to a reader's limits need a new version.
