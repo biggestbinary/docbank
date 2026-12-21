@@ -518,7 +518,7 @@ func serveDaemon(ctx context.Context, ready func(serveReady)) (retErr error) {
 	if localListener != nil {
 		record.Metadata["network_address"] = listener.Addr().String()
 	}
-	recPath, err = daemonconn.WriteRecord(layout.Root, record)
+	recPath, err = daemonconn.WriteRecord(ctx, layout.Root, record)
 	if err != nil {
 		return fmt.Errorf("writing daemon runtime record: %w", err)
 	}

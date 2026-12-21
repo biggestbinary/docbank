@@ -225,7 +225,7 @@ func (p *Provider) recognizePage(ctx context.Context, operation *providerutil.Op
 		if processErr != nil {
 			metrics = ocr.MetricsFromError(processErr)
 		}
-		stats.requests += max(int64(metrics.Requests), 1)
+		stats.requests += int64(metrics.Requests)
 		stats.retries += int64(metrics.Retries)
 		if processErr == nil {
 			return joinRecognizedUnits(result.Document.Units)

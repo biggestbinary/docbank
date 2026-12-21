@@ -217,31 +217,52 @@ func (s *Store) ReplaceContentWithReceipt(
 	ctx context.Context, nodeID, ifRev int64, blobHash string, size int64, mimeType string,
 	physical ...BlobPhysical,
 ) (ContentWriteReceipt, error) {
-	if size < 0 {
-		return ContentWriteReceipt{}, errors.New("content size must not be negative")
-	}
-	if err := validateUTF8Field("content MIME type", mimeType); err != nil {
-		return ContentWriteReceipt{}, err
-	}
-	var receipt ContentWriteReceipt
-	err := s.withStorageTx(ctx, func(tx *sql.Tx) error {
-		n, err := nodeByIDTx(ctx, tx, nodeID)
-		if err != nil {
-			return err
-		}
-		receipt.Node, receipt.Version, err = s.replaceContentTx(
-			ctx, tx, n, ifRev, blobHash, size, mimeType, physical...,
-		)
-		if err != nil {
-			return err
-		}
-		receipt.Physical, err = authorizedPhysicalContentTx(ctx, tx, blobHash)
-		return err
-	})
+	var physicalReceipt PhysicalContent
+	node, version, err := s.replaceContentThen(
+		ctx, nodeID, ifRev, blobHash, size, mimeType, physical,
+		func(tx *sql.Tx, node Node, _ ContentVersion) (Node, error) {
+			var err error
+			physicalReceipt, err = authorizedPhysicalContentTx(ctx, tx, blobHash)
+			return node, err
+		},
+	)
 	if err != nil {
 		return ContentWriteReceipt{}, err
 	}
-	return receipt, nil
+	return ContentWriteReceipt{Node: node, Version: version, Physical: physicalReceipt}, nil
+}
+
+// replaceContentThen is the one admission and transaction path for installing
+// a new immutable head. complete runs in the same transaction after the new
+// version exists and returns the node to report.
+func (s *Store) replaceContentThen(
+	ctx context.Context, nodeID, ifRev int64, blobHash string, size int64, mimeType string,
+	physical []BlobPhysical, complete func(tx *sql.Tx, node Node, version ContentVersion) (Node, error),
+) (Node, ContentVersion, error) {
+	if size < 0 {
+		return Node{}, ContentVersion{}, errors.New("content size must not be negative")
+	}
+	if err := validateUTF8Field("content MIME type", mimeType); err != nil {
+		return Node{}, ContentVersion{}, err
+	}
+	var node Node
+	var version ContentVersion
+	err := s.withStorageTx(ctx, func(tx *sql.Tx) error {
+		prior, err := nodeByIDTx(ctx, tx, nodeID)
+		if err != nil {
+			return err
+		}
+		node, version, err = s.replaceContentTx(ctx, tx, prior, ifRev, blobHash, size, mimeType, physical...)
+		if err != nil {
+			return err
+		}
+		node, err = complete(tx, node, version)
+		return err
+	})
+	if err != nil {
+		return Node{}, ContentVersion{}, err
+	}
+	return node, version, nil
 }
 
 // ConfirmContentWithReceipt confirms that a file still has the expected

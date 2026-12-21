@@ -1,6 +1,7 @@
 package daemonconn
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -88,7 +89,11 @@ func NewRecord(addr, apiKey, token, webAddress string) kitdaemon.RuntimeRecord {
 // from the moment it appears. Kit's RuntimeStore.Write publishes 0644, so
 // WriteRecord prepares the directory (mode 0700, current owner) and writes the
 // same record through the same store path and format with a private file.
-func WriteRecord(root string, rec kitdaemon.RuntimeRecord) (string, error) {
+// A canceled ctx stops the write before it publishes anything.
+func WriteRecord(ctx context.Context, root string, rec kitdaemon.RuntimeRecord) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", fmt.Errorf("write runtime file: %w", err)
+	}
 	if rec.Address == "" {
 		return "", errors.New("runtime address is empty")
 	}

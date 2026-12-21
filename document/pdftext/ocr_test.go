@@ -183,6 +183,11 @@ func TestOCRMixedDocumentNativeThenRetryThenPlaceholder(t *testing.T) {
 	require.Equal(t, []string{WarningMachineOCR, WarningPartialOCRFailure, WarningDegradedProvenance}, result.Receipt.Warnings)
 	require.Equal(t, int64(1+2+2), result.Receipt.Usage.Requests)
 	require.Equal(t, int64(2), result.Receipt.Usage.Retries)
+	var written int64
+	for _, unit := range result.Evidence.Units {
+		written += int64(len(unit.Text))
+	}
+	require.Equal(t, written+int64(len(result.Artifacts[0].Payload)), result.Receipt.Usage.OutputBytes, "output usage counts the failed-page placeholder and the provenance artifact")
 
 	evidence := provenance(t, result)
 	require.Equal(t, EvidenceContractV1, evidence.ContractVersion)
@@ -236,6 +241,7 @@ func TestOCRAttemptTimeoutBecomesPlaceholder(t *testing.T) {
 		require.NoError(t, err)
 		result := renderMixed(t, p, []string{"", "synthetic native text"})
 		require.Equal(t, "[OCR failed for page 1]", result.Evidence.Units[0].Text)
+		require.Equal(t, int64(1), result.Receipt.Usage.Requests, "a timeout that reports no request adds none to the base request")
 	})
 }
 
@@ -297,17 +303,11 @@ type unavailableRenderer struct{ fakeRenderer }
 
 func (*unavailableRenderer) Fingerprint() string { return "" }
 
-// A local-profile OCR processor must reject every non-loopback endpoint.
-func TestOCRLocalOnlyProcessorRejectsNonLoopbackEndpoints(t *testing.T) {
+// The OCR profile accepts only a processor certified local; endpoint
+// validation itself belongs to glmocr and providerhttp.
+func TestOCRProfileRequiresCertifiedLocalProcessor(t *testing.T) {
 	normalize, err := document.NewNormalizePolicy(1_000_000)
 	require.NoError(t, err)
-	for _, endpoint := range []string{
-		"http://192.0.2.10:30004/glmocr/parse", "http://example.org:30004/glmocr/parse",
-		"https://127.0.0.1:30004/glmocr/parse", "http://10.0.0.5:30004/glmocr/parse",
-	} {
-		_, err := glmocr.NewPolicy(glmocr.PolicyConfig{Endpoint: endpoint, MaxDocumentBytes: 1 << 20, MaxResponseBytes: 1 << 20, MaxUnits: 4, NormalizePolicy: normalize})
-		require.Error(t, err, endpoint)
-	}
 	policy, err := glmocr.NewPolicy(glmocr.PolicyConfig{MaxDocumentBytes: 1 << 20, MaxResponseBytes: 1 << 20, MaxUnits: 4, NormalizePolicy: normalize})
 	require.NoError(t, err)
 

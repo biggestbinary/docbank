@@ -23,8 +23,6 @@ const (
 	AdapterContract = "docbank-office-rendition/v1"
 	// ProviderID identifies the provider descriptor.
 	ProviderID = "renderpdf.libreoffice-sandbox-v1"
-	// WarningConvertedFormat marks text read from a converted PDF.
-	WarningConvertedFormat = document.RenditionWarningConvertedFormat
 
 	renderProvider  = providerutil.Provider("renderpdf")
 	providerVersion = "renderpdf-provider/v1:convert-then-pdf-text;word=pages;other=degraded"
@@ -58,7 +56,7 @@ func ProviderDescriptor(profile ProviderProfile) (document.RenditionDescriptor, 
 	}
 	identity := providerVersion + "\x00" + ConverterVersion + "\x00" + WarmupContractVersion + "\x00" +
 		pdfproduction.PDFTextPolicy + "\x00" + formatdetect.DetectionImplementationID + "\x00" +
-		strings.Join(SupportedFormats(), ",") + "\x00" +
+		strings.Join(supportedFormats(), ",") + "\x00" +
 		strconv.FormatInt(profile.MaxDocumentBytes, 10) + "\x00" + strconv.FormatInt(profile.MaxPages, 10)
 	// Every render profile is a catalog row; a profile without one is a build
 	// defect, not a runtime condition.
@@ -142,7 +140,7 @@ func (p *Provider) Render(
 	receipt, err := providerutil.NewReceipt(renderProvider, providerutil.Receipt{
 		Descriptor: p.descriptor, Authorization: authorization, SourceSHA256: metadata.SHA256,
 		UploadSHA256: metadata.SHA256, OperationID: "renderpdf-" + authorization.RenditionRequestFingerprint,
-		StartedAt: started, CompletedAt: recordtime.Now().UTC(), Warnings: []string{WarningConvertedFormat},
+		StartedAt: started, CompletedAt: recordtime.Now().UTC(), Warnings: []string{document.RenditionWarningConvertedFormat},
 		Conversion: conversionRecord(converted.Receipt()),
 		Usage:      document.RenditionUsage{Requests: 1, InputBytes: int64(len(source)), OutputBytes: int64(written), Units: pages},
 	})
@@ -158,7 +156,7 @@ func (p *Provider) Render(
 func (p *Provider) convertSource(
 	ctx context.Context, operation *providerutil.Operation, source []byte, metadata document.AuthorizedUploadMetadata,
 ) (*Result, error) {
-	formatID, err := DetectedFormat(source, metadata.MediaType)
+	formatID, err := detectedFormat(source, metadata.MediaType)
 	if err != nil || !Supports(formatID) {
 		return nil, renderProvider.Classified(
 			document.RenditionErrorUnsupportedInput, "source is not a supported office format", err)

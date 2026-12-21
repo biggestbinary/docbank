@@ -63,7 +63,7 @@ func TestProviderWordKeepsPageUnits(t *testing.T) {
 		assert.Equal(t, int64(index+1), unit.Locator.Start)
 		assert.Contains(t, unit.Text, "synthetic")
 	}
-	assert.Contains(t, result.Receipt.Warnings, WarningConvertedFormat)
+	assert.Contains(t, result.Receipt.Warnings, document.RenditionWarningConvertedFormat)
 	// The receipt names the exact conversion, so retained text traces to it.
 	conversion := result.Receipt.Conversion
 	require.NotNil(t, conversion)

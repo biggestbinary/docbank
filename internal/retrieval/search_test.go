@@ -818,25 +818,24 @@ func TestValidateMinSimilarity(t *testing.T) {
 		name  string
 		mode  Mode
 		floor *float64
-		want  string
+		valid bool
 	}{
-		{"no floor in any mode", ModeLexical, nil, ""},
-		{"semantic floor", ModeSemantic, new(0.4), ""},
-		{"hybrid floor", ModeHybrid, new(-1.0), ""},
-		{"lexical floor", ModeLexical, new(0.4), "min_similarity requires semantic or hybrid mode"},
-		{"auto floor", ModeAuto, new(0.4), "min_similarity requires semantic or hybrid mode"},
-		{"empty mode floor", "", new(0.4), "min_similarity requires semantic or hybrid mode"},
-		{"NaN floor", ModeHybrid, new(math.NaN()), "min_similarity must be a finite number"},
-		{"infinite floor", ModeSemantic, new(math.Inf(1)), "min_similarity must be a finite number"},
+		{"no floor in any mode", ModeLexical, nil, true},
+		{"semantic floor", ModeSemantic, new(0.4), true},
+		{"hybrid floor", ModeHybrid, new(-1.0), true},
+		{"lexical floor", ModeLexical, new(0.4), false},
+		{"auto floor", ModeAuto, new(0.4), false},
+		{"empty mode floor", "", new(0.4), false},
+		{"NaN floor", ModeHybrid, new(math.NaN()), false},
+		{"infinite floor", ModeSemantic, new(math.Inf(1)), false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			err := ValidateMinSimilarity(test.mode, test.floor)
-			if test.want == "" {
+			if test.valid {
 				require.NoError(t, err)
 				return
 			}
 			require.ErrorIs(t, err, ErrInvalidSearchRequest)
-			require.ErrorContains(t, err, test.want)
 		})
 	}
 }

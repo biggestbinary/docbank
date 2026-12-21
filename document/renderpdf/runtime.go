@@ -1,6 +1,7 @@
 package renderpdf
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/v2"
@@ -59,7 +60,7 @@ func defaultRuntimeRootsForArch(goarch string) []string {
 }
 
 // DiscoverRuntime snapshots declared regular files and explicit safe symlinks.
-func DiscoverRuntime(roots []string) (RuntimeManifest, error) {
+func DiscoverRuntime(ctx context.Context, roots []string) (RuntimeManifest, error) {
 	manifest := RuntimeManifest{}
 	seen := make(map[string]struct{})
 	var total int64
@@ -67,7 +68,7 @@ func DiscoverRuntime(roots []string) (RuntimeManifest, error) {
 		if !filepath.IsAbs(root) || filepath.Clean(root) != root {
 			return RuntimeManifest{}, errors.New("runtime root must be absolute and clean")
 		}
-		if err := discoverRuntimePath(root, root, true, &manifest, seen, &total); err != nil {
+		if err := discoverRuntimePath(ctx, root, root, true, &manifest, seen, &total); err != nil {
 			return RuntimeManifest{}, err
 		}
 	}
@@ -88,7 +89,10 @@ func DiscoverRuntime(roots []string) (RuntimeManifest, error) {
 	return manifest, nil
 }
 
-func discoverRuntimePath(path, guest string, selectedRoot bool, manifest *RuntimeManifest, seen map[string]struct{}, total *int64) error {
+func discoverRuntimePath(ctx context.Context, path, guest string, selectedRoot bool, manifest *RuntimeManifest, seen map[string]struct{}, total *int64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	info, err := os.Lstat(path)
 	if err != nil {
 		return err
@@ -104,6 +108,9 @@ func discoverRuntimePath(path, guest string, selectedRoot bool, manifest *Runtim
 			if walkErr != nil {
 				return walkErr
 			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			relative, err := filepath.Rel(path, current)
 			if err != nil {
 				return err
@@ -116,7 +123,7 @@ func discoverRuntimePath(path, guest string, selectedRoot bool, manifest *Runtim
 				return errors.New("runtime path depth exceeds limit")
 			}
 			if entry.Type()&os.ModeSymlink != 0 {
-				return discoverRuntimeSymlink(current, target, false, manifest, seen, total)
+				return discoverRuntimeSymlink(ctx, current, target, false, manifest, seen, total)
 			}
 			if entry.IsDir() {
 				return nil
@@ -131,13 +138,13 @@ func discoverRuntimePath(path, guest string, selectedRoot bool, manifest *Runtim
 			return addRuntimeFile(current, target, info, manifest, seen, total)
 		})
 	case os.ModeSymlink:
-		return discoverRuntimeSymlink(path, guest, selectedRoot, manifest, seen, total)
+		return discoverRuntimeSymlink(ctx, path, guest, selectedRoot, manifest, seen, total)
 	default:
 		return sandbox.ErrRuntimeSpecialFile
 	}
 }
 
-func discoverRuntimeSymlink(path, guest string, selectedRoot bool, manifest *RuntimeManifest, seen map[string]struct{}, total *int64) error {
+func discoverRuntimeSymlink(ctx context.Context, path, guest string, selectedRoot bool, manifest *RuntimeManifest, seen map[string]struct{}, total *int64) error {
 	target, err := os.Readlink(path)
 	if err != nil {
 		return err
@@ -151,7 +158,7 @@ func discoverRuntimeSymlink(path, guest string, selectedRoot bool, manifest *Run
 		return err
 	}
 	if info.IsDir() {
-		return discoverRuntimePath(resolved, guest, false, manifest, seen, total)
+		return discoverRuntimePath(ctx, resolved, guest, false, manifest, seen, total)
 	}
 	if !selectedRoot && target != "" && !filepath.IsAbs(target) &&
 		filepath.Clean(target) == target && !strings.Contains(target, "..") {
