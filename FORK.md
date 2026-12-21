@@ -171,6 +171,7 @@ Authoritative chronological ledger of every change on `biggestbinary/docbank` re
 | #43 (this PR) | feature | `document/layout` (engine interface and `layout.local-v1` provider at `local_process`), `document/docling` (`LayoutEngine` for a Docling Serve on loopback), `document/providerhttp.NewLoopbackClient` (shared with `glmocr`), `[local_layout]` config, built-in `local-layout` profile with local consent, text qualification for pdf, png and jpeg; guide `docs/usage/local-layout.md`. | Scanned PDFs, tables and images need layout, table structure and OCR without leaving the host; the daemon reuses an already-running Docling Serve and never starts one (kata `act4`). | hold |
 | #44 (this PR) | refactor | Maintainability audit (kata `pxgy`) fixes for series 1, 2a and 3. `internal/daemonconn`, `document/renderpdf`: file I/O takes the caller context (`WriteRecord`, `DiscoverRuntime`); unexport `supportedFormats`, `detectedFormat`, `validateRuntime` and drop the `WarningConvertedFormat` re-export. `document/pdftext`: OCR receipt `Requests` reports what the processor measured and `OutputBytes` includes failed-page placeholders. `internal/store`: `ReplaceContentWithOrigin` and `ReplaceContentWithReceipt` share one admission and transaction path. Tests: drop the GLM-OCR endpoint loop from `pdftext`, the CSS matrix repeat from `mhtml` and error-prose asserts from `retrieval`. `FORK.md`: series 1 and 2a patch notes and the client contract table (protocol `150`, optional `supersedes`). | Keep the code upstream would own consistent with the context-first I/O rule, shrink exported surface with no caller, keep each validation tested in its owning package, and make the ledger match the code. | upstream (1, 2a, 3) |
 | #47 (this PR) | refactor | Audit round 2 (kata `pxgy`, owner usage rule). `internal/daemonconn`, docs: drop the Windows DACL claims (Linux only) and name the kit gap and kata `bmab` on `WriteRecord`. `document/pdftext`: `pageSource` uses a random per-call version label instead of a UUID built from the digest. Tests removed or trimmed to outcomes (the supersession and API-only route checks that guard distinct behavior stay) in `pdftext`, `mhtmlparse`, `mhtml`, `renderpdf`, `cmd/docbank`, `internal/api`, `internal/retrieval`, `internal/processing` and `internal/store`. | The runtime record is Linux-only in our deployment; a made-up UUID looked like a stored version identity; tests that pin text, counts or duplicate another package's checks hide real regressions. | upstream (1, 2a, 3, 4) |
+| #49 (this PR) | stability | `document/internal/mhtmlparse`: CSS that does not lex counts as an external reference, so the warning is kept (fail closed); one comment on why undecodable bytes are not charged. `document` (`section_anchors.go`, `golden-v1/link-and-emphasis`): heading titles keep a link label when the URL holds parentheses and drop `_` emphasis. Landed on `main` only; the r3 rebuild carries it (kata `j8dj`). | Malformed CSS could hide a real external reference; a `(` in a link URL cut the anchor text. Both are edge cases (none in a Falcon corpus scan), kept small. | upstream (2a, 2b2, 3) |
 
 Fork-only paths, excluded from every series: `FORK.md`, `scripts/fork-evals/`,
 the `eval` target in `Makefile`, the `docbank_eval` lines in `.golangci.yml`
@@ -269,6 +270,21 @@ diff or commit message contains it.
 | 2b | `50gn` | Helps every docbank user: upstream `local-text` reads plain text only and has no local email or web-archive path. Split. | Order: 2a; then #21 + #8 (Office and PDF stability); then #14 + #15 + the #18 replay fix together. OCR commit `7f4d6e10e` and the `local-text-upgrade` eval stay fork-only unless a usage audit shows we use them. |
 | 4 | `6gjs` | Eligible after small edits. | Upstream sees no key rename: it only gains `[intake] api_only` and `[mcp] tools`. The `[substrate]` rename is fork history. Squash fixup `c532fd406` and fix the `ed51f42b4` message to say protocol 145. |
 
+Owner decisions of 2026-12-21 on the `pxgy` round-1 questions:
+
+- **MHTML budgets (S2a-1):** keep the current behavior. A part that cannot be
+  decoded is thrown away unread (`io.Discard`) and is not charged to the part
+  or expanded byte budgets, because the 50 MB source limit already bounds the
+  work. A scan of 40 Falcon MHTML files (437 parts) found no undecodable part.
+- **CSS recovery (S2a-4):** MHTML treats CSS that fails to lex as a possible
+  external reference, so `external_references_blocked` is still emitted (fail
+  closed). It does not recover partial references. EPUB stays strict. The same
+  scan found no CSS lex error in 1,793 blocks.
+- **Section anchors (S3-1):** a link destination may hold balanced
+  parentheses, and `_` emphasis is removed like `*` (an underscore between two
+  letters or numbers stays, as in `snake_case`). The grammar stays
+  `docbank-section-anchor/v1` because nothing in production uses it yet.
+
 ### PR readiness
 
 An item is ready for the upstream PR only when every column is ✅.
@@ -284,12 +300,12 @@ Decision: PR (send upstream), Fork (keep on fork only), Remove.
 | 1 | Owner-only runtime record (#1) | PR | ✅ live `daemon status` reads it | ✅ `WriteRecord` takes the daemon context (#44) | ⏳ pxgy | — | ❌ | ❌ |
 | 1 | Windows protected DACL (#1) | Remove | ❌ Linux only | — | — | — | — | — |
 | 1 | Per-page PDF text-or-OCR (#5, #19) | Fork | ❌ daemon never sets `PDFOCR` | ⏳ fake version UUID (pxgy); receipt counts fixed (#44) | ✅ GLM-OCR endpoint loop dropped (#44) | — | — | — |
-| 2a | Web archives: MHTML, MHT, Confluence Word `.doc` (#7, #9, #11, #20) | PR | ✅ 93 of 100 sampled Confluence `.doc` files are MHTML | ✅ fuzz claim removed | ✅ CSS matrix repeat dropped (#44) | — | ❌ | ❌ |
+| 2a | Web archives: MHTML, MHT, Confluence Word `.doc` (#7, #9, #11, #20) | PR | ✅ 93 of 100 sampled Confluence `.doc` files are MHTML | ✅ fuzz claim removed; malformed CSS fails closed; undecodable bytes stay uncharged by decision (this PR) | ✅ CSS matrix repeat dropped (#44) | — | ❌ | ❌ |
 | 2a | Sandboxed Office renditions (#6) | Fork | ❌ `[office_pdf]` not configured; ODF and Visio needed after the_librarian#8v3h | ⏳ explicit `officeRuntimeFor` (pxgy) | ⏳ pxgy | — | — | — |
 | 3 | Lane scores, floor, actual mode (#3, #12) | PR | ✅ `docbank_retriever.py` | ✅ | ✅ error-prose asserts dropped (#44) | ❌ eval (pxgy) | ❌ | ❌ |
 | 3 | Origin bound to version (#16, #25) | PR | ✅ `docbank_document_store.py`, collector `docbank_publish.py` | ✅ one replacement path (#44) | ⏳ pxgy | ❌ eval (pxgy) | ❌ | ❌ |
 | 3 | Retained-version fences (#17) | PR | ✅ `docbank_retriever.py`, `docbank_reads.py` | ✅ | ⏳ pxgy | ❌ eval (pxgy) | ❌ | ❌ |
-| 3 | Section anchors, fail-closed citations (#22, #23, #24) | PR | ✅ `docbank_reads.py` | ✅ | ⏳ pxgy | ❌ eval (pxgy) | ❌ | ❌ |
+| 3 | Section anchors, fail-closed citations (#22, #23, #24) | PR | ✅ `docbank_reads.py` | ✅ link `(` and `_` emphasis fixed in `v1` (this PR) | ⏳ pxgy | ❌ eval (pxgy) | ❌ | ❌ |
 | 2b1 | Office runtime once, shared PDF page reader (#21, #8) | PR | ✅ the_librarian `docbank_extractor.py`, owner-scripts `vault-sync.py` | ✅ split (50gn) | ✅ duplicate tests dropped (50gn) | — | ❌ | ❌ |
 | 2b2 | Local-text routing, consent carry-over, replay (#14, #15, #18) | PR | ✅ the_librarian `docbank_extractor.py`, `docbank_retriever.py`; collector `email.py` | ✅ split and simplified (50gn) | ✅ duplicate tests dropped (50gn) | ⏳ re-run the eval on 2b2 | ❌ | ❌ |
 | 2b2 | Warnings on rendition text windows; `localtext.Profile.PDFOCR` | Remove | ❌ no consumer reads them (`docbank_reads.py`, live config) | ✅ removed from 2b2 (50gn) | — | — | — | — |
@@ -304,9 +320,15 @@ Still open:
    for series 1, 2a and 3. Kata `pxgy` continues in a new fork PR with the
    remaining rows and series 4. Kata `50gn` split series 2b into 2b1 and 2b2.
 2. Windows and PostgreSQL runs were not done for any series.
-3. Owner: confirm the landing order 1, 2a, 2b1, 2b2, 3, 4. If series 3 lands
-   before 2b2, rebase 2b2's `SearchResult` change onto it.
-4. Apply #44's `renderpdf` unexports and context threading when 2a is
+3. Landing order 1, 2a, 2b1, 2b2, 3, 4 is confirmed by the owner (2026-12-21).
+   Series 3 now lands after 2b2, so it carries no `SearchResult` rebase for
+   2b2.
+4. The r3 rebuild (Kata `j8dj`) must carry this PR's fixes, which landed on
+   fork `main` only: the fail-closed CSS check in `mhtmlparse` (2a and 2b2,
+   where the MHTML reader lives) and the heading-title fix in
+   `document/section_anchors.go` with its golden file (series 3). The r2
+   branches stay unchanged.
+5. Apply #44's `renderpdf` unexports and context threading when 2a is
    refreshed, and derive earlier-consent fingerprints from
    `ProcessingProfileV1` without building a candidate `Service` (50gn proposals).
 

@@ -29,8 +29,10 @@ these fields:
 ## The grammar (`docbank-section-anchor/v1`)
 
 1. Reduce each heading to plain text: a link keeps its label; HTML tags,
-   backslash escapes, and emphasis or code marks go; whitespace collapses; the
-   result is NFC-normalized and stops at 160 code points.
+   backslash escapes, and emphasis or code marks (`*`, `_`, `` ` ``, `~~`) go; an
+   underscore between two letters or numbers stays, as in `snake_case`; a link
+   destination may hold balanced parentheses; whitespace collapses; the result
+   is NFC-normalized and stops at 160 code points.
 2. Make the slug: lowercase, each space becomes `-`, and keep only letters,
    numbers, combining marks, `-`, and `_`. Text with none of those is `section`.
 3. A slug already used by an earlier sibling under the same parent gets `-2`,
