@@ -132,19 +132,90 @@ func AssignSectionAnchors(headings []SectionHeading) []SectionAnchor {
 
 var (
 	headingHTMLTag = regexp.MustCompile(`<[^>]*>`)
-	headingLink    = regexp.MustCompile(`!?\[([^\]]*)\]\([^)]*\)`)
 	headingEscape  = regexp.MustCompile("\\\\([!-/:-@\\[-`{-~])")
 	headingMarks   = strings.NewReplacer("*", "", "`", "", "~~", "")
 )
+
+// reduceHeadingLinks replaces each inline link or image, [label](destination),
+// with its label. The destination may hold balanced parentheses, as in a URL
+// such as https://x.test/a_(b), and a backslash escapes a parenthesis. A link
+// whose destination never closes is left as written.
+func reduceHeadingLinks(markdown string) string {
+	var out strings.Builder
+	for i := 0; i < len(markdown); {
+		if (markdown[i] == '!' && strings.HasPrefix(markdown[i+1:], "[")) || markdown[i] == '[' {
+			start := i
+			if markdown[i] == '!' {
+				start++
+			}
+			if label, end, ok := inlineLink(markdown, start); ok {
+				out.WriteString(label)
+				i = end
+				continue
+			}
+		}
+		out.WriteByte(markdown[i])
+		i++
+	}
+	return out.String()
+}
+
+// inlineLink parses [label](destination) at markdown[start] and returns the
+// label and the index after the closing parenthesis.
+func inlineLink(markdown string, start int) (label string, end int, ok bool) {
+	closeLabel := strings.IndexByte(markdown[start:], ']')
+	if closeLabel < 0 || strings.IndexByte(markdown[start+1:start+closeLabel], '[') >= 0 {
+		return "", 0, false
+	}
+	open := start + closeLabel + 1
+	if open >= len(markdown) || markdown[open] != '(' {
+		return "", 0, false
+	}
+	depth := 0
+	for j := open; j < len(markdown); j++ {
+		switch markdown[j] {
+		case '\\':
+			j++
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return markdown[start+1 : start+closeLabel], j + 1, true
+			}
+		}
+	}
+	return "", 0, false
+}
+
+// stripEmphasisUnderscores removes "_" emphasis marks the way "*" is removed,
+// but keeps an underscore with a letter or number on both sides, which is part
+// of a word such as snake_case and is not emphasis.
+func stripEmphasisUnderscores(text string) string {
+	runes := []rune(text)
+	var out strings.Builder
+	for i, r := range runes {
+		if r == '_' {
+			inWord := i > 0 && i+1 < len(runes) && isWordRune(runes[i-1]) && isWordRune(runes[i+1])
+			if !inWord {
+				continue
+			}
+		}
+		out.WriteRune(r)
+	}
+	return out.String()
+}
+
+func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }
 
 // PlainHeadingTitle reduces a heading's Markdown to NFC text: a link keeps its
 // label; HTML tags, backslash escapes and emphasis marks go; whitespace
 // collapses; and the result stops at MaxTextOutlineTitleChars characters.
 func PlainHeadingTitle(markdown string) string {
 	plain := headingHTMLTag.ReplaceAllString(markdown, "")
-	plain = headingLink.ReplaceAllString(plain, "$1")
+	plain = reduceHeadingLinks(plain)
 	plain = headingEscape.ReplaceAllString(plain, "$1")
-	plain = headingMarks.Replace(plain)
+	plain = stripEmphasisUnderscores(headingMarks.Replace(plain))
 	plain = norm.NFC.String(strings.Join(strings.Fields(plain), " "))
 	if utf8.RuneCountInString(plain) > MaxTextOutlineTitleChars {
 		plain = strings.TrimSpace(string([]rune(plain)[:MaxTextOutlineTitleChars]))

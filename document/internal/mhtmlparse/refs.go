@@ -41,7 +41,7 @@ func (archive *Archive) HasExternalReference(source []byte) bool {
 		case html.EndTagToken:
 			inStyle = false
 		case html.TextToken:
-			if inStyle && archive.anyExternal(cssRefs(string(tokenizer.Text()))) {
+			if inStyle && archive.cssHasExternalReference(string(tokenizer.Text())) {
 				return true
 			}
 		case html.CommentToken, html.DoctypeToken:
@@ -54,7 +54,7 @@ func (archive *Archive) tokenHasExternalReference(token html.Token) bool {
 	for _, attr := range token.Attr {
 		key := strings.ToLower(attr.Key)
 		switch {
-		case key == "style" && archive.anyExternal(cssRefs(attr.Val)):
+		case key == "style" && archive.cssHasExternalReference(attr.Val):
 			return true
 		case key == "srcset" && archive.srcsetHasExternalReference(attr.Val):
 			return true
@@ -74,16 +74,12 @@ func (archive *Archive) srcsetHasExternalReference(srcset string) bool {
 	return false
 }
 
-func cssRefs(css string) []string {
+// cssHasExternalReference reports whether css names an external resource. CSS
+// that does not lex cannot be proven free of one, so it counts as external and
+// the rendition keeps its external_references_blocked warning (fail closed).
+func (archive *Archive) cssHasExternalReference(css string) bool {
 	refs, err := cssrefs.References([]byte(css))
-	if err != nil {
-		return nil
-	}
-	return refs
-}
-
-func (archive *Archive) anyExternal(refs []string) bool {
-	return slices.ContainsFunc(refs, archive.isExternal)
+	return err != nil || slices.ContainsFunc(refs, archive.isExternal)
 }
 
 func isResourceAttribute(element, attribute string) bool {

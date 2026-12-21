@@ -32,6 +32,7 @@ func TestHasExternalReference(t *testing.T) {
 		{"iframe ftp", `<iframe src="ftp://example.test/f"></iframe>`, true},
 		{"css escape hides the function name", `<style>p{background:u\72l(https://example.test/a.png)}</style>`, true},
 		{"css escape hides the scheme", `<style>p{background:url("htt\70s://example.test/a.png")}</style>`, true},
+		{"malformed CSS with an external url fails closed", "<style>p{background:url(https://example.test/a.png)} q{content:\"broken\nstring\"}</style>", true},
 		{"comment then real url", `<style>/* url(https://example.test/a.png) */p{background:url(https://example.test/b.png)}</style>`, true},
 
 		{"url in a style comment", `<style>/* url(https://example.test/a.png) */p{margin:0}</style>`, false},

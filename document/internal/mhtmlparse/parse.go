@@ -192,6 +192,8 @@ func (w *walker) part(part *multipart.Part, depth int) error {
 	decoded, err := transferReader(part, part.Header.Get("Content-Transfer-Encoding"))
 	if err != nil {
 		leaf.Undecodable = true
+		// The bytes are discarded, not kept or charged: the source size limit
+		// already bounds this work.
 		_, _ = io.Copy(io.Discard, part)
 		w.archive.Parts = append(w.archive.Parts, leaf)
 		return nil //nolint:nilerr // an undecodable part is recorded as such and does not fail the archive

@@ -186,3 +186,17 @@ func TestHeadingAnchorIgnoresLongLinkDestination(t *testing.T) {
 	require.Equal(t, document.AssignSectionAnchors([]document.SectionHeading{short.SectionHeading()}),
 		document.AssignSectionAnchors([]document.SectionHeading{long.SectionHeading()}))
 }
+
+func TestPlainHeadingTitleKeepsLinkLabelsAndDropsEmphasis(t *testing.T) {
+	t.Parallel()
+	for markdown, want := range map[string]string{
+		"[Guide](https://x.test/a_(b)_c)":           "Guide",
+		"See [the guide](https://x.test/a(b)c) now": "See the guide now",
+		"![alt text](img/a(1).png)":                 "alt text",
+		"_Guide_ and *Setup*":                       "Guide and Setup",
+		"snake_case_name":                           "snake_case_name",
+		"[open link](https://x.test/a":              "[open link](https://x.test/a",
+	} {
+		require.Equal(t, want, document.PlainHeadingTitle(markdown), markdown)
+	}
+}
