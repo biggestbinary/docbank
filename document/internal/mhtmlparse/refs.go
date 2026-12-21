@@ -20,8 +20,8 @@ import (
 //
 // CSS comes from <style> elements and style attributes and is read with a
 // lexer, so url() inside a comment is ignored and an escape such as u\rl( is
-// seen. CSS the lexer rejects (an unterminated string, an invalid URL) yields
-// no references at all, so such a block is not counted as external.
+// seen. CSS the lexer rejects (an unterminated string, an invalid URL) cannot
+// be proven free of an external reference, so it counts as one (fail closed).
 func (archive *Archive) HasExternalReference(source []byte) bool {
 	if archive.known == nil {
 		archive.known = archive.knownLocators()

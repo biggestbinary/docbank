@@ -176,6 +176,13 @@ func inlineLink(markdown string, start int) (label string, end int, ok bool) {
 		switch markdown[j] {
 		case '\\':
 			j++
+		case '"', '\'':
+			// A quoted link title follows whitespace; its parentheses do not count.
+			if markdown[j-1] == ' ' && j > open+1 {
+				if closing := strings.IndexByte(markdown[j+1:], markdown[j]); closing >= 0 {
+					j += closing + 1
+				}
+			}
 		case '(':
 			depth++
 		case ')':
@@ -206,7 +213,7 @@ func stripEmphasisUnderscores(text string) string {
 	return out.String()
 }
 
-func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }
+func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r) }
 
 // PlainHeadingTitle reduces a heading's Markdown to NFC text: a link keeps its
 // label; HTML tags, backslash escapes and emphasis marks go; whitespace
@@ -215,7 +222,7 @@ func PlainHeadingTitle(markdown string) string {
 	plain := headingHTMLTag.ReplaceAllString(markdown, "")
 	plain = reduceHeadingLinks(plain)
 	plain = headingEscape.ReplaceAllString(plain, "$1")
-	plain = stripEmphasisUnderscores(headingMarks.Replace(plain))
+	plain = stripEmphasisUnderscores(norm.NFC.String(headingMarks.Replace(plain)))
 	plain = norm.NFC.String(strings.Join(strings.Fields(plain), " "))
 	if utf8.RuneCountInString(plain) > MaxTextOutlineTitleChars {
 		plain = strings.TrimSpace(string([]rune(plain)[:MaxTextOutlineTitleChars]))

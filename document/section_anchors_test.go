@@ -194,6 +194,9 @@ func TestPlainHeadingTitleKeepsLinkLabelsAndDropsEmphasis(t *testing.T) {
 		"See [the guide](https://x.test/a(b)c) now": "See the guide now",
 		"![alt text](img/a(1).png)":                 "alt text",
 		"_Guide_ and *Setup*":                       "Guide and Setup",
+		"[Guide](https://x.test \"Guide (draft\")":  "Guide",
+		"[Guide](https://x.test \"Guide) draft\")":  "Guide",
+		"cafe\u0301_menu":                           "caf\u00e9_menu",
 		"snake_case_name":                           "snake_case_name",
 		"[open link](https://x.test/a":              "[open link](https://x.test/a",
 	} {
