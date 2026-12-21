@@ -198,11 +198,16 @@ generation has been sent upstream.
 | `1-security-resilience` | #1, #5, #19 | 2 | 17 files +1218/-50 / 8 files +505/-48 | 143 | none |
 | `2a-office-and-web-archives` | #6, #7, #9, #11, #20 | 4 | 80 files +4303/-385 / 32 files +2236/-264 | 143 | none |
 | `3-search-provenance` | #3, #12, #16, #17, #22, #23, #24, #25 | 11 | 137 files +5479/-483 / 54 files +2118/-392 | 144 | none |
-| `2b-local-text-routing` | #8, #14, #15, #21 (plus 1, 2a and 3) | 23 | 255 files +12876/-1040 / 102 files +5850/-766 | 144 | 1, 2a, 3 |
+| `2b1-office-pdf-stability` | #8, #21 (plus 2a) | 8 (2 new) | 97 files +4514/-491 / 35 files +2297/-298 | 143 | 2a |
+| `2b2-local-text-routing` | #14, #15, #18 (plus 2a and 2b1) | 10 (2 new) | 127 files +6445/-604 / 52 files +3429/-403 | 143 | 2a, 2b1 |
 | `4-deployment-controls` | #2, #10, #26 | 2 | 25 files +948/-22 / 12 files +343/-18 | 145 | none |
 
-Protocol revisions: upstream is `143`. Series 3 takes `144` (series 2b inherits
-it) and series 4 takes `145`, so the two no longer collide and merging both gives
+Kata `50gn` split the old `2b-local-text-routing` branch (`638dad17`, 23
+commits, needed 1, 2a and 3) into 2b1 and 2b2. Neither needs series 1 or 3.
+The old branch is superseded; do not send it.
+
+Protocol revisions: upstream is `143`. Series 2b1 and 2b2 stay on `143`.
+Series 3 takes `144` and series 4 takes `145`, so the two no longer collide and merging both gives
 `145`. Send them in the order below and re-check the number against
 `upstream/main` first; whichever series goes second must renumber if upstream has
 moved. The fork's own `148` to `150` are history and never carry over.
@@ -216,6 +221,7 @@ this host has no SQLite headers for the cgo build):
 | `make test` | Every series, the 2b + 4 merge and unmodified `upstream/main` fail the same 19 tests, all of which need Unix sockets or a sandbox this host's temp path cannot provide (`bind: invalid argument`; `document/internal/providerutil/sandbox`, `document/trafilatura`, `cmd/docbank` daemon lifecycle). That is the baseline, not a series defect. |
 | `python3 docs/scripts/check_markdown_sources.py` | Passes on every series. |
 | `npm test -- src/uploadMediaType.test.ts` | Passes in series 2a and 2b. |
+| 2b1 and 2b2 (Kata `50gn`, 2026-12-21) | `make lint-ci` 0 issues, docs check and `prek` pass on both; `make test` shows only the host baseline failures. The rows above describe the pre-split 2b. |
 
 Reproducible series defects found by this run and fixed in the r2 branches:
 series 3 and 2b failed lint on current `main` (`goconst` x6, `recvcheck`) and the
@@ -225,7 +231,7 @@ had anchor golden files that Windows checkouts rewrite (CRLF); series 2b had a
 POSIX-only Office test path; series 3 and 4 both used protocol `144`. Windows
 runs themselves have not been done here.
 
-Land them in this order: 1, 2a, 3, 2b, then 4. Series 3 adds one SQLite index
+Land them in this order (owner to confirm): 1, 2a, 2b1, 2b2, 3, then 4. Series 3 adds one SQLite index
 and one PostgreSQL migration (`000009_ingest_source_lookup`) with its schema
 contract file, which also lifts the schema contract test.
 
@@ -241,7 +247,7 @@ Dependencies found while building (for reordering): #19 needs #5; #11 needs #6,
 #22 and #23; #10 needs #2; #8 needs #6.
 
 To rebuild a series after upstream moves, rebase the branch onto the new
-`upstream/main` (series 2b onto series 3), re-run lint, and update the sizes
+`upstream/main` (2b1 onto 2a, 2b2 onto 2b1), re-run lint, and update the sizes
 above. Kata `pw9w` (fork CI) stays separate from this ledger.
 
 ## Owner review
@@ -283,9 +289,10 @@ Decision: PR (send upstream), Fork (keep on fork only), Remove.
 | 3 | Origin bound to version (#16, #25) | PR | ✅ `docbank_document_store.py`, collector `docbank_publish.py` | ✅ one replacement path (#44) | ⏳ pxgy | ❌ eval (pxgy) | ❌ | ❌ |
 | 3 | Retained-version fences (#17) | PR | ✅ `docbank_retriever.py`, `docbank_reads.py` | ✅ | ⏳ pxgy | ❌ eval (pxgy) | ❌ | ❌ |
 | 3 | Section anchors, fail-closed citations (#22, #23, #24) | PR | ✅ `docbank_reads.py` | ✅ | ⏳ pxgy | ❌ eval (pxgy) | ❌ | ❌ |
-| 2b | Office and PDF stability (#21, #8) | PR | ⏳ split and audit (50gn) | ⏳ | ⏳ | — | ❌ | ❌ |
-| 2b | Local-text routing, consent carry-over, replay (#14, #15, #18) | PR | ⏳ routes the MHTML `.doc` files (50gn) | ⏳ | ⏳ | — | ❌ | ❌ |
-| 2b | OCR for pages without text (`7f4d6e10e`) | Fork | ⏳ audit (50gn) | — | — | — | — | — |
+| 2b1 | Office runtime once, shared PDF page reader (#21, #8) | PR | ✅ the_librarian `docbank_extractor.py`, owner-scripts `vault-sync.py` | ✅ split (50gn) | ✅ duplicate tests dropped (50gn) | — | ❌ | ❌ |
+| 2b2 | Local-text routing, consent carry-over, replay (#14, #15, #18) | PR | ✅ the_librarian `docbank_extractor.py`, `docbank_retriever.py`; collector `email.py` | ✅ split and simplified (50gn) | ✅ duplicate tests dropped (50gn) | ⏳ re-run the eval on 2b2 | ❌ | ❌ |
+| 2b2 | Warnings on rendition text windows; `localtext.Profile.PDFOCR` | Remove | ❌ no consumer reads them (`docbank_reads.py`, live config) | ✅ removed from 2b2 (50gn) | — | — | — | — |
+| 2b | OCR for pages without text (`7f4d6e10e`), `local-text-upgrade` eval | Fork | ❌ scans go to local Docling (`docbank_extractor.py`) | — | — | — | — | — |
 | 4 | `[intake] api_only`, `GET /api/v1/restrictions` (#2, #10, #26) | PR | ✅ live vault config, `docbank_document_store.py` | ⏳ squash fixup, protocol 145 (pxgy) | ⏳ pxgy | — | ❌ | ❌ |
 | 4 | `[mcp] tools` (#26) | PR | ✅ live vault sets `tools = []`: no docbank MCP tools reach agent context | ⏳ with the row above | ⏳ pxgy | — | ❌ | ❌ |
 | 4 | Unknown MCP tool name fails startup (#26) | Fork | ❌ never runs with an empty list | — | — | — | — | — |
@@ -294,8 +301,13 @@ Still open:
 
 1. Apply the readiness rows above. Fork PR #44 landed the first `pxgy` pass
    for series 1, 2a and 3. Kata `pxgy` continues in a new fork PR with the
-   remaining rows and series 4. Kata `50gn` splits series 2b.
+   remaining rows and series 4. Kata `50gn` split series 2b into 2b1 and 2b2.
 2. Windows and PostgreSQL runs were not done for any series.
+3. Owner: confirm the landing order 1, 2a, 2b1, 2b2, 3, 4. If series 3 lands
+   before 2b2, rebase 2b2's `SearchResult` change onto it.
+4. Apply #44's `renderpdf` unexports and context threading when 2a is
+   refreshed, and derive earlier-consent fingerprints from
+   `ProcessingProfileV1` without building a candidate `Service` (50gn proposals).
 
 ## Patch notes
 
@@ -384,20 +396,25 @@ heading. Anyone who cites or re-reads documents benefits. Risk: a new, versioned
 grammar. Changed or missing sections failing closed went from 35.9% to 100%,
 and 25 wrong-section reads to 0.
 
-### Series 2b: local-text routing (needs 1, 2a and 3)
+### Series 2b1: Office runtime and PDF page limits (needs 2a)
 
-**One local profile for every local format (#14, #15, #8, #21).** Only plain
-text was indexed by the built-in `local-text` profile. It now routes PDF,
-email, web archive, EPUB and (with `[office_pdf]`) Office files to the readers
-above, still with no hosted provider and no consent grant. Search results and
-rendition windows list `warnings` so a client can weigh converted or OCR text.
-Follow-ups keep an approved vault's consent across the profile change, replay
-an interrupted job, scope warnings to the cited build, share one PDF page reader
-(a memory or time limit is now retryable), and build the Office runtime once.
-Anyone with mixed local files benefits. Risk: consent handling and a larger
-surface. On 21 synthetic files, admitted rose from 6 to 21, searchable from 6 to
-15 and correct warnings from 3 to 15; after an upgrade, semantic search stays
-on.
+**Office runtime and PDF page-limit retries (#21, #8).** A daemon built Office
+runtimes through a package-global map, and a converted PDF that hit a memory or
+time limit failed for good as `policy_rejected`. The daemon now builds one
+Office runtime at startup, and one shared PDF page reader reports those limits
+as retryable `capacity`. Anyone running `[office_pdf]` benefits. Risk: low.
+
+### Series 2b2: local-text routing (needs 2a and 2b1)
+
+**One local profile for every local format (#14, #15, #18).** The built-in
+`local-text` profile indexed plain text only. It now routes PDF, email, web
+archive, EPUB and (with `[office_pdf]`) Office files to the readers above, with
+no hosted provider and no consent grant. Rendition streams and cited search
+hits list build `warnings`, so a client can weigh converted text. Follow-ups
+keep an approved vault's consent across the profile change and replay an
+interrupted job. Anyone with mixed local files benefits. Risk: consent handling
+and a larger surface. The pre-split eval (21 synthetic files: admitted 6 to 21,
+searchable 6 to 15, correct warnings 3 to 15) has not been re-run on 2b2.
 
 ### Series 4: deployment controls
 
