@@ -170,6 +170,7 @@ Authoritative chronological ledger of every change on `biggestbinary/docbank` re
 | #36 (this PR) | refactor | `document` (`IndexMarkdownSections`, `MarkdownSections.Innermost`), `document/rendition_locators.go`, `internal/processing/text_sections.go`: one heading-stack closure, anchor, trimmed line span and content hash shared by search-hit section locators and the retained-text outline. Byte, rune and envelope-offset counting stay with each caller; no wire or API shape changes. | Two copies of the same section rules could drift, so a search locator might stop reading back through the outline. | fork-only (hold) |
 | #42 (this PR) | upstream-sync | Merge `kenn-io/docbank:main` (`0d45351e`): llama.cpp image OCR client sharing a `glmocr` transport, amd64 GLM-OCR, photo search by meaning. Resolutions: fork bounds, `SingleAttempt` and loopback `LocalOnly` move into the shared `glmocr` transport; upstream's photo-text consent gate runs before fork earlier-identity consent inheritance; `daemon status` reads photo setup through the fork's single proven connection. | Stay current with upstream and clear the series 1 conflict in `document/glmocr/client.go` before the r3 candidate rebuild (kata `j8dj`). | fork-only (sync) |
 | #43 (this PR) | feature | `document/layout` (engine interface and `layout.local-v1` provider at `local_process`), `document/docling` (`LayoutEngine` for a Docling Serve on loopback), `document/providerhttp.NewLoopbackClient` (shared with `glmocr`), `[local_layout]` config, built-in `local-layout` profile with local consent, text qualification for pdf, png and jpeg; guide `docs/usage/local-layout.md`. | Scanned PDFs, tables and images need layout, table structure and OCR without leaving the host; the daemon reuses an already-running Docling Serve and never starts one (kata `act4`). | hold |
+| #44 (this PR) | refactor | `internal/daemonconn`, `cmd/docbank`: `WriteRecord` takes the daemon context. `document/pdftext`: OCR receipt `Requests` reports what the processor measured, and `OutputBytes` includes failed-page placeholders; drop the GLM-OCR endpoint test that `glmocr` owns. `FORK.md`: series 1 patch notes. | Maintainability audit of series 1 (kata `pxgy`): follow the context-first I/O rule, keep receipts truthful, and keep each validation tested in its owning package. | upstream (1) |
 
 Fork-only paths, excluded from every series: `FORK.md`, `scripts/fork-evals/`,
 the `eval` target in `Makefile`, the `docbank_eval` lines in `.golangci.yml`
@@ -271,17 +272,19 @@ key and shutdown token, and the library that writes it publishes it as
 world-readable. On a shared machine any local user who could reach the vault
 directory could read the key. The record is now created `0600` inside a `0700`
 vault directory owned by the current user (a protected DACL on Windows). Every
-user of a shared host benefits. Risk is low: only the file mode changes. With
-the vault directory widened to `0755`, a second local user could read the
-record before and cannot after.
+user of a shared host benefits. Risk is low: the record file and its vault
+directory become owner-only. With the vault directory widened to `0755`, a
+second local user could read the record before and cannot after.
 
 **Per-page text-or-OCR for PDFs (#5, #19).** A PDF with a text layer on some
 pages and scans on others either lost the scanned pages or failed the whole
 document when one OCR call failed. Each page now uses its embedded text when
 readable and falls back to local OCR otherwise, retries a failing page, and
-marks a page it cannot read with a placeholder. The OCR interface shrank to
-two methods and a single-attempt option, with the same retry counts. Anyone
-importing mixed PDFs benefits. The risk is moderate: more OCR calls on mixed
+marks a page it cannot read with a placeholder. A processor must implement
+`ocr.LocalProcessor` (`Processor` plus `LocalOnly` and `PolicyFingerprint`), so
+a hosted OCR provider cannot be attached by mistake. OCR is a Go-embedder
+opt-in; the daemon does not enable it. Go applications that import mixed PDFs
+benefit. The risk is moderate: more OCR calls on mixed
 files. On six synthetic documents mean per-page recall went from 0.389 (text
 layer only) and 0.667 (whole-document OCR) to 0.922, with no document aborted
 and no page silently dropped.

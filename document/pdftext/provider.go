@@ -124,7 +124,7 @@ func (p *Provider) Render(ctx context.Context, upload document.AuthorizedUpload,
 	if err != nil {
 		return document.RenditionResult{}, err
 	}
-	outputBytes := int64(authorization.MaxTotalResultBytes - remaining)
+	outputBytes := int64(authorization.MaxTotalResultBytes-remaining) + placeholderBytes(entries)
 	warnings := ocrWarnings(ocrPages, failedPages)
 	newReceipt := func(outputBytes int64) (document.RenditionReceipt, error) {
 		return providerutil.NewReceipt(provider, providerutil.Receipt{
@@ -172,6 +172,18 @@ func (p *Provider) readPages(
 		entries[index] = pageEntry{text: page.Text}
 	}
 	return entries, missing, nil
+}
+
+// placeholderBytes is the text written for pages whose OCR failed; readPages
+// and recognize charge the other text to the remaining budget.
+func placeholderBytes(entries []pageEntry) int64 {
+	var total int64
+	for index, entry := range entries {
+		if entry.state == stateFailed {
+			total += int64(len(placeholder(index + 1)))
+		}
+	}
+	return total
 }
 
 func buildPageEvidence(entries []pageEntry, resultBudget int64) (document.SourceEvidenceV1, int, int, error) {
