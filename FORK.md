@@ -49,15 +49,14 @@ contract and its integration test are owned by `the_collector`
 
 | Item | Fork value | Upstream `main` |
 | --- | --- | --- |
-| Daemon protocol revision (`internal/daemonconn/runtime.go`) | `148` | `143` |
+| Daemon protocol revision (`internal/daemonconn/runtime.go`) | `150` | `143` |
 | Storage schema version (`internal/store/store.go`) | `51` | `51` |
 | Auth | `X-Api-Key: <key>` or `Authorization: Bearer <key>`; the daemon always enforces a key | same |
 | Liveness | `/health`; `/api/ping` for `version` during an upgrade (see "API stability for consumers" in `docs/internal/development.md`) | same |
 
 Raise the protocol revision whenever an older running daemon could misread a new
-request. #26 landed `148` on fork `main`; the open PRs are numbered in merge
-order: #27 takes `149` and #28 takes `150`. A PR that merges out of that order
-renumbers. Revisions in the upstream-candidate series are independent of the
+request. #26 landed `148`, #27 `149` and #28 `150` on fork `main`. A PR that
+merges out of order renumbers. Revisions in the upstream-candidate series are independent of the
 fork's numbers (see [Curated series](#curated-series)).
 
 ### Endpoints and headers
@@ -65,7 +64,7 @@ fork's numbers (see [Curated series](#curated-series)).
 | Area | Route | Notes |
 | --- | --- | --- |
 | Upload with origin | `POST /api/v1/uploads` | Query `parent_path` or `parent_id`, `name`. Headers `X-Docbank-Blob-Hash`, `X-Docbank-Blob-Size`, `X-Docbank-Provenance` (JSON origin: `source_kind`, `source_description`, `original_path`, optional `supersedes`), `X-Docbank-URL-Fetch` (refused when `[intake] api_only`). Guide: `docs/usage/upload-provenance.md`. |
-| New revision | `PUT /api/v1/nodes/{id}/content` | Revision-conditional; the same origin header supersedes an earlier receipt. |
+| New revision | `PUT /api/v1/nodes/{id}/content` | Revision-conditional; the same origin header may name an earlier receipt in `supersedes` to retire it. Without `supersedes`, nothing is retired. |
 | Origin of a node | `GET`/`POST /api/v1/nodes/{id}/provenance` | |
 | Find versions by receipt | `GET /api/v1/provenance/versions` | `source_kind`, `source_description`, `limit`, `offset`; returns `active` per version. |
 | Search | `GET`/`POST /api/v1/search` | Request: `mode`, `min_similarity`, `fence`, `scope`, `profile`. Response per hit: `lexical_score`, `semantic_score`; response: `requested_mode`, `actual_mode`, `degradations`, `warnings`. |
@@ -158,8 +157,8 @@ Authoritative chronological ledger of every change on `biggestbinary/docbank` re
 | #24 (`59513c08`) | stability | `internal/processing`, `internal/api`, `internal/mcp`: enforce `expected_content_sha256` on `/text-citations/section`, failing closed with `section_stale` (409) or `section_missing` (404). | — (stability hardening) | upstream (3) |
 | #25 (`827cb938`) | docs/test | `docs/usage/upload-provenance.md`, `internal/api`: replace product-specific examples with neutral `example.receipt/v1` and add superseding-revision lookup test. | Keep provenance docs and tests consumer-neutral so Series 3 can be upstreamed cleanly. | upstream (3, folded in) |
 | #26 (`7087382c`) | refactor | `internal/config`, `internal/api`, `internal/mcp`, `cmd/docbank`: replace `[substrate]` + `/api/v1/substrate` with independent `[intake] api_only`, `[mcp] tools`, and `GET /api/v1/restrictions` (protocol `148`). | Decouple API-only intake from MCP tool filtering so operators can enable either control independently. | upstream (4, with #2 and #10 squashed) |
-| #27 (`open`) | feature | `internal/retrieval`, `internal/processing`, `internal/api`: return section locators on search hits and add `granularity: "section"` ranking (protocol `149`). | Rank and cite matching document sections directly from search without a second outline pass. | hold (open; unreviewed) |
-| #28 (`open`) | feature | `internal/api`, `internal/retrieval`, `internal/processing`: raise exact-version search fence limit from `4,096` to `65,536` versions (protocol `150`). | Support single-query search across large qualified corpora (e.g., 27k+ pinned versions) without sharding requests. | hold (open; unreviewed) |
+| #27 (`d035b72a`) | feature | `internal/retrieval`, `internal/processing`, `internal/api`: return section locators on search hits and add `granularity: "section"` ranking (protocol `149`). | Rank and cite matching document sections directly from search without a second outline pass. | hold (open; unreviewed) |
+| #28 (`57b2f3cb`) | feature | `internal/api`, `internal/retrieval`, `internal/processing`: raise exact-version search fence limit from `4,096` to `65,536` versions (protocol `150`). | Support single-query search across large qualified corpora (e.g., 27k+ pinned versions) without sharding requests. | hold (open; unreviewed) |
 | #29 (`32136461`) | docs/test | `FORK.md`, `scripts/fork-evals/`: add fork ledger, record `upstream-candidate/*` series, gate `local-text` eval behind `docbank_eval`, and fix 3 stale tests. | Track fork client contract, patch boundaries, and upstream readiness in one fork-only ledger. | fork-only |
 | #30 (`47fc3f8a`) | upstream-sync | Merge `kenn-io/docbank:main` (`b114747e`, `v0.21.0`, SQLite schema `v51`); renumber fork PG migration `000008` → `000009_ingest_source_lookup` with v51 schema contract. | Stay current with upstream `v0.21.0` / Kit stores and resolve PostgreSQL migration `000008` collision (`vector_store_index`). | sync |
 | #31 (`76660db6`) | refactor | `document/{mhtml,pdftext,renderpdf,localtext,media}`, `document/internal/{mhtmlparse,cssrefs}`, `internal/processing`, `internal/store`, `cmd/docbank`: extract `RenditionSourceLimiter`, `mhtmlparse` MIME helpers, `htmlMarkdownCursor`, `earlierLocalTextBuilder`, and single-purpose helpers across 21 fork-touched files. | Eliminate duplicate MIME/limit/config code, long methods, and mutable closure state in fork-owned code prior to cherry-picking upstream series. | upstream (folds into 1, 2a, 2b, 3) |
@@ -172,6 +171,7 @@ Authoritative chronological ledger of every change on `biggestbinary/docbank` re
 | #43 (this PR) | feature | `document/layout` (engine interface and `layout.local-v1` provider at `local_process`), `document/docling` (`LayoutEngine` for a Docling Serve on loopback), `document/providerhttp.NewLoopbackClient` (shared with `glmocr`), `[local_layout]` config, built-in `local-layout` profile with local consent, text qualification for pdf, png and jpeg; guide `docs/usage/local-layout.md`. | Scanned PDFs, tables and images need layout, table structure and OCR without leaving the host; the daemon reuses an already-running Docling Serve and never starts one (kata `act4`). | hold |
 | #44 (this PR) | refactor | `internal/daemonconn`, `cmd/docbank`: `WriteRecord` takes the daemon context. `document/pdftext`: OCR receipt `Requests` reports what the processor measured, and `OutputBytes` includes failed-page placeholders; drop the GLM-OCR endpoint test that `glmocr` owns. `FORK.md`: series 1 patch notes. | Maintainability audit of series 1 (kata `pxgy`): follow the context-first I/O rule, keep receipts truthful, and keep each validation tested in its owning package. | upstream (1) |
 | #45 (this PR) | refactor | `document/renderpdf`: `DiscoverRuntime` and runtime validation take the caller context; unexport `supportedFormats`, `detectedFormat`, `validateRuntime`; drop the `WarningConvertedFormat` re-export. `document/mhtml` tests: keep one provider case per warning outcome. `FORK.md`: series 2a patch notes. | Maintainability audit of series 2a (kata `pxgy`): follow the context-first I/O rule, shrink exported surface that has no caller, and keep CSS scanning tested in its owning package. | upstream (2a) |
+| #46 (this PR) | refactor | `internal/store`: `ReplaceContentWithOrigin` and `ReplaceContentWithReceipt` share one admission and transaction path. `internal/retrieval` tests: `TestValidateMinSimilarity` asserts the error class, not its prose. `FORK.md`: client contract table (protocol `150`, optional `supersedes`). | Maintainability audit of series 3 (kata `pxgy`): one owner for content replacement, and a contract table that matches the code. | upstream (3) |
 
 Fork-only paths, excluded from every series: `FORK.md`, `scripts/fork-evals/`,
 the `eval` target in `Makefile`, the `docbank_eval` lines in `.golangci.yml`
@@ -184,8 +184,7 @@ Two things are easy to confuse, so keep them apart:
 
 - **Landed on fork `main`.** Every merged entry in the [Strict changelog](#strict-changelog),
   including #30 (merge of `upstream/main` `b114747e`, v0.21.0, storage schema 51;
-  fork `main` `47fc3f8a`) and #31 to #33. #27 and #28 are still open and are not
-  landed. #31 and #32 are fork cleanups whose code fixes are upstream-bound; #33
+  fork `main` `47fc3f8a`) and #31 to #33. #27 and #28 have landed too. #31 and #32 are fork cleanups whose code fixes are upstream-bound; #33
   is fork-only. Nothing here has gone to `kenn-io/docbank`.
 - **Upstream candidates.** Curated, squashed series on `upstream/main`
   (`b114747e`), the only thing a later cherry-pick would use. They contain no

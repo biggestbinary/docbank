@@ -338,31 +338,11 @@ func (s *Store) ReplaceContentWithOrigin(
 	ctx context.Context, nodeID, ifRev int64, blobHash string, size int64, mimeType string,
 	origin CallerProvenance, physical ...BlobPhysical,
 ) (Node, ContentVersion, error) {
-	if size < 0 {
-		return Node{}, ContentVersion{}, errors.New("content size must not be negative")
-	}
-	if err := validateUTF8Field("content MIME type", mimeType); err != nil {
-		return Node{}, ContentVersion{}, err
-	}
 	if err := ValidateCallerProvenance(origin); err != nil {
 		return Node{}, ContentVersion{}, err
 	}
-	var node Node
-	var version ContentVersion
-	err := s.withStorageTx(ctx, func(tx *sql.Tx) error {
-		prior, err := nodeByIDTx(ctx, tx, nodeID)
-		if err != nil {
-			return err
-		}
-		node, version, err = s.replaceContentTx(ctx, tx, prior, ifRev, blobHash, size, mimeType, physical...)
-		if err != nil {
-			return err
-		}
-		node, err = s.attachOriginTx(ctx, tx, node, origin)
-		return err
-	})
-	if err != nil {
-		return Node{}, ContentVersion{}, err
-	}
-	return node, version, nil
+	return s.replaceContentThen(ctx, nodeID, ifRev, blobHash, size, mimeType, physical,
+		func(tx *sql.Tx, node Node, _ ContentVersion) (Node, error) {
+			return s.attachOriginTx(ctx, tx, node, origin)
+		})
 }
