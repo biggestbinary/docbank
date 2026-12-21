@@ -27,7 +27,7 @@ func TestRuntimeDiscoveryRejectsSpecialFiles(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = listener.Close() }()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "safe"), []byte("safe"), 0o644))
-	_, err = DiscoverRuntime([]string{root})
+	_, err = DiscoverRuntime(t.Context(), []string{root})
 	require.ErrorIs(t, err, sandbox.ErrRuntimeSpecialFile)
 }
 
@@ -35,7 +35,7 @@ func TestRuntimeExecutableMappingIncludesMode0644ELF(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "libmergedlo.so")
 	require.NoError(t, os.WriteFile(path, []byte{0x7f, 'E', 'L', 'F', 1, 2, 3}, 0o644))
-	manifest, err := DiscoverRuntime([]string{root})
+	manifest, err := DiscoverRuntime(t.Context(), []string{root})
 	require.NoError(t, err)
 	require.Len(t, manifest.Files, 1)
 	assert.True(t, manifest.Files[0].Executable)
@@ -55,7 +55,7 @@ func TestRuntimeDiscoveryExpandsDirectorySymlinkRoot(t *testing.T) {
 			}
 			require.NoError(t, os.Symlink(linkTarget, link))
 
-			manifest, err := DiscoverRuntime([]string{link})
+			manifest, err := DiscoverRuntime(t.Context(), []string{link})
 			require.NoError(t, err)
 			require.Len(t, manifest.Files, 1)
 			assert.Equal(t, filepath.Join(link, "file"), manifest.Files[0].GuestPath)
@@ -72,7 +72,7 @@ func TestRuntimeDiscoveryMaterializesSelectedFileSymlink(t *testing.T) {
 	link := filepath.Join(parent, "ld-linux.so.1")
 	require.NoError(t, os.Symlink(filepath.Join("architecture", "loader"), link))
 
-	manifest, err := DiscoverRuntime([]string{link})
+	manifest, err := DiscoverRuntime(t.Context(), []string{link})
 	require.NoError(t, err)
 	require.Len(t, manifest.Files, 1)
 	assert.Equal(t, link, manifest.Files[0].GuestPath)
@@ -90,7 +90,7 @@ func TestDiscoveredRuntimeManifestControlCapacity(t *testing.T) {
 		path := filepath.Join(root, "runtime-"+strings.Repeat("0", 4-len(strconv.Itoa(index)))+strconv.Itoa(index))
 		require.NoError(t, os.WriteFile(path, []byte("runtime"), 0o644))
 	}
-	manifest, err := DiscoverRuntime([]string{root})
+	manifest, err := DiscoverRuntime(t.Context(), []string{root})
 	require.NoError(t, err)
 	digestBytes := sha256.Sum256([]byte("renderer"))
 	policy := sandbox.Policy{
@@ -117,7 +117,7 @@ func TestRuntimeIdentityChangesAfterSourceMutation(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "runtime")
 	require.NoError(t, os.WriteFile(path, []byte("before"), 0o644))
-	manifest, err := DiscoverRuntime([]string{root})
+	manifest, err := DiscoverRuntime(t.Context(), []string{root})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, []byte("after"), 0o644))
 	identity, err := runtimeIdentityForManifest(manifest.Files, manifest.Symlinks)

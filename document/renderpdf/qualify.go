@@ -48,16 +48,19 @@ func validExecutablePath(path string) bool {
 	return filepath.IsAbs(path) && filepath.Clean(path) == path
 }
 
-// ValidateRuntime checks everything that does not require converting a
+// validateRuntime checks everything that does not require converting a
 // document: the platform, the pinned executable, the discovered runtime
 // manifest, and the sandbox runner. It reads the whole runtime to hash it.
 // PDF text needs no pdftotext or pdfinfo: the embedded PDFium reads it.
-func ValidateRuntime(config RuntimeConfig) (Policy, error) {
+func validateRuntime(ctx context.Context, config RuntimeConfig) (Policy, error) {
 	if runtime.GOOS != "linux" && config.Runner == nil {
 		return Policy{}, fmt.Errorf("%w: the sandboxed office renderer needs Linux", ErrUnavailable)
 	}
 	if !validExecutablePath(config.Executable) {
 		return Policy{}, errExecutablePath
+	}
+	if err := ctx.Err(); err != nil {
+		return Policy{}, err
 	}
 	pin := config.ExecutableSHA256
 	if pin == "" {
@@ -72,7 +75,7 @@ func ValidateRuntime(config RuntimeConfig) (Policy, error) {
 	if len(roots) == 0 {
 		roots = DefaultRuntimeRoots()
 	}
-	manifest, err := DiscoverRuntime(roots)
+	manifest, err := DiscoverRuntime(ctx, roots)
 	if err != nil {
 		return Policy{}, fmt.Errorf("%w: discover renderer runtime: %w", ErrUnavailable, err)
 	}
@@ -109,7 +112,7 @@ func (r *Runtime) Qualify(ctx context.Context) error {
 	if r == nil {
 		return ErrUnavailable
 	}
-	policy, err := ValidateRuntime(r.config)
+	policy, err := validateRuntime(ctx, r.config)
 	if err != nil {
 		return err
 	}
@@ -139,8 +142,8 @@ func (r *Runtime) Convert(ctx context.Context, source ocr.Source, formatID strin
 	return Convert(ctx, source, formatID, *policy)
 }
 
-// SupportedFormats lists the catalog format IDs Convert admits, sorted.
-func SupportedFormats() []string {
+// supportedFormats lists the catalog format IDs Convert admits, sorted.
+func supportedFormats() []string {
 	ids := make([]string, 0, len(renderProfiles))
 	for index := range renderProfiles {
 		ids = append(ids, renderProfiles[index].ID)
@@ -149,8 +152,8 @@ func SupportedFormats() []string {
 	return ids
 }
 
-// DetectedFormat returns the catalog format of verified source bytes.
-func DetectedFormat(content []byte, mediaType string) (string, error) {
+// detectedFormat returns the catalog format of verified source bytes.
+func detectedFormat(content []byte, mediaType string) (string, error) {
 	candidate, err := formatdetect.DetectFormat(bytes.NewReader(content), int64(len(content)), mediaType)
 	if err != nil {
 		return "", fmt.Errorf("%w: render PDF source format is invalid", ErrSourceRejected)

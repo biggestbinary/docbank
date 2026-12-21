@@ -271,7 +271,7 @@ func realLibreOfficePolicy(t *testing.T, runner Runner) Policy {
 	}
 	content, err := os.ReadFile(executable)
 	require.NoError(t, err)
-	manifest, err := DiscoverRuntime(DefaultRuntimeRoots())
+	manifest, err := DiscoverRuntime(t.Context(), DefaultRuntimeRoots())
 	require.NoError(t, err)
 	if runner == nil {
 		runner = nativeRunner{}

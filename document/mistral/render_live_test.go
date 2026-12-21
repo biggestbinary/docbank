@@ -112,7 +112,7 @@ func TestLiveRenderedPDF(t *testing.T) {
 
 func liveRenderPDFPolicy(t *testing.T, executable string) renderpdf.Policy {
 	t.Helper()
-	runtimeManifest, err := renderpdf.DiscoverRuntime(renderpdf.DefaultRuntimeRoots())
+	runtimeManifest, err := renderpdf.DiscoverRuntime(t.Context(), renderpdf.DefaultRuntimeRoots())
 	require.NoError(t, err)
 	executableBytes, err := os.ReadFile(executable)
 	require.NoError(t, err)

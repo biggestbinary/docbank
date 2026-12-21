@@ -236,7 +236,7 @@ func deriveLegacySeed(t *testing.T, executable string, content []byte, inputExt,
 
 func realRenderLanePolicy(t *testing.T, executable string) (renderpdf.Policy, *recordingNativeRunner) {
 	t.Helper()
-	manifest, err := renderpdf.DiscoverRuntime(renderpdf.DefaultRuntimeRoots())
+	manifest, err := renderpdf.DiscoverRuntime(t.Context(), renderpdf.DefaultRuntimeRoots())
 	require.NoError(t, err)
 	executableBytes, err := os.ReadFile(executable)
 	require.NoError(t, err)
@@ -373,7 +373,7 @@ func TestDOCXLibreOfficeRoute(t *testing.T) {
 
 func realDOCXRenderPolicy(t *testing.T, executable string) renderpdf.Policy {
 	t.Helper()
-	manifest, err := renderpdf.DiscoverRuntime(renderpdf.DefaultRuntimeRoots())
+	manifest, err := renderpdf.DiscoverRuntime(t.Context(), renderpdf.DefaultRuntimeRoots())
 	require.NoError(t, err)
 	executableBytes, err := os.ReadFile(executable)
 	require.NoError(t, err)

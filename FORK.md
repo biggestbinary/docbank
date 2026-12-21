@@ -142,7 +142,7 @@ Authoritative chronological ledger of every change on `biggestbinary/docbank` re
 | #8 (`28ad4999`) | stability | `document/renderpdf`, `document/pdftext`: share PDF page reader; classify page-read RSS/deadline hits as retryable `capacity` instead of permanent `policy_rejected`. | — (stability hardening) | upstream (2b; depends on #6) |
 | #9 (`c897eced`) | stability | `document/internal/cssrefs`, `document/mhtml`: lexer-based CSS reference scan ignoring `url()` inside CSS comments. | — (stability hardening) | upstream (2a) |
 | #10 (`780f4e63`) | perf | `cmd/docbank`, `internal/mcp`: reuse one connection for `daemon status`; deduplicate MCP allowlist validation. | — (performance) | redesign first, folded into series 4 |
-| #11 (`856de854`) | refactor | `document`, `document/mhtml`, `document/epub`: add catalog `local_only` flag; share EPUB/MHTML archive budget type and 224-case test matrix. | Eliminate duplicated archive budget structs and keep format admission metadata in the catalog. | upstream (2a) |
+| #11 (`856de854`) | refactor | `document`, `document/mhtml`, `document/epub`: add catalog `local_only` flag; share EPUB/MHTML archive budget type; a 224-case EPUB/MHTML rendition-budget equivalence eval stays fork-only in `scripts/fork-evals/mhtml`. | Eliminate duplicated archive budget structs and keep format admission metadata in the catalog. | upstream (2a) |
 | #12 (`2b0b5811`) | refactor | `internal/retrieval`, `internal/api`: unify `min_similarity` validation and search degradation derivation; always project name score. | Remove 4 duplicate validators and fix `semantic_index_building` reporting on media-source hybrid searches. | upstream (3, with #3) |
 | #13 (`ee89eaea`) | test | `scripts/fork-evals/`, `Makefile` (`eval`), `.golangci.yml`, `docs/internal/development.md`: isolate all fork evals behind `docbank_eval` build tag. | Keep `make test` fast and keep fork-only evaluation harnesses cleanly separable from upstream patches. | fork-only |
 | #14 (`9d8dbd80`) | feature | `internal/processing`, `document/localtext`, `internal/retrieval`: route built-in `local-text` profile across PDF, email, web archive, EPUB, and Office; surface rendition `warnings`. | Index all local document formats under one zero-consent local profile while flagging OCR/converted text to callers. | upstream (2b) |
@@ -171,6 +171,7 @@ Authoritative chronological ledger of every change on `biggestbinary/docbank` re
 | #42 (this PR) | upstream-sync | Merge `kenn-io/docbank:main` (`0d45351e`): llama.cpp image OCR client sharing a `glmocr` transport, amd64 GLM-OCR, photo search by meaning. Resolutions: fork bounds, `SingleAttempt` and loopback `LocalOnly` move into the shared `glmocr` transport; upstream's photo-text consent gate runs before fork earlier-identity consent inheritance; `daemon status` reads photo setup through the fork's single proven connection. | Stay current with upstream and clear the series 1 conflict in `document/glmocr/client.go` before the r3 candidate rebuild (kata `j8dj`). | fork-only (sync) |
 | #43 (this PR) | feature | `document/layout` (engine interface and `layout.local-v1` provider at `local_process`), `document/docling` (`LayoutEngine` for a Docling Serve on loopback), `document/providerhttp.NewLoopbackClient` (shared with `glmocr`), `[local_layout]` config, built-in `local-layout` profile with local consent, text qualification for pdf, png and jpeg; guide `docs/usage/local-layout.md`. | Scanned PDFs, tables and images need layout, table structure and OCR without leaving the host; the daemon reuses an already-running Docling Serve and never starts one (kata `act4`). | hold |
 | #44 (this PR) | refactor | `internal/daemonconn`, `cmd/docbank`: `WriteRecord` takes the daemon context. `document/pdftext`: OCR receipt `Requests` reports what the processor measured, and `OutputBytes` includes failed-page placeholders; drop the GLM-OCR endpoint test that `glmocr` owns. `FORK.md`: series 1 patch notes. | Maintainability audit of series 1 (kata `pxgy`): follow the context-first I/O rule, keep receipts truthful, and keep each validation tested in its owning package. | upstream (1) |
+| #45 (this PR) | refactor | `document/renderpdf`: `DiscoverRuntime` and runtime validation take the caller context; unexport `supportedFormats`, `detectedFormat`, `validateRuntime`; drop the `WarningConvertedFormat` re-export. `document/mhtml` tests: keep one provider case per warning outcome. `FORK.md`: series 2a patch notes. | Maintainability audit of series 2a (kata `pxgy`): follow the context-first I/O rule, shrink exported surface that has no caller, and keep CSS scanning tested in its owning package. | upstream (2a) |
 
 Fork-only paths, excluded from every series: `FORK.md`, `scripts/fork-evals/`,
 the `eval` target in `Makefile`, the `docbank_eval` lines in `.golangci.yml`
@@ -302,12 +303,13 @@ eleven synthetic formats go from refused to admitted.
 **Web archives (#7, #9, #11, #20).** `.mhtml`, `.mht` and Confluence "Export to
 Word" `.doc` files are really MIME archives. Docbank now detects them by bytes,
 extracts visible text and image alt text as Markdown on this machine, drops
-active content, and counts every reference a browser would fetch without
-following one. Follow-ups decode each HTML part's character set in one place so
+active content, and warns when a page names an external resource a browser
+would fetch, without following one. Follow-ups decode each HTML part's character set in one place so
 inspection and rendering agree, read CSS with the lexer EPUB inspection
 already uses so `url()` in a comment is not a false warning, and share one
 budget type with EPUB. Anyone with saved web pages benefits. Risk: a new
-parser, bounded by part, depth and byte limits and fuzzed by 224 budget cases.
+parser, bounded by part, depth and byte limits. A fork-only evaluation checks
+that EPUB and web-archive budgets agree across 224 cases.
 Admission on a synthetic corpus rose from 0 to 8 of 8 valid archives in each
 of three extensions.
 

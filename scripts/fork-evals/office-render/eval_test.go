@@ -76,7 +76,7 @@ func TestEval(t *testing.T) {
 	}
 	content, err := os.ReadFile(executable)
 	require.NoError(t, err)
-	manifest, err := renderpdf.DiscoverRuntime(renderpdf.DefaultRuntimeRoots())
+	manifest, err := renderpdf.DiscoverRuntime(t.Context(), renderpdf.DefaultRuntimeRoots())
 	require.NoError(t, err)
 	policy, err := renderpdf.NewPolicy(renderpdf.Renderer{
 		Executable: executable, ExecutableSHA256: evalkit.SHA256Hex(content),

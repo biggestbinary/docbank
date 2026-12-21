@@ -196,6 +196,8 @@ func TestProviderRejectsAnArchiveWithAnUnreadableHTMLPage(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// The CSS scanner's own matrix lives in mhtmlparse; this proves the warning
+// reaches the receipt only for a real reference.
 func TestProviderWarnsOnlyForExternalReferencesInCSSCode(t *testing.T) {
 	archive := func(style string) []byte {
 		return []byte("MIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=B1\r\n\r\n--B1\r\nContent-Type: text/html\r\n\r\n" +
@@ -207,10 +209,7 @@ func TestProviderWarnsOnlyForExternalReferencesInCSSCode(t *testing.T) {
 		want  []string
 	}{
 		{"url in a comment", "/* url(https://example.test/a.png) */p{margin:0}", nil},
-		{"import in a comment", `/* @import "https://example.test/a.css"; */p{margin:0}`, nil},
-		{"escaped function name", `p{background:u\72l(https://example.test/a.png)}`, []string{"external_references_blocked"}},
 		{"real url", "p{background:url(https://example.test/a.png)}", []string{"external_references_blocked"}},
-		{"real import", `@import "https://example.test/a.css";`, []string{"external_references_blocked"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
