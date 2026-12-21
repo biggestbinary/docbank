@@ -247,17 +247,28 @@ above. Kata `pw9w` (fork CI) stays separate from this ledger.
 
 ## Owner review
 
-Nothing below is approved. Review is yours alone; no one else can sign it off.
+Owner decisions of 2026-12-20, made on the `upstream-candidate-r2/*` branches
+at FORK.md `51f62782`. A sub-agent council read each series diff; the owner
+approved its findings. Approval of a decision is not approval to submit or
+write upstream.
 
-1. Read each series' paragraph under [Patch notes](#patch-notes). Is the problem
-   real for any docbank user, and is the risk stated fairly?
-2. Series 4 renames a config key and adds `/api/v1/restrictions`; decide whether
-   upstream should see that or only the fork.
-3. Series 2b is the largest (23 commits) and depends on 1, 2a and 3; decide
-   whether to send it at all, or split it.
-4. Confirm the paragraphs name no consumer product (a grep over the diffs found
-   none).
-5. Windows and PostgreSQL runs were not done for the series.
+The only consumer product name to keep out of upstream is "Falcon". No series
+diff or commit message contains it.
+
+| Series | Kata | Decision | Required before proposal |
+| --- | --- | --- | --- |
+| 1 | `b5zy` | Useful if it follows docbank's interfaces. Accept with edits. | Point the runtime record at a kit fix instead of the `daemonconn.WriteRecord` copy of kit's `RuntimeStore.Write`. Replace the made-up version UUID in `pdftext/ocr.go` `pageSource`. Notes corrected below. |
+| 2a | `b5zy` | Useful if it follows docbank's interfaces. Accept with edits. | Replace the process-wide `sync.Map` Office runtime registry and test seam in `cmd/docbank/daemon_office.go` with fork `main`'s explicit `officeRuntimeFor`. Notes corrected below. |
+| 3 | `b5zy` | Useful. Accept with edits. | Add a small synthetic eval to the PR for each precision claim (lane scores and floor, origin binding, retained-version fences, section citations) that prints the numbers in the notes, or drop the numbers. |
+| 2b | `50gn` | Helps every docbank user: upstream `local-text` reads plain text only and has no local email or web-archive path. Split. | Order: 2a; then #21 + #8 (Office and PDF stability); then #14 + #15 + the #18 replay fix together. OCR commit `7f4d6e10e` and the `local-text-upgrade` eval stay fork-only unless a usage audit shows we use them. |
+| 4 | `6gjs` | Eligible after small edits. | Upstream sees no key rename: it only gains `[intake] api_only` and `[mcp] tools`. The `[substrate]` rename is fork history. Squash fixup `c532fd406` and fix the `ed51f42b4` message to say protocol 145. |
+
+Still open:
+
+1. A usage audit: remove features our consumers do not use, keep fork-only
+   features we will need, and propose only features we use. Trim tests that
+   check harmless edge cases, text or hard-coded values.
+2. Windows and PostgreSQL runs were not done for any series.
 
 ## Patch notes
 
@@ -271,7 +282,7 @@ key and shutdown token, and the library that writes it publishes it as
 world-readable. On a shared machine any local user who could reach the vault
 directory could read the key. The record is now created `0600` inside a `0700`
 vault directory owned by the current user (a protected DACL on Windows). Every
-user of a shared host benefits. Risk is low: only the file mode changes. With
+user of a shared host benefits. Risk is low: the record's mode changes and an existing vault root is tightened to `0700`. With
 the vault directory widened to `0755`, a second local user could read the
 record before and cannot after.
 
@@ -279,9 +290,8 @@ record before and cannot after.
 pages and scans on others either lost the scanned pages or failed the whole
 document when one OCR call failed. Each page now uses its embedded text when
 readable and falls back to local OCR otherwise, retries a failing page, and
-marks a page it cannot read with a placeholder. The OCR interface shrank to
-two methods and a single-attempt option, with the same retry counts. Anyone
-importing mixed PDFs benefits. The risk is moderate: more OCR calls on mixed
+marks a page it cannot read with a placeholder. The OCR interface gains `ocr.LocalProcessor`, with the same retry counts.
+Go callers importing mixed PDFs benefit; the daemon adapter does not use OCR. The risk is moderate: more OCR calls on mixed
 files. On six synthetic documents mean per-page recall went from 0.389 (text
 layer only) and 0.667 (whole-document OCR) to 0.922, with no document aborted
 and no page silently dropped.
@@ -304,7 +314,7 @@ following one. Follow-ups decode each HTML part's character set in one place so
 inspection and rendering agree, read CSS with the lexer EPUB inspection
 already uses so `url()` in a comment is not a false warning, and share one
 budget type with EPUB. Anyone with saved web pages benefits. Risk: a new
-parser, bounded by part, depth and byte limits and fuzzed by 224 budget cases.
+parser, bounded by part, depth and byte limits.
 Admission on a synthetic corpus rose from 0 to 8 of 8 valid archives in each
 of three extensions.
 
@@ -317,8 +327,8 @@ for hybrid search could silently run keyword-only. Each hit now carries
 actual mode with the reason for any degradation, and `min_similarity` drops
 vector candidates below a floor. One validator and one degradation derivation
 replace four and two copies. Risk: new response fields and a protocol bump; a
-floor is opt-in. With a floor of 0.15 on a synthetic vault, absent-topic
-queries returning nothing went from 0 to all, for a recall cost of 0.04.
+floor is opt-in. On a synthetic vault, a floor of 0.15 against no floor made every
+absent-topic query return nothing, for a recall cost of 0.04.
 
 **Origin bound to the version (#16, #25).** Recording where a file came from
 took two calls, so a crash or a retry could leave a version without its origin.
