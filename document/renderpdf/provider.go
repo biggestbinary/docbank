@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/document/internal/formatdetect"
+	"go.kenn.io/docbank/document/internal/pdfpage"
 	"go.kenn.io/docbank/document/internal/providerutil"
 	"go.kenn.io/docbank/document/ocr"
 	"go.kenn.io/docbank/internal/pdfproduction"
@@ -26,7 +27,6 @@ const (
 
 	renderProvider  = providerutil.Provider("renderpdf")
 	providerVersion = "renderpdf-provider/v1:convert-then-pdf-text;word=pages;other=degraded"
-	pageTextBudget  = 4_000_000
 )
 
 // officeFormats are the catalog rows this provider reads. Every one has a
@@ -134,28 +134,15 @@ func (p *Provider) Render(
 	if err != nil {
 		return document.RenditionResult{}, err
 	}
-	formatID, err := DetectedFormat(source, metadata.MediaType)
-	if err != nil || !Supports(formatID) {
-		return document.RenditionResult{}, renderProvider.Classified(
-			document.RenditionErrorUnsupportedInput, "source is not a supported office format", err)
-	}
-	src, err := ocr.NewSource(io.NopCloser(bytes.NewReader(source)), metadata.MediaType, int64(len(source)), metadata.SHA256)
+	converted, err := p.convertSource(ctx, operation, source, metadata)
 	if err != nil {
-		return document.RenditionResult{}, rejected("source identity is invalid")
+		return document.RenditionResult{}, err
 	}
-	converted, err := p.runtime.Convert(ctx, src, formatID)
-	if err != nil {
-		if operationErr := operation.Check(); operationErr != nil {
-			return document.RenditionResult{}, operationErr
-		}
-		return document.RenditionResult{}, classifyConversion(err)
-	}
-	pdf := converted.PDF()
 	pages := int64(converted.Receipt().Pages)
 	if pages > p.maxPages {
 		return document.RenditionResult{}, rejected("converted PDF exceeds page limit")
 	}
-	evidence, written, err := p.extract(ctx, operation, pdf, pages, metadata.MediaFamily, authorization.MaxTotalResultBytes)
+	evidence, written, err := p.extract(ctx, operation, converted.PDF(), pages, metadata.MediaFamily, authorization.MaxTotalResultBytes)
 	if err != nil {
 		return document.RenditionResult{}, err
 	}
@@ -178,6 +165,28 @@ func (p *Provider) Render(
 	return document.RenditionResult{Evidence: evidence, Receipt: receipt}, nil
 }
 
+func (p *Provider) convertSource(
+	ctx context.Context, operation *providerutil.Operation, source []byte, metadata document.AuthorizedUploadMetadata,
+) (*Result, error) {
+	formatID, err := DetectedFormat(source, metadata.MediaType)
+	if err != nil || !Supports(formatID) {
+		return nil, renderProvider.Classified(
+			document.RenditionErrorUnsupportedInput, "source is not a supported office format", err)
+	}
+	src, err := ocr.NewSource(io.NopCloser(bytes.NewReader(source)), metadata.MediaType, int64(len(source)), metadata.SHA256)
+	if err != nil {
+		return nil, rejected("source identity is invalid")
+	}
+	converted, err := p.runtime.Convert(ctx, src, formatID)
+	if err != nil {
+		if operationErr := operation.Check(); operationErr != nil {
+			return nil, operationErr
+		}
+		return nil, classifyConversion(err)
+	}
+	return converted, nil
+}
+
 // extract reads each converted page. Word keeps one evidence unit per page.
 // Other families join the pages into one generic unit, because PDF pages do not
 // identify slides, sheets or drawing pages.
@@ -187,35 +196,18 @@ func (p *Provider) extract(
 	remaining := budget
 	var units []document.SourceEvidenceUnitV1
 	var omissions []document.SourceEvidenceOmissionV1
+	reader := pdfpage.Reader{Provider: renderProvider, Read: p.readPage, Subject: "converted PDF", OutputLimitMessage: "converted text exceeds output limit", Pages: pages, MaxPages: p.maxPages}
 	for index := range int(pages) {
-		page, err := p.readPage(ctx, pdf, index, p.maxPages, min(remaining, pageTextBudget))
+		page, err := reader.ReadPage(ctx, operation, pdf, index, &remaining)
 		if err != nil {
-			if operationErr := operation.Check(); operationErr != nil {
-				return document.SourceEvidenceV1{}, 0, operationErr
-			}
-			return document.SourceEvidenceV1{}, 0, renderProvider.Classified(
-				document.RenditionErrorPolicyRejected, "extract converted PDF text", err)
+			return document.SourceEvidenceV1{}, 0, err
 		}
-		locator := document.SourceEvidenceLocatorV1{Kind: document.EvidenceLocatorPage,
-			IndexOrigin: document.EvidenceIndexOriginOne, Start: int64(index + 1), End: int64(index + 1)}
-		reason := ""
-		switch {
-		case page.Characters == 0:
-			reason = "no_text_layer"
-		case strings.TrimSpace(page.Text) == "":
-			reason = "no_readable_text"
-		}
-		if reason != "" {
+		if page.Omission != "" {
 			omissions = append(omissions, document.SourceEvidenceOmissionV1{
-				Kind: document.EvidenceOmissionUnit, Reason: reason, Locator: &locator})
+				Kind: document.EvidenceOmissionUnit, Reason: page.Omission, Locator: &page.Locator})
 			continue
 		}
-		text := document.EscapeRenditionText(page.Text)
-		if len(text) > remaining {
-			return document.SourceEvidenceV1{}, 0, rejected("converted text exceeds output limit")
-		}
-		remaining -= len(text)
-		units = append(units, document.SourceEvidenceUnitV1{Order: len(units), Text: text, Locator: locator})
+		units = append(units, document.SourceEvidenceUnitV1{Order: len(units), Text: page.Text, Locator: page.Locator})
 	}
 	if len(units) == 0 {
 		return document.SourceEvidenceV1{}, 0, renderProvider.Classified(

@@ -5,10 +5,10 @@ import (
 	"context"
 	"errors"
 	"strconv"
-	"strings"
 
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/document/internal/formatdetect"
+	"go.kenn.io/docbank/document/internal/pdfpage"
 	"go.kenn.io/docbank/document/internal/providerutil"
 	"go.kenn.io/docbank/internal/canonical"
 	"go.kenn.io/docbank/internal/pdfproduction"
@@ -100,40 +100,19 @@ func (p *Provider) Render(ctx context.Context, upload document.AuthorizedUpload,
 	evidence := document.SourceEvidenceV1{ContractVersion: document.SourceEvidenceContractV1, Family: "pdf", UnitKind: document.EvidenceUnitPage, Completeness: document.EvidenceComplete}
 	remaining := authorization.MaxTotalResultBytes
 	resultBudget := int64(authorization.MaxTotalResultBytes)
+	reader := pdfpage.Reader{Provider: provider, Read: p.readPage, Subject: "PDF", OutputLimitMessage: "PDF text exceeds output limit", Pages: pages, MaxPages: p.profile.MaxPages}
 	for index := range int(pages) {
-		page, err := p.readPage(ctx, data, index, p.profile.MaxPages, min(remaining, 4_000_000))
+		page, err := reader.ReadPage(ctx, operation, data, index, &remaining)
 		if err != nil {
-			if operationErr := operation.Check(); operationErr != nil {
-				return document.RenditionResult{}, operationErr
-			}
-			code := document.RenditionErrorPolicyRejected
-			if _, ok := errors.AsType[*pdfproduction.RSSLimitError](err); ok || errors.Is(err, context.DeadlineExceeded) {
-				code = document.RenditionErrorCapacity
-			}
-			return document.RenditionResult{}, provider.Classified(code, "extract PDF text", err)
+			return document.RenditionResult{}, err
 		}
-		if int64(page.Pages) != pages {
-			return document.RenditionResult{}, rejected("PDF page counts disagree")
-		}
-		locator := document.SourceEvidenceLocatorV1{Kind: document.EvidenceLocatorPage, IndexOrigin: document.EvidenceIndexOriginOne, Start: int64(index + 1), End: int64(index + 1)}
 		var observation any
-		reason := ""
-		if page.Characters == 0 {
-			reason = "no_text_layer"
-		} else if strings.TrimSpace(page.Text) == "" {
-			reason = "no_readable_text"
-		}
-		if reason != "" {
+		if page.Omission != "" {
 			evidence.Completeness = document.EvidencePartial
-			evidence.Omissions = append(evidence.Omissions, document.SourceEvidenceOmissionV1{Kind: document.EvidenceOmissionUnit, Reason: reason, Locator: &locator})
+			evidence.Omissions = append(evidence.Omissions, document.SourceEvidenceOmissionV1{Kind: document.EvidenceOmissionUnit, Reason: page.Omission, Locator: &page.Locator})
 			observation = evidence.Omissions[len(evidence.Omissions)-1]
 		} else {
-			text := document.EscapeRenditionText(page.Text)
-			if len(text) > remaining {
-				return document.RenditionResult{}, rejected("PDF text exceeds output limit")
-			}
-			remaining -= len(text)
-			evidence.Units = append(evidence.Units, document.SourceEvidenceUnitV1{Order: len(evidence.Units), Text: text, Locator: locator})
+			evidence.Units = append(evidence.Units, document.SourceEvidenceUnitV1{Order: len(evidence.Units), Text: page.Text, Locator: page.Locator})
 			observation = evidence.Units[len(evidence.Units)-1]
 		}
 		size, exceeded, err := canonical.BoundedSize(observation, resultBudget)
