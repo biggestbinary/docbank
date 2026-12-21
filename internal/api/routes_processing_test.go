@@ -955,6 +955,10 @@ func TestProcessingRoutesRunReadCoverAndSearchOneExactVersion(t *testing.T) {
 	require.Equal(t, http.StatusOK, searchResponse.StatusCode, searchBody)
 	assert.Contains(t, searchBody, node.CurrentVersionID)
 	assert.NotContains(t, searchBody, outside.CurrentVersionID)
+	var searched api.DocumentSearchReport
+	require.NoError(t, json.Unmarshal([]byte(searchBody), &searched))
+	require.Len(t, searched.Results, 1)
+	assert.Equal(t, []string{"degraded_provenance"}, searched.Results[0].Warnings, "the result carries the build's warnings")
 }
 
 func TestDocumentSearchRejectsUnknownBinding(t *testing.T) {

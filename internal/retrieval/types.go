@@ -120,9 +120,12 @@ type Result struct {
 	Excerpt         string
 	LexicalRank     int
 	SemanticRank    int
-	Evidence        []EvidenceReference
-	Explanation     []Contribution
-	rerankExcerpt   string
+	// Warnings are the stable provenance and confidence tokens of the active
+	// rendition (converted_format, machine_ocr, partial_ocr_failure, ...).
+	Warnings      []string
+	Evidence      []EvidenceReference
+	Explanation   []Contribution
+	rerankExcerpt string
 }
 
 type CoverageState string

@@ -434,18 +434,21 @@ type DocumentValiditySuccessor struct {
 }
 
 type DocumentSearchResult struct {
-	Validity         *DocumentResultValidity     `json:"validity,omitzero"`
-	VaultUID         string                      `json:"vault_uid" format:"uuid"`
-	NodeID           int64                       `json:"node_id" minimum:"1"`
-	ContentVersionID string                      `json:"content_version_id" format:"uuid"`
-	Rank             int                         `json:"rank" minimum:"1"`
-	Score            float64                     `json:"score"`
-	RerankRelevance  *float64                    `json:"rerank_relevance,omitzero"`
-	Path             string                      `json:"path" minLength:"2" maxLength:"16384" pattern:"^/"`
-	Excerpt          string                      `json:"excerpt,omitzero" maxLength:"512"`
-	LexicalRank      int                         `json:"lexical_rank,omitzero"`
-	SemanticRank     int                         `json:"semantic_rank,omitzero"`
-	Evidence         []DocumentEvidenceReference `json:"evidence"`
+	Validity         *DocumentResultValidity `json:"validity,omitzero"`
+	VaultUID         string                  `json:"vault_uid" format:"uuid"`
+	NodeID           int64                   `json:"node_id" minimum:"1"`
+	ContentVersionID string                  `json:"content_version_id" format:"uuid"`
+	Rank             int                     `json:"rank" minimum:"1"`
+	Score            float64                 `json:"score"`
+	RerankRelevance  *float64                `json:"rerank_relevance,omitzero"`
+	Path             string                  `json:"path" minLength:"2" maxLength:"16384" pattern:"^/"`
+	Excerpt          string                  `json:"excerpt,omitzero" maxLength:"512"`
+	LexicalRank      int                     `json:"lexical_rank,omitzero"`
+	SemanticRank     int                     `json:"semantic_rank,omitzero"`
+	// Warnings are the active rendition's provenance and confidence tokens:
+	// converted_format, machine_ocr, partial_ocr_failure, degraded_provenance.
+	Warnings []string                    `json:"warnings,omitzero" maxItems:"256"`
+	Evidence []DocumentEvidenceReference `json:"evidence"`
 }
 
 type DocumentSearchCoverage struct {

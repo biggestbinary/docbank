@@ -423,6 +423,7 @@ type searchResultOutput struct {
 	RerankRelevance  *float64                    `json:"rerank_relevance,omitempty"`
 	Path             string                      `json:"path"`
 	Excerpt          string                      `json:"excerpt,omitempty"`
+	Warnings         []string                    `json:"warnings,omitempty"`
 	EvidenceIDs      []string                    `json:"evidence_ids"`
 }
 
@@ -595,7 +596,7 @@ func searchDocuments(
 		}
 		output.Results[index] = searchResultOutput{Validity: item.Validity, NodeID: item.NodeID,
 			ContentVersionID: item.ContentVersionID, Rank: item.Rank, Score: item.Score,
-			Path: item.Path, Excerpt: item.Excerpt, EvidenceIDs: evidence,
+			Path: item.Path, Excerpt: item.Excerpt, EvidenceIDs: evidence, Warnings: item.Warnings,
 			RerankRelevance: item.RerankRelevance}
 	}
 	return output, documentResourceLinks(result.vaultID, result.documents), nil

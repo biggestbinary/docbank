@@ -2324,6 +2324,12 @@ export interface DocumentSearchResult {
   semantic_rank?: number;
   validity?: DocumentResultValidity;
   vault_uid: string;
+  /**
+     * Warnings are the active rendition's provenance and confidence tokens:
+     * converted_format, machine_ocr, partial_ocr_failure, degraded_provenance.
+     * @maxItems 256
+     */
+  warnings?: string[];
 }
 
 export interface DocumentSearchTrace {

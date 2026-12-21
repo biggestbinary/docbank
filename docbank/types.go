@@ -529,17 +529,20 @@ type DocumentValiditySuccessor struct {
 }
 
 type DocumentSearchResult struct {
-	Validity         *DocumentResultValidity     `json:"validity,omitzero"`
-	VaultUID         string                      `json:"vault_uid"`
-	NodeID           int64                       `json:"node_id"`
-	ContentVersionID string                      `json:"content_version_id"`
-	Rank             int                         `json:"rank"`
-	Score            float64                     `json:"score"`
-	Path             string                      `json:"path"`
-	Excerpt          string                      `json:"excerpt,omitzero"`
-	LexicalRank      int                         `json:"lexical_rank,omitzero"`
-	SemanticRank     int                         `json:"semantic_rank,omitzero"`
-	Evidence         []DocumentEvidenceReference `json:"evidence"`
+	Validity         *DocumentResultValidity `json:"validity,omitzero"`
+	VaultUID         string                  `json:"vault_uid"`
+	NodeID           int64                   `json:"node_id"`
+	ContentVersionID string                  `json:"content_version_id"`
+	Rank             int                     `json:"rank"`
+	Score            float64                 `json:"score"`
+	Path             string                  `json:"path"`
+	Excerpt          string                  `json:"excerpt,omitzero"`
+	LexicalRank      int                     `json:"lexical_rank,omitzero"`
+	SemanticRank     int                     `json:"semantic_rank,omitzero"`
+	// Warnings are the active rendition's provenance and confidence tokens:
+	// converted_format, machine_ocr, partial_ocr_failure, degraded_provenance.
+	Warnings []string                    `json:"warnings,omitzero" maxItems:"256"`
+	Evidence []DocumentEvidenceReference `json:"evidence"`
 }
 
 type DocumentSearchCoverage struct {

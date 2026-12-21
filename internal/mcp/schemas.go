@@ -739,6 +739,7 @@ func searchDocumentsSchemas() (schema, schema) {
 		"rerank_relevance":   schema{"type": jsonSchemaNumber},
 		"path":               schema{"type": "string", "minLength": 1, "maxLength": maxPathCharacters, "pattern": "^/"},
 		"excerpt":            stringSchema(512),
+		"warnings":           renditionWarningsSchema(),
 		"evidence_ids":       arraySchema(stringSchema(1024), 64),
 	}, "node_id", "content_version_id", "rank", "score", "path", "evidence_ids")
 	output := rootObjectSchema(withPrivateCache(schema{
@@ -837,6 +838,12 @@ func listDocumentVersionsSchemas() (schema, schema) {
 		"total": integerSchema(0, 0), schemaLimitField: integerSchema(1, 250), schemaOffsetField: integerSchema(0, 1_000_000),
 	}), cacheRequired("node_id", "items", "total", schemaLimitField, schemaOffsetField)...)
 	return input, output
+}
+
+// renditionWarningsSchema describes the stable provenance and confidence tokens
+// of a rendition build, such as converted_format and machine_ocr.
+func renditionWarningsSchema() schema {
+	return arraySchema(schema{"type": "string", "minLength": 1, "maxLength": 63, "pattern": "^[a-z0-9_.-]+$"}, 256)
 }
 
 func readRenditionTextSchemas() (schema, schema) {
