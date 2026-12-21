@@ -1,7 +1,7 @@
 package main
 
 import (
-	"context"
+	"bytes"
 	"log/slog"
 	"path/filepath"
 	"strings"
@@ -42,7 +42,7 @@ func TestOfficeRenditionProfileBindsDescriptorAndLimits(t *testing.T) {
 		t.Run(field, func(t *testing.T) {
 			cfg := officeRuntimeConfig(t)
 			require.NoError(t, cfg.Validate())
-			providers, _, err := configureRenditionProviders(cfg)
+			providers, _, err := configureRenditionProviders(cfg, nil)
 			require.NoError(t, err)
 			require.Contains(t, providers, "office")
 			binding := cfg.RenditionProfiles["office"]
@@ -52,7 +52,7 @@ func TestOfficeRenditionProfileBindsDescriptorAndLimits(t *testing.T) {
 				binding.MaxUnits--
 			}
 			cfg.RenditionProfiles["office"] = binding
-			_, _, err = configureRenditionProviders(cfg)
+			_, _, err = configureRenditionProviders(cfg, nil)
 			require.ErrorContains(t, err, "descriptor differs")
 		})
 	}
@@ -61,7 +61,7 @@ func TestOfficeRenditionProfileBindsDescriptorAndLimits(t *testing.T) {
 func TestOfficeRenditionProfileRequiresOfficeSection(t *testing.T) {
 	cfg := officeRuntimeConfig(t)
 	cfg.OfficePDF = nil
-	_, _, err := configureRenditionProviders(cfg)
+	_, _, err := configureRenditionProviders(cfg, nil)
 	require.ErrorContains(t, err, "[office_pdf]")
 }
 
@@ -74,19 +74,41 @@ func TestOfficePDFConfigValidation(t *testing.T) {
 	require.ErrorContains(t, cfg.Validate(), "[office_pdf]")
 }
 
-func TestOfficeProbeReportsQualification(t *testing.T) {
+func TestOfficeProbeLeavesMissingRuntimeUnqualified(t *testing.T) {
 	cfg := officeRuntimeConfig(t)
-	cfg.OfficePDF.LibreOfficeSHA256 = strings.Repeat("b", 64) // a fresh shared runtime for this test
-	require.Equal(t, renderpdf.StatusUnconfigured, officeStatus(cfg))
-
-	original := officeQualifyFunc
-	t.Cleanup(func() { officeQualifyFunc = original })
-	officeQualifyFunc = func(context.Context, *renderpdf.Runtime) error { return context.Canceled }
-	runtime, err := officeRuntimeFor(*cfg.OfficePDF)
+	cfg.OfficePDF.LibreOffice = filepath.Join(t.TempDir(), "missing", "soffice.bin")
+	office, err := newOfficeRuntime(cfg)
 	require.NoError(t, err)
-	require.Error(t, officeQualifyFunc(t.Context(), runtime))
-	require.Equal(t, renderpdf.StatusUnconfigured, officeStatus(cfg), "a failed probe leaves the renderer unconfigured")
+	require.False(t, office.Qualified())
 
-	// A config without [office_pdf] starts no worker.
-	require.NoError(t, startOfficeRuntimeProbe(config.Config{}, (*jobs.Supervisor)(nil), slog.Default()))
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	supervisor := jobs.New(t.Context(), logger)
+	require.NoError(t, startOfficeRuntimeProbe(office, supervisor, logger))
+	require.NoError(t, supervisor.Shutdown(t.Context()))
+
+	require.False(t, office.Qualified(), "a failed probe leaves the renderer unqualified")
+	require.Contains(t, logs.String(), "office renderer unavailable; Office rendition jobs will retry")
+	require.Contains(t, logs.String(), "status=unconfigured")
+}
+
+func TestOfficeRuntimeAbsentWithoutSection(t *testing.T) {
+	office, err := newOfficeRuntime(config.Config{})
+	require.NoError(t, err)
+	require.Nil(t, office)
+	// Without [office_pdf] no worker starts.
+	require.NoError(t, startOfficeRuntimeProbe(office, (*jobs.Supervisor)(nil), slog.Default()))
+}
+
+func TestOfficeRuntimeSharedOnlyForSamePin(t *testing.T) {
+	base := officeRuntimeConfig(t)
+	shared, err := newOfficeRuntime(base)
+	require.NoError(t, err)
+	require.Same(t, shared, officeRuntimeFor(base, base, shared))
+
+	other := officeRuntimeConfig(t)
+	other.OfficePDF.LibreOfficeSHA256 = strings.Repeat("b", 64)
+	require.Nil(t, officeRuntimeFor(other, base, shared))
+	other.OfficePDF = nil
+	require.Nil(t, officeRuntimeFor(other, base, shared))
 }

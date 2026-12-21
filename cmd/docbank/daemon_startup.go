@@ -298,7 +298,11 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 	if err != nil {
 		return nil, fmt.Errorf("configuring embedding runtimes: %w", err)
 	}
-	processingProfiles, err := executableProcessingProfiles(cfg, embeddingRuntimes)
+	officeRuntime, err := newOfficeRuntime(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("configuring [office_pdf]: %w", err)
+	}
+	processingProfiles, err := executableProcessingProfiles(cfg, embeddingRuntimes, officeRuntime)
 	if err != nil {
 		return nil, fmt.Errorf("configuring executable processing profiles: %w", err)
 	}
@@ -334,7 +338,7 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 		if err != nil {
 			return nil, candidate, err
 		}
-		profiles, err := executableProcessingProfiles(candidate, bundle)
+		profiles, err := executableProcessingProfiles(candidate, bundle, officeRuntimeFor(candidate, baseConfig, officeRuntime))
 		return profiles, candidate, err
 	}
 	serverCandidateProfiles := func(target processing.LocalTextTarget, name string) (map[string]processing.ProfileConfig, config.Config, []processing.LocalTextRetained, error) {
@@ -346,7 +350,7 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 		if err != nil {
 			return nil, candidate, retained, err
 		}
-		profiles, err := executableProcessingProfiles(candidate, bundle)
+		profiles, err := executableProcessingProfiles(candidate, bundle, officeRuntimeFor(candidate, baseConfig, officeRuntime))
 		return profiles, candidate, retained, err
 	}
 	var selectedProfiles []string
@@ -652,7 +656,7 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 	if err := startPageRuntimeWorker(pageRuntime, cfg, jobSupervisor, s, blobs, operationGate, logger); err != nil {
 		return nil, err
 	}
-	if err := startOfficeRuntimeProbe(cfg, jobSupervisor, logger); err != nil {
+	if err := startOfficeRuntimeProbe(officeRuntime, jobSupervisor, logger); err != nil {
 		return nil, err
 	}
 	if err := startMailboxJobs(sigCtx, jobSupervisor, s, blobs, layout.BlobTmpDir(), operationGate, logger); err != nil {

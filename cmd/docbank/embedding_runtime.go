@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/docbank/document/media"
 	"go.kenn.io/docbank/document/openaicompat"
 	"go.kenn.io/docbank/document/providerhttp"
+	"go.kenn.io/docbank/document/renderpdf"
 	"go.kenn.io/docbank/document/upload"
 	"go.kenn.io/docbank/document/voyage"
 	"go.kenn.io/docbank/internal/config"
@@ -194,9 +195,9 @@ func configureEmbeddingRuntimeBundle(cfg config.Config) (embeddingRuntimeBundle,
 }
 
 func executableProcessingProfiles(cfg config.Config,
-	bundle embeddingRuntimeBundle,
+	bundle embeddingRuntimeBundle, office *renderpdf.Runtime,
 ) (map[string]processing.ProfileConfig, error) {
-	renditionProviders, renditionDisclosures, err := configureRenditionProviders(cfg)
+	renditionProviders, renditionDisclosures, err := configureRenditionProviders(cfg, office)
 	if err != nil {
 		return nil, err
 	}

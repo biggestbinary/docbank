@@ -149,9 +149,18 @@ func (provider *configuredRenditionProvider) Probe(ctx context.Context) error {
 	return probe.Probe(ctx)
 }
 
-func configureRenditionProviders(cfg config.Config) (
+// configureRenditionProviders builds every provider for cfg. office is the
+// daemon's one Office runtime; nil builds a private one from cfg.OfficePDF, as
+// candidate configurations and tests do.
+func configureRenditionProviders(cfg config.Config, office *renderpdf.Runtime) (
 	map[string]document.RenditionProvider, map[string]processing.RuntimeDisclosure, error,
 ) {
+	if office == nil {
+		var err error
+		if office, err = newOfficeRuntime(cfg); err != nil {
+			return nil, nil, fmt.Errorf("configuring [office_pdf]: %w", err)
+		}
+	}
 	providers := make(map[string]document.RenditionProvider)
 	disclosures := make(map[string]processing.RuntimeDisclosure)
 	registered := make(map[string]registeredRenditionProvider)
@@ -170,7 +179,7 @@ func configureRenditionProviders(cfg config.Config) (
 		case pdftext.AdapterContract:
 			provider, err = pdftext.New(pdftext.Profile{MaxDocumentBytes: configured.MaxDocumentBytes, MaxPages: int64(configured.MaxUnits)})
 		case renderpdf.AdapterContract:
-			provider, err = configureOfficeRendition(cfg, configured)
+			provider, err = configureOfficeRendition(office, configured)
 		case epubRenditionAdapter:
 			provider, err = epub.New(epub.Profile{MaxDocumentBytes: configured.MaxDocumentBytes, MaxUnits: int64(configured.MaxUnits)})
 		case mhtmlRenditionAdapter:
