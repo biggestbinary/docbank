@@ -72,8 +72,14 @@ func startOfficeRuntimeProbe(office *renderpdf.Runtime, supervisor *jobs.Supervi
 // configureLocalTextRendition builds the composite local-text provider. The
 // Office reader attaches only when [office_pdf] pins a LibreOffice; its
 // descriptor then matches the one WithLocalText computed from the same config.
-func configureLocalTextRendition(cfg config.Config, runtime *renderpdf.Runtime) (document.RenditionProvider, error) {
+func configureLocalTextRendition(cfg config.Config, configured config.RenditionProfileConfig, runtime *renderpdf.Runtime) (document.RenditionProvider, error) {
 	profile := localtext.Profile{}
+	// A candidate built only to read an earlier release's consent binds that
+	// release's identity, which read DOCX, XLSX and PPTX through the converter.
+	if before, err := localtext.Descriptor(localtext.Profile{OfficeEnabled: cfg.OfficePDF != nil, BeforeNativeOffice: true}); err == nil &&
+		configured.DescriptorFingerprint == before.Fingerprint {
+		profile.BeforeNativeOffice = true
+	}
 	if cfg.OfficePDF != nil {
 		office, err := renderpdf.NewProvider(runtime, localtext.DefaultOfficeProfile())
 		if err != nil {

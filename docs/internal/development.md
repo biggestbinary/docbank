@@ -161,7 +161,8 @@ comment, escape and `cid:` cases.
 
 The built-in `local-text` profile uses the `document/localtext` composite
 (`docbank-local-text-rendition/v1`). It routes each upload by media family and
-type to the plaintext, EML, MHTML, EPUB, PDF-text, or sandboxed Office reader.
+type to the plaintext, EML, MHTML, EPUB, native OOXML (`document/ooxml`: DOCX, XLSX,
+PPTX), PDF-text, or sandboxed Office reader.
 Each reader keeps its own limits and warnings; the composite only rewrites the
 receipt's provider identity. A build retains the provider's provenance warnings
 (`converted_format`, `machine_ocr`, `partial_ocr_failure`) beside its own, and

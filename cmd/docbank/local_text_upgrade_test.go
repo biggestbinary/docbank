@@ -204,3 +204,32 @@ func TestLocalTextUpgradeCarriesSavedEmbeddingServerConsent(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, again, "carrying twice grants nothing new")
 }
+
+// TestLocalTextUpgradeCarriesConsentAcrossNativeOffice covers the release that
+// reads DOCX, XLSX and PPTX itself: the composite identity changes even when
+// [office_pdf] does not, and the consent given under the old one must follow.
+func TestLocalTextUpgradeCarriesConsentAcrossNativeOffice(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		cfg    config.Config
+		before int // the earlier composite that matches this [office_pdf] setting
+	}{{"without office", config.Default(), 3}, {"with office", syntheticOfficeConfig(config.Default()), 2}} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := newUpgradeVault(t)
+			configs, err := tc.cfg.EarlierLocalTextConfigs()
+			require.NoError(t, err)
+			require.Len(t, configs, 4)
+			before := v.builtin(configs[tc.before], embedlocal.Granite30MModel)
+			v.approve(before)
+			current := v.builtin(tc.cfg, embedlocal.Granite30MModel)
+			active, err := current.ProfileConsentActive(t.Context(), config.LocalTextProfile)
+			require.NoError(t, err)
+			require.False(t, active, "the new identity holds no consent until it carries forward")
+			setup := &processing.LocalTextSetup{Service: current, Selected: config.LocalTextProfile, Startup: noopStartup,
+				Earlier: v.earlier(tc.cfg, v.builtin)}
+			carried, err := setup.InitializeInherited(t.Context(), false)
+			require.NoError(t, err)
+			require.True(t, carried)
+		})
+	}
+}

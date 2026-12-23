@@ -63,7 +63,7 @@ func (c Config) WithLocalText(model string) (Config, error) {
 	var rendition RenditionProfileConfig
 	if c.LocalTextRendition != nil {
 		rendition = *c.LocalTextRendition
-	} else if rendition, err = localTextCompositeRendition(c.OfficePDF != nil); err != nil {
+	} else if rendition, err = localTextCompositeRendition(c.OfficePDF != nil, false); err != nil {
 		return c, err
 	}
 	h := localTextFingerprint
@@ -124,8 +124,8 @@ func localTextRendition(adapter string, descriptor document.RenditionDescriptor,
 	}
 }
 
-func localTextCompositeRendition(office bool) (RenditionProfileConfig, error) {
-	descriptor, err := localtext.Descriptor(localtext.Profile{OfficeEnabled: office})
+func localTextCompositeRendition(office, beforeNativeOffice bool) (RenditionProfileConfig, error) {
+	descriptor, err := localtext.Descriptor(localtext.Profile{OfficeEnabled: office, BeforeNativeOffice: beforeNativeOffice})
 	if err != nil {
 		return RenditionProfileConfig{}, err
 	}
@@ -140,9 +140,10 @@ var earlierLocalTextOffice = OfficePDFConfig{LibreOffice: filepath.Join(os.TempD
 
 // EarlierLocalTextConfigs returns copies of the config under which the
 // built-in local-text profile held a different rendition identity: the
-// plain-text-only reader every earlier release shipped, and the composite
-// reader with [office_pdf] switched. Consent binds to the exact profile
-// fingerprint, so the daemon reads each earlier identity's consent and carries
+// plain-text-only reader every earlier release shipped, the composite reader
+// with [office_pdf] switched, and the composite from before DOCX, XLSX and PPTX
+// had a native reader, with and without [office_pdf]. Consent binds to the
+// exact profile fingerprint, so the daemon reads each earlier identity's consent and carries
 // it forward instead of silently dropping an upgraded vault's approval.
 func (c Config) EarlierLocalTextConfigs() ([]Config, error) {
 	plain, err := plaintext.New(plaintext.Profile{MaxDocumentBytes: plaintext.MaxDocumentBytes})
@@ -157,7 +158,26 @@ func (c Config) EarlierLocalTextConfigs() ([]Config, error) {
 	if c.OfficePDF == nil {
 		toggled.OfficePDF = new(earlierLocalTextOffice)
 	}
-	return []Config{legacy, toggled}, nil
+	configs := []Config{legacy, toggled}
+	// The composite before native Office reading held one identity for each
+	// [office_pdf] setting, whichever one the operator has now.
+	for _, withOffice := range []bool{true, false} {
+		rendition, err := localTextCompositeRendition(withOffice, true)
+		if err != nil {
+			return nil, err
+		}
+		before := c
+		before.LocalTextRendition = &rendition
+		switch {
+		case withOffice && c.OfficePDF != nil:
+		case withOffice:
+			before.OfficePDF = new(earlierLocalTextOffice)
+		default:
+			before.OfficePDF = nil
+		}
+		configs = append(configs, before)
+	}
+	return configs, nil
 }
 
 // LocalTextEmbedding keeps the model and input identity while moving its transport.
