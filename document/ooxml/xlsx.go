@@ -43,11 +43,19 @@ func readWorkbook(ctx context.Context, files *archive) ([]sheetRef, []string, er
 			return nil
 		}
 		rel, found := rels[relID(start)]
-		if !found || !hasType(rel, "worksheet") {
+		if !found {
 			return errMalformed
 		}
 		if len(sheets) >= maxParts {
 			return errLimit
+		}
+		// A chart or dialog sheet holds no cells. It keeps its place and name.
+		if hasType(rel, "chartsheet") || hasType(rel, "dialogsheet") {
+			sheets = append(sheets, sheetRef{name: attr(start, "name")})
+			return nil
+		}
+		if !hasType(rel, "worksheet") {
+			return errMalformed
 		}
 		part, err := target(workbookPart, rel)
 		if err != nil {
@@ -135,6 +143,9 @@ type sheetCell struct {
 // readSheet returns one worksheet as a Markdown table of its non-empty
 // columns. Cells hold what the file cached; formulas are never evaluated.
 func readSheet(ctx context.Context, files *archive, part string, shared []string, maxRunes int64) (string, error) {
+	if part == "" {
+		return "", nil
+	}
 	data, err := files.part(part)
 	if err != nil {
 		return "", err

@@ -48,12 +48,17 @@ func readDocx(ctx context.Context, files *archive, maxRunes int64) (string, erro
 			case "pStyle":
 				writer.setPrefix(headingPrefix(attr(typed, "val")))
 			case "numPr":
-				if writer.open != nil && writer.open[len(writer.open)-1].prefix == "" {
+				if len(writer.open) == 0 {
+					return errMalformed
+				}
+				if writer.open[len(writer.open)-1].prefix == "" {
 					writer.setPrefix("- ")
 				}
 			case "t":
 				inText = true
-			case "tab", "br", "cr", "noBreakHyphen":
+			case "noBreakHyphen":
+				return writer.addText("\u2011")
+			case "tab", "br", "cr":
 				return writer.addText(" ")
 			case "tbl":
 				writer.startTable()

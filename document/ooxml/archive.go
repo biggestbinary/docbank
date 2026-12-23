@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"path"
+	"slices"
 	"strings"
 
 	"go.kenn.io/docbank/document/internal/formatdetect"
@@ -23,6 +24,27 @@ const (
 	relationshipsNS = "http://schemas.openxmlformats.org/package/2006/relationships"
 	documentRelNS   = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 )
+
+// strictNamespaces maps the ISO strict namespaces to the transitional ones the
+// readers match, so one reader serves both. Unrelated namespaces stay as they
+// are and fail the match.
+var strictNamespaces = map[string]string{
+	"http://purl.oclc.org/ooxml/wordprocessingml/main":        "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+	"http://purl.oclc.org/ooxml/spreadsheetml/main":           "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
+	"http://purl.oclc.org/ooxml/presentationml/main":          "http://schemas.openxmlformats.org/presentationml/2006/main",
+	"http://purl.oclc.org/ooxml/drawingml/main":               "http://schemas.openxmlformats.org/drawingml/2006/main",
+	"http://purl.oclc.org/ooxml/officeDocument/relationships": documentRelNS,
+}
+
+func transitional(space string) string {
+	if mapped, ok := strictNamespaces[space]; ok {
+		return mapped
+	}
+	return space
+}
+
+// strictRelationshipPrefix starts every strict relationship type.
+const strictRelationshipPrefix = "http://purl.oclc.org/ooxml/officeDocument/relationships/"
 
 var (
 	// errMalformed marks a package this reader cannot read as Office text.
@@ -90,6 +112,8 @@ func walkXML(ctx context.Context, data []byte, root xml.Name, visit func(xml.Tok
 		case xml.Directive:
 			return errMalformed
 		case xml.StartElement:
+			typed = canonicalStart(typed)
+			token = typed
 			if depth == 0 {
 				if seenRoot || typed.Name != root {
 					return errMalformed
@@ -100,6 +124,8 @@ func walkXML(ctx context.Context, data []byte, root xml.Name, visit func(xml.Tok
 				return errLimit
 			}
 		case xml.EndElement:
+			typed.Name.Space = transitional(typed.Name.Space)
+			token = typed
 			depth--
 		}
 		if err := visit(token); err != nil {
@@ -110,6 +136,16 @@ func walkXML(ctx context.Context, data []byte, root xml.Name, visit func(xml.Tok
 		return errMalformed
 	}
 	return nil
+}
+
+// canonicalStart rewrites strict namespaces on an element and its attributes.
+func canonicalStart(start xml.StartElement) xml.StartElement {
+	start.Name.Space = transitional(start.Name.Space)
+	start.Attr = slices.Clone(start.Attr)
+	for index := range start.Attr {
+		start.Attr[index].Name.Space = transitional(start.Attr[index].Name.Space)
+	}
+	return start
 }
 
 type relationship struct{ typ, target string }
@@ -180,5 +216,5 @@ func target(owner string, rel relationship) (string, error) {
 }
 
 func hasType(rel relationship, kind string) bool {
-	return strings.HasSuffix(rel.typ, "/"+kind) && strings.HasPrefix(rel.typ, documentRelNS+"/")
+	return rel.typ == documentRelNS+"/"+kind || rel.typ == strictRelationshipPrefix+kind
 }

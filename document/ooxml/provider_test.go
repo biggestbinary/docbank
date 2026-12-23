@@ -1,8 +1,11 @@
 package ooxml
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 
@@ -261,4 +264,80 @@ func TestDescriptorDeclaresOnlyTheThreeFormats(t *testing.T) {
 	}
 	_, err = New(Profile{})
 	require.Error(t, err)
+}
+
+func TestParagraphPropertiesOutsideAParagraphAreRefusedNotPanicked(t *testing.T) {
+	t.Parallel()
+	body := para("first") + `<w:numPr><w:numId w:val="1"/></w:numPr>` + para("second")
+	result, err := renderDocx(t, docxPackage(t, body, nil))
+	requireClass(t, result, err, document.RenditionErrorUnsupportedInput)
+}
+
+func TestWorkbookWithAChartSheetKeepsItsWorksheets(t *testing.T) {
+	t.Parallel()
+	data := xlsxPackage(t, [][2]string{{"Data", `<row><c t="inlineStr"><is><t>basalt total</t></is></c></row>`}, {"Chart", ``}}, "", map[string]string{
+		"xl/_rels/workbook.xml.rels": `<Relationships ` + relNS + `><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>` +
+			`<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartsheet" Target="chartsheets/sheet1.xml"/></Relationships>`,
+	})
+	result, err := renderXlsx(t, data)
+	require.NoError(t, err)
+	require.Len(t, result.Evidence.Units, 2)
+	assert.Equal(t, "Data", result.Evidence.Units[0].Locator.Name)
+	assert.Contains(t, result.Evidence.Units[0].Text, "basalt total")
+	assert.Equal(t, "Chart", result.Evidence.Units[1].Locator.Name)
+	assert.Empty(t, result.Evidence.Units[1].Text, "a chart sheet has no cell text")
+}
+
+// strict rewrites a transitional fixture into the ISO strict namespaces.
+func strict(data []byte, t *testing.T) []byte {
+	t.Helper()
+	replacer := strings.NewReplacer(
+		"http://schemas.openxmlformats.org/wordprocessingml/2006/main", "http://purl.oclc.org/ooxml/wordprocessingml/main",
+		"http://schemas.openxmlformats.org/spreadsheetml/2006/main", "http://purl.oclc.org/ooxml/spreadsheetml/main",
+		"http://schemas.openxmlformats.org/presentationml/2006/main", "http://purl.oclc.org/ooxml/presentationml/main",
+		"http://schemas.openxmlformats.org/drawingml/2006/main", "http://purl.oclc.org/ooxml/drawingml/main",
+		"http://schemas.openxmlformats.org/officeDocument/2006/relationships", "http://purl.oclc.org/ooxml/officeDocument/relationships",
+	)
+	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	require.NoError(t, err)
+	var out bytes.Buffer
+	writer := zip.NewWriter(&out)
+	for _, file := range reader.File {
+		body, err := file.Open()
+		require.NoError(t, err)
+		content, err := io.ReadAll(body)
+		require.NoError(t, err)
+		name := file.Name
+		text := string(content)
+		if name != "[Content_Types].xml" {
+			text = replacer.Replace(text)
+		}
+		entry, err := writer.Create(name)
+		require.NoError(t, err)
+		_, err = entry.Write([]byte(text))
+		require.NoError(t, err)
+	}
+	require.NoError(t, writer.Close())
+	return out.Bytes()
+}
+
+func TestStrictPackagesReadLikeTransitionalOnes(t *testing.T) {
+	t.Parallel()
+	docx, err := renderDocx(t, strict(docxPackage(t, para("strict basalt"), nil), t))
+	require.NoError(t, err)
+	assert.Contains(t, docx.Evidence.Units[0].Text, "strict basalt")
+	xlsx, err := renderXlsx(t, strict(xlsxPackage(t, [][2]string{{"S", `<row><c t="inlineStr"><is><t>strict granite</t></is></c></row>`}}, "", nil), t))
+	require.NoError(t, err)
+	assert.Contains(t, xlsx.Evidence.Units[0].Text, "strict granite")
+	pptx, err := renderPptx(t, strict(pptxPackage(t, []string{shape("strict marble")}, nil), t))
+	require.NoError(t, err)
+	assert.Contains(t, pptx.Evidence.Units[0].Text, "strict marble")
+}
+
+func TestNoBreakHyphenKeepsTheWordWhole(t *testing.T) {
+	t.Parallel()
+	body := `<w:p><w:r><w:t>non</w:t><w:noBreakHyphen/><w:t>profit</w:t></w:r></w:p>`
+	result, err := renderDocx(t, docxPackage(t, body, nil))
+	require.NoError(t, err)
+	assert.Contains(t, result.Evidence.Units[0].Text, "non\u2011profit")
 }
