@@ -212,6 +212,10 @@ $(CUSTOM_GCL): .custom-gcl.yml
 	fi
 	golangci-lint custom --destination "$(CURDIR)/.cache/golangci-lint" --name custom-gcl
 
+# CI runs the upstream workflow, which builds the linter with this target.
+.PHONY: custom-gcl
+custom-gcl: $(CUSTOM_GCL)
+
 # Lint with absolute source paths. cgo writes each source file's absolute path
 # into its generated code, but -trimpath leaves the directory out of the Go
 # build cache key, so every worktree reuses the first worktree's cgo output.
