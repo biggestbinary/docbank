@@ -32,6 +32,7 @@ Every public page is also published as raw Markdown at the route listed below.
 - [Search exports](https://docbank.ai/docs/usage/search-exports.md): Export search counts for a date range as CSV, review date evidence, and verify the frozen evidence ZIP.
 - [Document processing](https://docbank.ai/docs/usage/document-processing.md): Preview, consent to, and run document processing. The original version is never changed.
 - [Local layout, tables and OCR](https://docbank.ai/docs/usage/local-layout.md): Read scanned PDFs, tables and images through a Docling Serve that runs on this machine.
+- [Word, Excel and PowerPoint text](https://docbank.ai/docs/usage/office-text.md): Search DOCX, XLSX and PPTX files with no converter, sandbox or extra setup.
 - [Cite documents in Kata](https://docbank.ai/docs/usage/kata-evidence.md): Quote verified document passages into Kata issues and reopen their evidence with current source status.
 - [Read retained versions](https://docbank.ai/docs/usage/retained-version-fences.md): Read, search and cite an earlier content version of a live file through an explicit source fence.
 - [Search a large fence](https://docbank.ai/docs/usage/large-search-fences.md): Search up to 65,536 exact content versions in one request, and know which operations keep the smaller 4,096-version bound.

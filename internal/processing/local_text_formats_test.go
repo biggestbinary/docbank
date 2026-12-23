@@ -37,7 +37,7 @@ func (s officeStub) Render(_ context.Context, upload document.AuthorizedUpload, 
 		return document.RenditionResult{}, err
 	}
 	now := time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z")
-	text := "synthetic office basalt report"
+	text := "synthetic office cedar report"
 	return document.RenditionResult{
 		Evidence: document.SourceEvidenceV1{ContractVersion: document.SourceEvidenceContractV1,
 			Family: metadata.MediaFamily, UnitKind: document.EvidenceUnitGeneric, Completeness: document.EvidenceDegradedProvenance,
@@ -111,6 +111,47 @@ func syntheticEPUB(t *testing.T) []byte {
 	return buffer.Bytes()
 }
 
+// syntheticOfficeText builds the smallest DOCX, XLSX or PPTX package holding one text.
+func syntheticOfficeText(t *testing.T, format, text string) []byte {
+	t.Helper()
+	const (
+		rel   = `xmlns="http://schemas.openxmlformats.org/package/2006/relationships"`
+		relNS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+	)
+	var mainPart, mainType string
+	var parts [][2]string
+	switch format {
+	case "docx":
+		mainPart, mainType = "word/document.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
+		parts = [][2]string{{mainPart, `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>` + text + `</w:t></w:r></w:p></w:body></w:document>`}}
+	case "xlsx":
+		mainPart, mainType = "xl/workbook.xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"
+		parts = [][2]string{
+			{mainPart, `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="` + relNS + `"><sheets><sheet name="Ledger" sheetId="1" r:id="rId1"/></sheets></workbook>`},
+			{"xl/_rels/workbook.xml.rels", `<Relationships ` + rel + `><Relationship Id="rId1" Type="` + relNS + `/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`},
+			{"xl/worksheets/sheet1.xml", `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row><c t="inlineStr"><is><t>` + text + `</t></is></c></row></sheetData></worksheet>`},
+		}
+	default:
+		mainPart, mainType = "ppt/presentation.xml", "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"
+		parts = [][2]string{
+			{mainPart, `<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="` + relNS + `"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>`},
+			{"ppt/_rels/presentation.xml.rels", `<Relationships ` + rel + `><Relationship Id="rId1" Type="` + relNS + `/slide" Target="slides/slide1.xml"/></Relationships>`},
+			{"ppt/slides/slide1.xml", `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>` + text + `</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`},
+		}
+	}
+	var buffer bytes.Buffer
+	writer := zip.NewWriter(&buffer)
+	all := append([][2]string{{"[Content_Types].xml", `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/` + mainPart + `" ContentType="` + mainType + `"/></Types>`}}, parts...)
+	for _, entry := range all {
+		file, err := writer.Create(entry[0])
+		require.NoError(t, err)
+		_, err = file.Write([]byte(entry[1]))
+		require.NoError(t, err)
+	}
+	require.NoError(t, writer.Close())
+	return buffer.Bytes()
+}
+
 // TestLocalTextIndexesEveryLocalFormat covers the Kata's acceptance case: each
 // format reaches lexical search and rendition-chunk embeddings through the one
 // local-text profile, with no hosted provider and no extra consent grant.
@@ -127,7 +168,10 @@ func TestLocalTextIndexesEveryLocalFormat(t *testing.T) {
 		{"page.mhtml", document.MHTMLMediaType, "lantern", []byte("MIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=B1\r\n\r\n--B1\r\nContent-Type: text/html\r\n\r\n<p>synthetic archive lantern</p>\r\n--B1--\r\n"), nil},
 		{"book.epub", "application/epub+zip", "marble", syntheticEPUB(t), nil},
 		{"report.pdf", "application/pdf", "cobalt", mediatest.PDFTextPages([]string{"synthetic pdf cobalt page"}, false), nil},
-		{"report.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "basalt", officeFixture(t, "synthetic.docx"), []string{"converted_format", "degraded_provenance"}},
+		{"report.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "basalt", syntheticOfficeText(t, "docx", "synthetic docx basalt"), []string{"degraded_provenance"}},
+		{"ledger.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "granite", syntheticOfficeText(t, "xlsx", "synthetic xlsx granite"), nil},
+		{"deck.pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "obsidian", syntheticOfficeText(t, "pptx", "synthetic pptx obsidian"), nil},
+		{"legacy.doc", "application/msword", "cedar", officeFixture(t, "synthetic.doc"), []string{"converted_format", "degraded_provenance"}},
 	}
 	nodes := make(map[string]store.Node)
 	for _, tc := range cases {
@@ -186,7 +230,7 @@ func TestLocalTextDescriptorQualifiesTextCoverage(t *testing.T) {
 		for _, format := range record.Formats {
 			states[format.ID] = format.Capabilities[document.CapabilityText].State
 		}
-		for _, id := range []string{"pdf", "eml", "mhtml", "epub"} {
+		for _, id := range []string{"pdf", "eml", "mhtml", "epub", "docx", "xlsx", "pptx"} {
 			require.Equal(t, document.CapabilityQualified, states[id], "%s text with office=%t", id, office)
 		}
 	}
@@ -222,10 +266,10 @@ func TestLocalTextAdmissionUsesThePerFormatCeiling(t *testing.T) {
 func TestSearchWarningsComeOnlyFromCitedBuilds(t *testing.T) {
 	t.Parallel()
 	fixture, setup := localTextFormatsFixture(t)
-	written, err := fixture.blobs.WriteDetailedContext(t.Context(), bytes.NewReader(officeFixture(t, "synthetic.docx")))
+	written, err := fixture.blobs.WriteDetailedContext(t.Context(), bytes.NewReader(officeFixture(t, "synthetic.doc")))
 	require.NoError(t, err)
-	node, err := fixture.catalog.CreateFile(t.Context(), fixture.catalog.RootID(), "zirconia.docx", written.Hash, written.Size,
-		"application/vnd.openxmlformats-officedocument.wordprocessingml.document", processingBlobPhysical(t, written))
+	node, err := fixture.catalog.CreateFile(t.Context(), fixture.catalog.RootID(), "zirconia.doc", written.Hash, written.Size,
+		"application/msword", processingBlobPhysical(t, written))
 	require.NoError(t, err)
 	targets, err := setup.targets(t.Context(), "", 100)
 	require.NoError(t, err)
@@ -238,7 +282,7 @@ func TestSearchWarningsComeOnlyFromCitedBuilds(t *testing.T) {
 		require.Len(t, report.Results, 1)
 		return report.Results[0]
 	}
-	content := search("basalt")
+	content := search("cedar")
 	require.Equal(t, "rendition_segment", content.Evidence[0].Kind)
 	require.ElementsMatch(t, []string{"converted_format", "degraded_provenance"}, content.Warnings)
 

@@ -3,9 +3,10 @@
 //
 // It routes each admitted source to the local reader for its format: plain
 // text, email, web archives, EPUB, PDF (embedded text, optional local OCR) and,
-// when the sandboxed LibreOffice converter is configured, Office,
-// OpenDocument, RTF and Visio. Every reader runs on this host and none opens a
-// network connection, so the provider needs no hosted-provider consent.
+// DOCX, XLSX and PPTX through the native Office reader and, when the sandboxed
+// LibreOffice converter is configured, the legacy Office, OpenDocument, RTF and
+// Visio formats. Every reader runs on this host and none opens a network
+// connection, so the provider needs no hosted-provider consent.
 //
 // Each reader keeps its own limits and warnings. This package only chooses the
 // reader, binds its result to the composite descriptor, and tags the receipt
@@ -23,6 +24,7 @@ import (
 	"go.kenn.io/docbank/document/epub"
 	"go.kenn.io/docbank/document/internal/providerutil"
 	"go.kenn.io/docbank/document/mhtml"
+	"go.kenn.io/docbank/document/ooxml"
 	"go.kenn.io/docbank/document/pdftext"
 	"go.kenn.io/docbank/document/plaintext"
 	"go.kenn.io/docbank/document/renderpdf"
@@ -36,7 +38,9 @@ const (
 
 	provider = providerutil.Provider("localtext")
 	// Changes to routing or to a reader's limits need a new version.
-	policyVersion = "localtext/v1:route-by-format;readers=plaintext,eml,mhtml,epub,pdftext,renderpdf;local-only"
+	policyVersion = "localtext/v2:route-by-format;readers=plaintext,eml,mhtml,epub,ooxml,pdftext,renderpdf;local-only"
+	// policyVersionBeforeNativeOffice is the identity before the ooxml reader.
+	policyVersionBeforeNativeOffice = "localtext/v1:route-by-format;readers=plaintext,eml,mhtml,epub,pdftext,renderpdf;local-only"
 
 	// Per-format source ceilings. The binding admits the largest of them and
 	// each reader enforces its own.
@@ -46,8 +50,12 @@ const (
 	archiveMaxUnits   = int64(1_000)
 	pdfMaxBytes       = int64(500 << 20)
 	pdfMaxPages       = int64(5_000)
-	officeMaxBytes    = int64(50 << 20)
-	officeMaxPages    = int64(1_000)
+	// The native Office reader keeps the converter's source ceiling but takes
+	// as many units as a PDF, because a spreadsheet is far longer than a page.
+	ooxmlMaxBytes  = int64(50 << 20)
+	ooxmlMaxUnits  = pdfMaxPages
+	officeMaxBytes = int64(50 << 20)
+	officeMaxPages = int64(1_000)
 )
 
 // MaxDocumentBytes is the largest source any reader accepts.
@@ -67,6 +75,10 @@ type Profile struct {
 	OfficeEnabled bool
 	// PDFOCR, when set, reads pages that lack a text layer with local OCR.
 	PDFOCR *pdftext.OCRProfile
+	// BeforeNativeOffice reproduces the identity this package had before it
+	// read DOCX, XLSX and PPTX itself, when the converter read them. It exists
+	// only so the daemon can find the consent an earlier release recorded.
+	BeforeNativeOffice bool
 }
 
 // DefaultOfficeProfile is the limit pair the composite expects from Office.
@@ -98,7 +110,7 @@ func New(profile Profile) (*Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	descriptor, err := compose(readers)
+	descriptor, err := compose(readers, profile)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +134,7 @@ func Descriptor(profile Profile) (document.RenditionDescriptor, error) {
 	if err != nil {
 		return document.RenditionDescriptor{}, err
 	}
-	return compose(readers)
+	return compose(readers, profile)
 }
 
 func buildReaders(profile Profile) ([]reader, error) {
@@ -142,13 +154,25 @@ func buildReaders(profile Profile) ([]reader, error) {
 	if err != nil {
 		return nil, err
 	}
+	native, err := ooxml.New(ooxml.Profile{MaxDocumentBytes: ooxmlMaxBytes, MaxUnits: ooxmlMaxUnits})
+	if err != nil {
+		return nil, err
+	}
 	pdf, err := pdftext.New(pdftext.Profile{MaxDocumentBytes: pdfMaxBytes, MaxPages: pdfMaxPages, OCR: profile.PDFOCR})
 	if err != nil {
 		return nil, err
 	}
 	readers := []reader{
 		{"plaintext", withoutMail{plain}, plaintextMaxBytes}, {"eml", mail, emlMaxBytes},
-		{"mhtml", web, archiveMaxBytes}, {"epub", book, archiveMaxBytes}, {"pdftext", pdf, pdfMaxBytes},
+		{"mhtml", web, archiveMaxBytes}, {"epub", book, archiveMaxBytes},
+		{"ooxml", native, ooxmlMaxBytes}, {"pdftext", pdf, pdfMaxBytes},
+	}
+	var converter func(document.RenditionProvider) document.RenditionProvider = func(p document.RenditionProvider) document.RenditionProvider {
+		return withoutNative{p}
+	}
+	if profile.BeforeNativeOffice {
+		readers = slices.DeleteFunc(readers, func(r reader) bool { return r.name == "ooxml" })
+		converter = func(p document.RenditionProvider) document.RenditionProvider { return p }
 	}
 	switch {
 	case profile.Office != nil:
@@ -159,18 +183,22 @@ func buildReaders(profile Profile) ([]reader, error) {
 		if got := profile.Office.Descriptor(); got.Fingerprint != want.Fingerprint {
 			return nil, errors.New("localtext: Office reader does not use the expected limits")
 		}
-		readers = append(readers, reader{"renderpdf", profile.Office, officeMaxBytes})
+		readers = append(readers, reader{"renderpdf", converter(profile.Office), officeMaxBytes})
 	case profile.OfficeEnabled:
 		descriptor, err := renderpdf.ProviderDescriptor(DefaultOfficeProfile())
 		if err != nil {
 			return nil, err
 		}
-		readers = append(readers, reader{"renderpdf", unavailable{descriptor}, officeMaxBytes})
+		readers = append(readers, reader{"renderpdf", converter(unavailable{descriptor}), officeMaxBytes})
 	}
 	return readers, nil
 }
 
-func compose(readers []reader) (document.RenditionDescriptor, error) {
+func compose(readers []reader, profile Profile) (document.RenditionDescriptor, error) {
+	version := policyVersion
+	if profile.BeforeNativeOffice {
+		version = policyVersionBeforeNativeOffice
+	}
 	var formats []document.RenditionFormatCapability
 	var parts []string
 	for _, r := range readers {
@@ -181,7 +209,7 @@ func compose(readers []reader) (document.RenditionDescriptor, error) {
 	slices.Sort(parts)
 	return document.NewRenditionDescriptor(document.RenditionDescriptor{
 		ID: ProviderID, ContractVersion: document.RenditionProviderContractVersion,
-		PolicyFingerprint: providerutil.SHA256Hex([]byte(policyVersion + "\x00" + strings.Join(parts, "\x00"))),
+		PolicyFingerprint: providerutil.SHA256Hex([]byte(version + "\x00" + strings.Join(parts, "\x00"))),
 		TrustBoundary:     document.RenditionTrustLocalProcess,
 		SupportedFormats:  formats, ReturnsStructured: true,
 		ArtifactRoles: []document.EvidenceArtifactRole{document.EvidenceArtifactStructured},
@@ -260,6 +288,26 @@ func (w withoutMail) Render(
 	ctx context.Context, upload document.AuthorizedUpload, authorization document.RenditionAuthorization,
 ) (document.RenditionResult, error) {
 	return w.Provider.Render(ctx, upload, authorization)
+}
+
+// withoutNative hides the formats the native Office reader owns, so DOCX, XLSX
+// and PPTX never wait for the converter. The converter keeps every other
+// format and its own descriptor identity.
+type withoutNative struct{ document.RenditionProvider }
+
+func (w withoutNative) Descriptor() document.RenditionDescriptor {
+	descriptor := providerutil.CloneDescriptor(w.RenditionProvider.Descriptor())
+	descriptor.SupportedFormats = slices.DeleteFunc(descriptor.SupportedFormats, func(f document.RenditionFormatCapability) bool {
+		return slices.ContainsFunc(nativeOfficeTypes, func(mediaType string) bool { return f.MediaType == mediaType })
+	})
+	return descriptor
+}
+
+// nativeOfficeTypes are the media types the native reader handles.
+var nativeOfficeTypes = []string{
+	"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+	"application/vnd.openxmlformats-officedocument.presentationml.presentation",
 }
 
 // unavailable declares formats whose runtime is not attached. Rendering fails

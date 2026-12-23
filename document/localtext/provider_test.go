@@ -70,6 +70,55 @@ func simpleEPUB(t *testing.T) []byte {
 	return buffer.Bytes()
 }
 
+const (
+	docxMediaType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+	xlsxMediaType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+	pptxMediaType = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+)
+
+// syntheticOOXML builds the smallest package of one Office format that holds text.
+func syntheticOOXML(t *testing.T, mainPart, mainType, mainXML string, extra ...[2]string) []byte {
+	t.Helper()
+	var buffer bytes.Buffer
+	writer := zip.NewWriter(&buffer)
+	parts := append([][2]string{
+		{"[Content_Types].xml", `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/` + mainPart + `" ContentType="` + mainType + `"/></Types>`},
+		{mainPart, mainXML},
+	}, extra...)
+	for _, part := range parts {
+		file, err := writer.Create(part[0])
+		require.NoError(t, err)
+		_, err = file.Write([]byte(part[1]))
+		require.NoError(t, err)
+	}
+	require.NoError(t, writer.Close())
+	return buffer.Bytes()
+}
+
+func syntheticDOCX(t *testing.T) []byte {
+	t.Helper()
+	return syntheticOOXML(t, "word/document.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
+		`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>synthetic docx basalt</w:t></w:r></w:p></w:body></w:document>`)
+}
+
+func syntheticXLSX(t *testing.T) []byte {
+	t.Helper()
+	const rels = `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`
+	return syntheticOOXML(t, "xl/workbook.xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
+		`<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Ledger" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+		[2]string{"xl/_rels/workbook.xml.rels", rels},
+		[2]string{"xl/worksheets/sheet1.xml", `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row><c t="inlineStr"><is><t>synthetic xlsx granite</t></is></c></row></sheetData></worksheet>`})
+}
+
+func syntheticPPTX(t *testing.T) []byte {
+	t.Helper()
+	const rels = `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>`
+	return syntheticOOXML(t, "ppt/presentation.xml", "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml",
+		`<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>`,
+		[2]string{"ppt/_rels/presentation.xml.rels", rels},
+		[2]string{"ppt/slides/slide1.xml", `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>synthetic pptx marble</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`})
+}
+
 const syntheticMHTML = "MIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=B1\r\n\r\n" +
 	"--B1\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<html><body><p>synthetic archive lantern</p></body></html>\r\n--B1--\r\n"
 
@@ -95,14 +144,24 @@ func TestProviderRoutesEveryFormatToItsReader(t *testing.T) {
 		{"mhtml", "page.mhtml", "text", document.MHTMLMediaType, []byte(syntheticMHTML), "archive lantern", nil},
 		{"epub", "book.epub", "ebook", "application/epub+zip", nil, "epub marble", nil},
 		{"pdf", "doc.pdf", "pdf", "application/pdf", mediatest.PDFTextPages([]string{"synthetic pdf cobalt"}, false), "pdf cobalt", nil},
-		{"office", "doc.docx", "word", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", []byte("PK stub"), "office cedar", []string{"converted_format"}},
+		{"docx", "doc.docx", "word", docxMediaType, nil, "docx basalt", []string{"degraded_provenance"}},
+		{"xlsx", "sheet.xlsx", "spreadsheet", xlsxMediaType, nil, "xlsx granite", nil},
+		{"pptx", "deck.pptx", "presentation", pptxMediaType, nil, "pptx marble", nil},
+		{"office", "doc.doc", "word", "application/msword", []byte("stub"), "office cedar", []string{"converted_format"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			data := tc.data
-			if tc.name == "epub" {
+			switch tc.name {
+			case "epub":
 				data = simpleEPUB(t)
+			case "docx":
+				data = syntheticDOCX(t)
+			case "xlsx":
+				data = syntheticXLSX(t)
+			case "pptx":
+				data = syntheticPPTX(t)
 			}
 			result, err := renderBytes(t, p, data, tc.file, tc.family, tc.mediaType)
 			require.NoError(t, err)
@@ -197,6 +256,9 @@ func TestDescriptorIsStableAndCoversEveryReader(t *testing.T) {
 		{MediaFamily: "text", MediaType: document.MHTMLMediaType, InputKind: document.RenditionInputOriginalFile},
 		{MediaFamily: "ebook", MediaType: "application/epub+zip", InputKind: document.RenditionInputOriginalFile},
 		{MediaFamily: "pdf", MediaType: "application/pdf", InputKind: document.RenditionInputOriginalFile},
+		{MediaFamily: "word", MediaType: docxMediaType, InputKind: document.RenditionInputOriginalFile},
+		{MediaFamily: "spreadsheet", MediaType: xlsxMediaType, InputKind: document.RenditionInputOriginalFile},
+		{MediaFamily: "presentation", MediaType: pptxMediaType, InputKind: document.RenditionInputOriginalFile},
 	} {
 		assert.True(t, plain.Supports(want), "%+v", want)
 	}
@@ -209,13 +271,13 @@ func TestUnattachedOfficeFailsRetryablyAndUnknownFormatsAreRefused(t *testing.T)
 	t.Parallel()
 	declared, err := New(Profile{OfficeEnabled: true})
 	require.NoError(t, err)
-	_, err = renderBytes(t, declared, []byte("PK stub"), "a.docx", "word", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+	_, err = renderBytes(t, declared, []byte("stub"), "a.doc", "word", "application/msword")
 	require.Error(t, err)
 	assert.True(t, document.IsRenditionProviderErrorRetryable(err), "an unqualified renderer retries")
 
 	plain, err := New(Profile{})
 	require.NoError(t, err)
-	_, err = renderBytes(t, plain, []byte("x"), "a.docx", "word", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+	_, err = renderBytes(t, plain, []byte("x"), "a.doc", "word", "application/msword")
 	require.Error(t, err, "the descriptor does not admit the format at all")
 }
 
@@ -240,7 +302,7 @@ func TestQualifiedDescriptorsAreInTheManifest(t *testing.T) {
 	for _, profile := range []Profile{{}, {OfficeEnabled: true}} {
 		descriptor, err := Descriptor(profile)
 		require.NoError(t, err)
-		for _, catalogID := range []string{"eml", "epub", "mhtml", "pdf"} {
+		for _, catalogID := range []string{"docx", "eml", "epub", "mhtml", "pdf", "pptx", "xlsx"} {
 			_, qualified := canonical.LookupFormatQualification(canonical.FormatQualificationQuery{
 				CatalogID: catalogID, Capability: canonical.FormatCapabilityText,
 				Evidence: "TestProviderRoutesEveryFormatToItsReader", DescriptorFingerprint: descriptor.Fingerprint,
