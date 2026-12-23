@@ -39,7 +39,10 @@ gotestsum = mkdir -p gotestsum && scripts/with-test-tmpdir.sh go tool gotestsum 
 # Output directory for make homebrew.
 BINDIR ?= bin
 
-# golangci-lint built with kit's kennlint plugin; rebuilt when its pins change.
+# fastgcl builds custom-gcl: golangci-lint with the plugins in .custom-gcl.yml and a
+# faster engine. Each fastgcl release supports exactly one golangci-lint version,
+# so update both together.
+FASTGCL_VERSION := v0.0.3
 CUSTOM_GCL := $(CURDIR)/.cache/golangci-lint/custom-gcl$(if $(filter Windows_NT,$(OS)),.exe)
 
 # Compile without absolute source paths so every checkout and worktree shares
@@ -205,14 +208,10 @@ endif
 fmt:
 	go fmt ./...
 
-$(CUSTOM_GCL): .custom-gcl.yml
-	@if ! command -v golangci-lint >/dev/null 2>&1; then \
-		echo "golangci-lint not found. Install: https://golangci-lint.run/usage/install/" >&2; \
-		exit 1; \
-	fi
-	golangci-lint custom --destination "$(CURDIR)/.cache/golangci-lint" --name custom-gcl
+# The Makefile pins fastgcl, as upstream does, so CI needs no golangci-lint on PATH.
+$(CUSTOM_GCL): .custom-gcl.yml Makefile
+	go run go.kenn.io/fastgcl@$(FASTGCL_VERSION) -destination "$(CURDIR)/.cache/golangci-lint" -name custom-gcl
 
-# CI runs the upstream workflow, which builds the linter with this target.
 .PHONY: custom-gcl
 custom-gcl: $(CUSTOM_GCL)
 
@@ -226,8 +225,11 @@ lint lint-ci: override GOFLAGS := $(filter-out -trimpath -trimpath=%,$(GOFLAGS))
 lint: $(CUSTOM_GCL) check-timing-suppressions
 	"$(CUSTOM_GCL)" run --allow-serial-runners --fix ./...
 
+# LINT_GOOS=linux,windows lints for several systems in one run.
+LINT_RUN := $(if $(LINT_GOOS),platforms --goos $(LINT_GOOS) --,run)
+
 lint-ci: $(CUSTOM_GCL) lint-workflow-retries check-timing-suppressions
-	"$(CUSTOM_GCL)" run --allow-serial-runners ./...
+	"$(CUSTOM_GCL)" $(LINT_RUN) --allow-serial-runners ./...
 
 # Tests never wait on the real clock, so the timing analyzers allow no suppressions.
 check-timing-suppressions:
