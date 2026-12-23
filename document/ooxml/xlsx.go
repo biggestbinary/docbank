@@ -102,15 +102,15 @@ func readSharedStrings(ctx context.Context, files *archive, part string) ([]stri
 	err = walkXML(ctx, data, xml.Name{Space: sheetNS, Local: "sst"}, func(token xml.Token) error {
 		switch typed := token.(type) {
 		case xml.StartElement:
-			switch {
-			case typed.Name == (xml.Name{Space: sheetNS, Local: "si"}):
+			switch typed.Name {
+			case xml.Name{Space: sheetNS, Local: "si"}:
 				if len(result) >= maxSharedStrings {
 					return errLimit
 				}
 				current.Reset()
-			case typed.Name == (xml.Name{Space: sheetNS, Local: "rPh"}):
+			case xml.Name{Space: sheetNS, Local: "rPh"}:
 				phonetic++
-			case typed.Name == (xml.Name{Space: sheetNS, Local: "t"}):
+			case xml.Name{Space: sheetNS, Local: "t"}:
 				inText = true
 			}
 		case xml.EndElement:

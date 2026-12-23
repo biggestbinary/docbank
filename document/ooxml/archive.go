@@ -74,7 +74,7 @@ func (a *archive) part(name string) ([]byte, error) {
 	if file == nil {
 		return nil, errMalformed
 	}
-	size := int64(min(file.UncompressedSize64, uint64(maxWorkBytes+1))) //nolint:gosec // clamped
+	size := int64(min(file.UncompressedSize64, uint64(maxWorkBytes+1)))
 	if size > maxPartBytes || size > maxWorkBytes-a.read {
 		return nil, errLimit
 	}

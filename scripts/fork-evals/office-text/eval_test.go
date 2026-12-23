@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -88,6 +89,7 @@ func build(t *testing.T, mainPart, mainType string, parts ...[2]string) []byte {
 }
 
 func wordPackage(t *testing.T, body, mainXML string) []byte {
+	t.Helper()
 	if mainXML == "" {
 		mainXML = `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>` + body + `</w:body></w:document>`
 	}
@@ -100,6 +102,7 @@ func para(text string) string { return `<w:p><w:r><w:t>` + text + `</w:t></w:r><
 // sheetPackage holds one sheet per entry: name and cell texts. target replaces
 // the first sheet's relationship target when set.
 func sheetPackage(t *testing.T, sheets [][2]string, target string) []byte {
+	t.Helper()
 	var names, rels strings.Builder
 	parts := [][2]string{}
 	for index, sheet := range sheets {
@@ -119,6 +122,7 @@ func sheetPackage(t *testing.T, sheets [][2]string, target string) []byte {
 }
 
 func slidePackage(t *testing.T, texts ...string) []byte {
+	t.Helper()
 	var list, rels strings.Builder
 	parts := [][2]string{}
 	for index, text := range texts {
@@ -195,7 +199,7 @@ func evaluate(t *testing.T, s sample, provider document.RenditionProvider) Sampl
 		if unit.Locator.Name != "" {
 			locators = append(locators, unit.Locator.Name)
 		} else if unit.Locator.Kind == document.EvidenceLocatorSlide {
-			locators = append(locators, fmt.Sprint(unit.Locator.Start))
+			locators = append(locators, strconv.FormatInt(unit.Locator.Start, 10))
 		}
 	}
 	out.OutputByte = text.Len()

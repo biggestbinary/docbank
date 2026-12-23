@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -98,7 +99,7 @@ func pptxPackage(t *testing.T, slides []string, overrides map[string]string) []b
 	var list, rels strings.Builder
 	parts := [][2]string{{"[Content_Types].xml", contentTypes("/ppt/presentation.xml", "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml")}}
 	// The list order differs from the file numbering, so order must come from the list.
-	for index := len(slides) - 1; index >= 0; index-- {
+	for index := range slices.Backward(slides) {
 		id := fmt.Sprintf("rId%d", index+1)
 		fmt.Fprintf(&rels, `<Relationship Id="%s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide%d.xml"/>`, id, 10-index)
 		parts = append(parts, [2]string{fmt.Sprintf("ppt/slides/slide%d.xml", 10-index),

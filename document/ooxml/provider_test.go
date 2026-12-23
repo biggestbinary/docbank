@@ -15,7 +15,7 @@ import (
 	"go.kenn.io/docbank/document/media/mediatest"
 )
 
-func renderWith(t *testing.T, ctx context.Context, profile Profile, data []byte, name, family, mediaType string,
+func renderWith(ctx context.Context, t *testing.T, profile Profile, data []byte, name, family, mediaType string,
 	adjust func(*document.RenditionAuthorization),
 ) (document.RenditionResult, error) {
 	t.Helper()
@@ -31,7 +31,7 @@ func renderWith(t *testing.T, ctx context.Context, profile Profile, data []byte,
 
 func render(t *testing.T, data []byte, name, family, mediaType string) (document.RenditionResult, error) {
 	t.Helper()
-	return renderWith(t, t.Context(), Profile{MaxDocumentBytes: 8 << 20, MaxUnits: 1000}, data, name, family, mediaType, nil)
+	return renderWith(t.Context(), t, Profile{MaxDocumentBytes: 8 << 20, MaxUnits: 1000}, data, name, family, mediaType, nil)
 }
 
 func renderDocx(t *testing.T, data []byte) (document.RenditionResult, error) {
@@ -209,25 +209,25 @@ func TestOversizedInputIsRejectedNotTruncated(t *testing.T) {
 	data := docxPackage(t, para(big), nil)
 	t.Run("output budget", func(t *testing.T) {
 		t.Parallel()
-		result, err := renderWith(t, t.Context(), Profile{MaxDocumentBytes: 8 << 20, MaxUnits: 1000}, data, "a.docx", "word", docxType,
+		result, err := renderWith(t.Context(), t, Profile{MaxDocumentBytes: 8 << 20, MaxUnits: 1000}, data, "a.docx", "word", docxType,
 			func(a *document.RenditionAuthorization) { a.MaxTotalResultBytes = 64 << 10 })
 		requireClass(t, result, err, document.RenditionErrorPolicyRejected)
 	})
 	t.Run("virtual unit budget", func(t *testing.T) {
 		t.Parallel()
-		result, err := renderWith(t, t.Context(), Profile{MaxDocumentBytes: 8 << 20, MaxUnits: 3}, data, "a.docx", "word", docxType,
+		result, err := renderWith(t.Context(), t, Profile{MaxDocumentBytes: 8 << 20, MaxUnits: 3}, data, "a.docx", "word", docxType,
 			func(a *document.RenditionAuthorization) { a.MaxTotalResultBytes = 8 << 20 })
 		requireClass(t, result, err, document.RenditionErrorPolicyRejected)
 	})
 	t.Run("source bytes", func(t *testing.T) {
 		t.Parallel()
-		result, err := renderWith(t, t.Context(), Profile{MaxDocumentBytes: 1 << 10, MaxUnits: 1000}, data, "a.docx", "word", docxType, nil)
+		result, err := renderWith(t.Context(), t, Profile{MaxDocumentBytes: 1 << 10, MaxUnits: 1000}, data, "a.docx", "word", docxType, nil)
 		requireClass(t, result, err, document.RenditionErrorPolicyRejected)
 	})
 	t.Run("sheet output budget", func(t *testing.T) {
 		t.Parallel()
 		sheet := `<row><c t="inlineStr"><is><t>` + big + `</t></is></c></row>`
-		result, err := renderWith(t, t.Context(), Profile{MaxDocumentBytes: 8 << 20, MaxUnits: 1000},
+		result, err := renderWith(t.Context(), t, Profile{MaxDocumentBytes: 8 << 20, MaxUnits: 1000},
 			xlsxPackage(t, [][2]string{{"S", sheet}}, "", nil), "a.xlsx", "spreadsheet", xlsxType,
 			func(a *document.RenditionAuthorization) { a.MaxTotalResultBytes = 64 << 10 })
 		requireClass(t, result, err, document.RenditionErrorPolicyRejected)
@@ -289,7 +289,7 @@ func TestWorkbookWithAChartSheetKeepsItsWorksheets(t *testing.T) {
 }
 
 // strict rewrites a transitional fixture into the ISO strict namespaces.
-func strict(data []byte, t *testing.T) []byte {
+func strict(t *testing.T, data []byte) []byte {
 	t.Helper()
 	replacer := strings.NewReplacer(
 		"http://schemas.openxmlformats.org/wordprocessingml/2006/main", "http://purl.oclc.org/ooxml/wordprocessingml/main",
@@ -323,13 +323,13 @@ func strict(data []byte, t *testing.T) []byte {
 
 func TestStrictPackagesReadLikeTransitionalOnes(t *testing.T) {
 	t.Parallel()
-	docx, err := renderDocx(t, strict(docxPackage(t, para("strict basalt"), nil), t))
+	docx, err := renderDocx(t, strict(t, docxPackage(t, para("strict basalt"), nil)))
 	require.NoError(t, err)
 	assert.Contains(t, docx.Evidence.Units[0].Text, "strict basalt")
-	xlsx, err := renderXlsx(t, strict(xlsxPackage(t, [][2]string{{"S", `<row><c t="inlineStr"><is><t>strict granite</t></is></c></row>`}}, "", nil), t))
+	xlsx, err := renderXlsx(t, strict(t, xlsxPackage(t, [][2]string{{"S", `<row><c t="inlineStr"><is><t>strict granite</t></is></c></row>`}}, "", nil)))
 	require.NoError(t, err)
 	assert.Contains(t, xlsx.Evidence.Units[0].Text, "strict granite")
-	pptx, err := renderPptx(t, strict(pptxPackage(t, []string{shape("strict marble")}, nil), t))
+	pptx, err := renderPptx(t, strict(t, pptxPackage(t, []string{shape("strict marble")}, nil)))
 	require.NoError(t, err)
 	assert.Contains(t, pptx.Evidence.Units[0].Text, "strict marble")
 }

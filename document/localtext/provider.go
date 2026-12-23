@@ -167,7 +167,7 @@ func buildReaders(profile Profile) ([]reader, error) {
 		{"mhtml", web, archiveMaxBytes}, {"epub", book, archiveMaxBytes},
 		{"ooxml", native, ooxmlMaxBytes}, {"pdftext", pdf, pdfMaxBytes},
 	}
-	var converter func(document.RenditionProvider) document.RenditionProvider = func(p document.RenditionProvider) document.RenditionProvider {
+	converter := func(p document.RenditionProvider) document.RenditionProvider {
 		return withoutNative{p}
 	}
 	if profile.BeforeNativeOffice {
