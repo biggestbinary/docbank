@@ -26,7 +26,13 @@ const (
 	providerID = "ooxml.in-process-v1"
 	provider   = providerutil.Provider("ooxml")
 	// Changes to admission, reading, budgets or counting need a new version.
-	policyVersion = "ooxml/v1:docx=markdown-degraded;xlsx=sheet-tables;pptx=slide-markdown;" +
+	policyVersion = "ooxml/v2:docx=markdown-degraded;xlsx=sheet-tables;pptx=slide-markdown;" +
+		"cached-values-only;no-formulas;no-comments-notes-headers;external-hyperlinks-dropped;other-external-rejected;" +
+		"doctype-rejected;complete-or-reject;work=256MiB;part=64MiB;depth=256;cell=128KiB;LF-NFC"
+	// policyVersionBeforeHyperlinks is the identity before hyperlink-only
+	// packages were admitted. It exists so the daemon can find the consent an
+	// earlier release recorded, and it refuses what that release refused.
+	policyVersionBeforeHyperlinks = "ooxml/v1:docx=markdown-degraded;xlsx=sheet-tables;pptx=slide-markdown;" +
 		"cached-values-only;no-formulas;no-comments-notes-headers;external-targets-rejected;" +
 		"doctype-rejected;complete-or-reject;work=256MiB;part=64MiB;depth=256;cell=128KiB;LF-NFC"
 
@@ -40,6 +46,9 @@ const (
 type Profile struct {
 	MaxDocumentBytes int64
 	MaxUnits         int64
+	// BeforeHyperlinkDrop reproduces the identity and the behavior this reader
+	// had when any external relationship refused the package.
+	BeforeHyperlinkDrop bool
 }
 
 // Provider reads verified DOCX, XLSX and PPTX bytes without network access.
@@ -68,7 +77,11 @@ func New(profile Profile) (*Provider, error) {
 		capabilities = append(capabilities, document.RenditionFormatCapability{
 			MediaFamily: format.family, MediaType: format.mediaType, InputKind: document.RenditionInputOriginalFile})
 	}
-	identity := policyVersion + "\x00" + formatdetect.DetectionImplementationID + "\x00" +
+	version := policyVersion
+	if profile.BeforeHyperlinkDrop {
+		version = policyVersionBeforeHyperlinks
+	}
+	identity := version + "\x00" + formatdetect.DetectionImplementationID + "\x00" +
 		strconv.FormatInt(profile.MaxDocumentBytes, 10) + "\x00" + strconv.FormatInt(profile.MaxUnits, 10)
 	descriptor, err := document.NewRenditionDescriptor(document.RenditionDescriptor{
 		ID: providerID, ContractVersion: document.RenditionProviderContractVersion,
@@ -125,7 +138,15 @@ func (p *Provider) Render(
 		return document.RenditionResult{}, classify(ctx, err)
 	}
 	budget := providerutil.NewBudget(p.profile.MaxUnits, int64(authorization.MaxTotalResultBytes))
-	units, err := readUnits(ctx, format, newArchive(ctx, reader.File), &budget)
+	files := newArchive(ctx, reader.File)
+	dropped, err := files.hyperlinkTargets()
+	if err == nil && dropped > 0 && p.profile.BeforeHyperlinkDrop {
+		err = errMalformed
+	}
+	if err != nil {
+		return document.RenditionResult{}, classify(ctx, err)
+	}
+	units, err := readUnits(ctx, format, files, &budget)
 	if err != nil {
 		return document.RenditionResult{}, classify(ctx, err)
 	}
@@ -136,6 +157,9 @@ func (p *Provider) Render(
 	var warnings []string
 	if evidence.Completeness == document.EvidenceDegradedProvenance {
 		warnings = []string{document.RenditionWarningDegradedProvenance}
+	}
+	if dropped > 0 {
+		warnings = append(warnings, document.HyperlinkTargetsDroppedWarning(int64(dropped)))
 	}
 	receipt, err := providerutil.NewReceipt(provider, providerutil.Receipt{
 		Descriptor: p.descriptor, Authorization: authorization, SourceSHA256: metadata.SHA256,

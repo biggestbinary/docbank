@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 
@@ -340,4 +341,134 @@ func TestNoBreakHyphenKeepsTheWordWhole(t *testing.T) {
 	result, err := renderDocx(t, docxPackage(t, body, nil))
 	require.NoError(t, err)
 	assert.Contains(t, result.Evidence.Units[0].Text, "non\u2011profit")
+}
+
+const (
+	officeRelBase  = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
+	linkTarget     = "https://links.example.invalid/private/path?token=abc123"
+	linkTargetHost = "links.example.invalid"
+	nsRel          = `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"`
+)
+
+func externalRel(id, kind, target string) string {
+	return `<Relationship Id="` + id + `" Type="` + officeRelBase + kind + `" Target="` + target + `" TargetMode="External"/>`
+}
+
+func relsPart(relationships ...string) string {
+	return `<Relationships ` + relNS + `>` + strings.Join(relationships, "") + `</Relationships>`
+}
+
+func hasHyperlinkWarning(result document.RenditionResult) bool {
+	return slices.ContainsFunc(result.Receipt.Warnings, func(warning string) bool {
+		return strings.HasPrefix(warning, "hyperlink_targets_dropped")
+	})
+}
+
+func TestHyperlinkOnlyPackagesKeepAnchorTextAndDropEveryTarget(t *testing.T) {
+	t.Parallel()
+	fieldCode := `<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> HYPERLINK "` + linkTarget + `" </w:instrText></w:r>` +
+		`<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>field anchor</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>`
+	docx := docxPackage(t, `<w:p><w:hyperlink `+nsRel+` r:id="rId9"><w:r><w:t>docx anchor words</w:t></w:r></w:hyperlink></w:p>`+fieldCode,
+		map[string]string{
+			"word/_rels/document.xml.rels": relsPart(externalRel("rId9", "hyperlink", linkTarget)),
+			"_rels/.rels":                  relsPart(externalRel("rId1", "hyperlink", linkTarget+"/root")),
+		})
+	xlsx := xlsxPackage(t, [][2]string{{"Links", `<row r="1"><c r="A1" t="str"><f>HYPERLINK("` + linkTarget + `","sheet anchor")</f><v>sheet anchor</v></c></row>`}}, "",
+		map[string]string{"xl/worksheets/_rels/sheet1.xml.rels": relsPart(externalRel("rId1", "hyperlink", linkTarget), externalRel("rId2", "hyperlink", linkTarget+"/2"))})
+	pptx := pptxPackage(t, []string{`<p:sp><p:txBody><a:p><a:r><a:rPr><a:hlinkClick ` + nsRel + ` r:id="rId1" tooltip="` + linkTarget + `"/></a:rPr><a:t>slide anchor</a:t></a:r></a:p></p:txBody></p:sp>`},
+		map[string]string{"ppt/slides/_rels/slide10.xml.rels": relsPart(externalRel("rId1", "hyperlink", linkTarget))})
+	for name, tc := range map[string]struct {
+		data   []byte
+		render func(*testing.T, []byte) (document.RenditionResult, error)
+		anchor string
+		count  string
+	}{
+		"docx": {docx, renderDocx, "docx anchor words", "hyperlink_targets_dropped.2"},
+		"xlsx": {xlsx, renderXlsx, "sheet anchor", "hyperlink_targets_dropped.2"},
+		"pptx": {pptx, renderPptx, "slide anchor", "hyperlink_targets_dropped.1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			result, err := tc.render(t, tc.data)
+			require.NoError(t, err)
+			text := strings.Join(unitTexts(result), "\n")
+			assert.Contains(t, text, tc.anchor)
+			assert.NotContains(t, text, linkTargetHost, "the hyperlink target is dropped")
+			assert.NotContains(t, text, "abc123")
+			assert.Contains(t, result.Receipt.Warnings, tc.count)
+		})
+	}
+}
+
+func TestPackagesWithoutHyperlinksCarryNoHyperlinkWarning(t *testing.T) {
+	t.Parallel()
+	result, err := renderDocx(t, docxPackage(t, para("plain words"), nil))
+	require.NoError(t, err)
+	assert.False(t, hasHyperlinkWarning(result))
+}
+
+func TestLiteralURLTextInTheBodyIsKept(t *testing.T) {
+	t.Parallel()
+	result, err := renderDocx(t, docxPackage(t, para("see "+linkTarget+" for details"), nil))
+	require.NoError(t, err)
+	assert.Contains(t, strings.ReplaceAll(result.Evidence.Units[0].Text, `\`, ""), linkTargetHost, "Markdown escaping aside")
+	assert.False(t, hasHyperlinkWarning(result), "typed text is not a dropped target")
+}
+
+func TestAnyOtherExternalRelationshipIsStillRefused(t *testing.T) {
+	t.Parallel()
+	link := externalRel("rId1", "hyperlink", linkTarget)
+	for _, kind := range []string{"image", "oleObject", "attachedTemplate", "externalLink", "frame", "hyperlinks", "Hyperlink"} {
+		bad := externalRel("rId2", kind, linkTarget+"/other")
+		cases := map[string][]byte{
+			"docx": docxPackage(t, para("text"), map[string]string{"word/_rels/document.xml.rels": relsPart(link, bad)}),
+			"xlsx": xlsxPackage(t, [][2]string{{"S", `<row><c t="str"><v>x</v></c></row>`}}, "", map[string]string{"xl/worksheets/_rels/sheet1.xml.rels": relsPart(link, bad)}),
+			"pptx": pptxPackage(t, []string{shape("x")}, map[string]string{"ppt/slides/_rels/slide10.xml.rels": relsPart(link, bad)}),
+		}
+		for format, data := range cases {
+			t.Run(kind+" in "+format, func(t *testing.T) {
+				t.Parallel()
+				var result document.RenditionResult
+				var err error
+				switch format {
+				case "docx":
+					result, err = renderDocx(t, data)
+				case "xlsx":
+					result, err = renderXlsx(t, data)
+				default:
+					result, err = renderPptx(t, data)
+				}
+				requireClass(t, result, err, document.RenditionErrorUnsupportedInput)
+			})
+		}
+	}
+}
+
+func TestMalformedRelationshipPartsAreRefused(t *testing.T) {
+	t.Parallel()
+	link := externalRel("rId1", "hyperlink", linkTarget)
+	for name, rels := range map[string]string{
+		"not XML":        `<Relationships ` + relNS + `>` + link,
+		"wrong root":     `<Other ` + relNS + `>` + link + `</Other>`,
+		"duplicate id":   relsPart(link, link),
+		"missing id":     relsPart(`<Relationship Type="` + officeRelBase + `hyperlink" Target="` + linkTarget + `" TargetMode="External"/>`),
+		"type missing":   relsPart(`<Relationship Id="rId1" Target="` + linkTarget + `" TargetMode="External"/>`),
+		"entity":         `<!DOCTYPE Relationships [<!ENTITY x "y">]>` + relsPart(link),
+		"empty external": relsPart(`<Relationship Id="rId1" Type="` + officeRelBase + `hyperlink" TargetMode="External"/>`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			result, err := renderDocx(t, docxPackage(t, para("text"), map[string]string{"word/_rels/document.xml.rels": rels}))
+			requireClass(t, result, err, document.RenditionErrorUnsupportedInput)
+		})
+	}
+}
+
+func TestEarlierIdentityDiffersFromCurrent(t *testing.T) {
+	t.Parallel()
+	current, err := New(Profile{MaxDocumentBytes: 1 << 20, MaxUnits: 10})
+	require.NoError(t, err)
+	earlier, err := New(Profile{MaxDocumentBytes: 1 << 20, MaxUnits: 10, BeforeHyperlinkDrop: true})
+	require.NoError(t, err)
+	assert.NotEqual(t, current.Descriptor().Fingerprint, earlier.Descriptor().Fingerprint)
 }

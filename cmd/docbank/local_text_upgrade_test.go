@@ -218,7 +218,36 @@ func TestLocalTextUpgradeCarriesConsentAcrossNativeOffice(t *testing.T) {
 			v := newUpgradeVault(t)
 			configs, err := tc.cfg.EarlierLocalTextConfigs()
 			require.NoError(t, err)
-			require.Len(t, configs, 4)
+			require.Len(t, configs, 6)
+			before := v.builtin(configs[tc.before], embedlocal.Granite30MModel)
+			v.approve(before)
+			current := v.builtin(tc.cfg, embedlocal.Granite30MModel)
+			active, err := current.ProfileConsentActive(t.Context(), config.LocalTextProfile)
+			require.NoError(t, err)
+			require.False(t, active, "the new identity holds no consent until it carries forward")
+			setup := &processing.LocalTextSetup{Service: current, Selected: config.LocalTextProfile, Startup: noopStartup,
+				Earlier: v.earlier(tc.cfg, v.builtin)}
+			carried, err := setup.InitializeInherited(t.Context(), false)
+			require.NoError(t, err)
+			require.True(t, carried)
+		})
+	}
+}
+
+// TestLocalTextUpgradeCarriesConsentAcrossHyperlinkDrop covers the release that
+// reads Office files with hyperlinks: the composite identity changes again, and
+// the consent given under the first native-Office identity must follow.
+func TestLocalTextUpgradeCarriesConsentAcrossHyperlinkDrop(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		cfg    config.Config
+		before int // the native-Office composite that matches this [office_pdf] setting
+	}{{"without office", config.Default(), 5}, {"with office", syntheticOfficeConfig(config.Default()), 4}} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := newUpgradeVault(t)
+			configs, err := tc.cfg.EarlierLocalTextConfigs()
+			require.NoError(t, err)
+			require.Len(t, configs, 6)
 			before := v.builtin(configs[tc.before], embedlocal.Granite30MModel)
 			v.approve(before)
 			current := v.builtin(tc.cfg, embedlocal.Granite30MModel)

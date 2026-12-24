@@ -80,6 +80,11 @@ func configureLocalTextRendition(cfg config.Config, configured config.RenditionP
 		configured.DescriptorFingerprint == before.Fingerprint {
 		profile.BeforeNativeOffice = true
 	}
+	// Likewise for the first native release, which refused every external link.
+	if before, err := localtext.Descriptor(localtext.Profile{OfficeEnabled: cfg.OfficePDF != nil, BeforeHyperlinkDrop: true}); err == nil &&
+		configured.DescriptorFingerprint == before.Fingerprint {
+		profile.BeforeHyperlinkDrop = true
+	}
 	if cfg.OfficePDF != nil {
 		office, err := renderpdf.NewProvider(runtime, localtext.DefaultOfficeProfile())
 		if err != nil {

@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 )
 
 // RenditionContractV1 identifies the durable, sanitized rendition contract.
@@ -25,7 +27,31 @@ const (
 	// RenditionWarningPartialOCRFailure marks a rendition where one or more
 	// pages carry an "[OCR failed for page N]" placeholder.
 	RenditionWarningPartialOCRFailure = "partial_ocr_failure"
+	// renditionWarningHyperlinkTargetsDropped prefixes the warning for an
+	// Office file whose external hyperlink targets were left out of the text.
+	// It is followed by a dot and the number of targets dropped.
+	renditionWarningHyperlinkTargetsDropped = "hyperlink_targets_dropped"
 )
+
+// HyperlinkTargetsDroppedWarning names how many external hyperlink targets a
+// reader left out of a rendition. The anchor text stays; the target does not,
+// so a consumer that follows links cannot be sent anywhere by the document.
+func HyperlinkTargetsDroppedWarning(count int64) string {
+	return renditionWarningHyperlinkTargetsDropped + "." + strconv.FormatInt(count, 10)
+}
+
+func isHyperlinkTargetsDroppedWarning(code string) bool {
+	count, found := strings.CutPrefix(code, renditionWarningHyperlinkTargetsDropped+".")
+	if !found || count == "" || len(count) > 18 {
+		return false
+	}
+	for _, digit := range count {
+		if digit < '0' || digit > '9' {
+			return false
+		}
+	}
+	return count == "0" || count[0] != '0'
+}
 
 // RenditionProvenanceWarnings returns, in order and without repeats, the
 // receipt warnings that tell a consumer how much to trust the text. A build
@@ -47,7 +73,7 @@ func IsRenditionProvenanceWarning(code string) bool {
 	case RenditionWarningConvertedFormat, RenditionWarningMachineOCR, RenditionWarningPartialOCRFailure:
 		return true
 	}
-	return false
+	return isHyperlinkTargetsDroppedWarning(code)
 }
 
 // PDFTextProviderID identifies the local PDF text extractor for safe crash recovery.
