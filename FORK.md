@@ -421,8 +421,9 @@ a live file: search, coverage, rendition select, window and text reads, and
 processing plans and starts. A fence names at most one version of a file, so
 retrieval keeps one result per file. Anyone who cites an exact version benefits.
 Risk: fence semantics. Semantic search still reads current versions only. The
-MCP `get_document`, document-summary and `as_of` paths for retained versions
-were trimmed in #56 because the Librarian never calls them. Measured on a
+MCP `get_document`, `search_documents` and `answer_question` (which resolve
+document summaries) read current versions only after #56, as does the `as_of` path
+for retained versions, because the Librarian never calls them. Measured on a
 synthetic set (12 documents, each replaced by an unreviewed version 2; eval since
 deleted): failed reads and starts of version 1 dropped from 156 to 0 across 13
 operations, unfenced search never named version 1, and fenced search p50/p95

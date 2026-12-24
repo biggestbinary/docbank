@@ -25,14 +25,16 @@ These operations accept a retained version:
 | Surface | Operation |
 | --- | --- |
 | HTTP | `POST /api/v1/search` with a `fence`, `GET /api/v1/coverage`, `POST /api/v1/renditions/select`, rendition windows and text reads |
-| MCP | `search_documents` and `answer_question` with `content_version_ids` |
 | Go | `ResolveProcessingSourceFence`, fenced `SearchPageWithOptions`, and `ProcessingCoverage` |
 
-`as_of` validity checks use the same rule. They report on the version that the
-fence names.
+`as_of` validity on a fenced HTTP search uses the same rule. It reports on the
+version that the fence names.
 
 ## What does not change
 
+- MCP tools read current versions only. `get_document`, `search_documents` and
+  `answer_question` return an error for a hit on a retained version. Use the HTTP
+  routes above to read one.
 - Unfenced search (`scope.kind` of `all_live`, or MCP `filters`) reads only the
   current version of each live file.
 - A fence rejects a version of a trashed file, a pruned version, and an unknown
