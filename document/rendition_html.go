@@ -85,6 +85,11 @@ func (c *htmlMarkdownCursor) consumeStartTag(token html.Token, selfClosing bool)
 		c.inHead = true
 	case "body":
 		c.inHead = false
+	default:
+		// An omitted </head> ends at the first element a head cannot hold.
+		if c.inHead && !isHTMLHeadElement(token.Data) {
+			c.inHead = false
+		}
 	}
 	if c.inHead || isDocumentShellElement(token.Data) {
 		return nil
@@ -121,6 +126,14 @@ func (c *htmlMarkdownCursor) consumeText(text []byte) error {
 	}
 	c.writer.writeText(canonicalEvidenceString(string(text)))
 	return nil
+}
+
+func isHTMLHeadElement(tag string) bool {
+	switch tag {
+	case "title", "meta", "link", "base", "script", "style", "noscript", "template":
+		return true
+	}
+	return false
 }
 
 func isDocumentShellElement(tag string) bool {

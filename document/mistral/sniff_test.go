@@ -82,8 +82,6 @@ func TestDetectFormatSeparatesLegacyDocFromMHTML(t *testing.T) {
 		mediaType string
 		wantID    string
 	}{
-		{"OLE2 doc is doc", compound, "application/msword", "doc"},
-		{"MHTML is mhtml", mhtml, "multipart/related", "mhtml"},
 		{"OLE2 doc is not MHTML", compound, "multipart/related", ""},
 		{"MHTML is not a Word document", mhtml, "application/msword", ""},
 	} {

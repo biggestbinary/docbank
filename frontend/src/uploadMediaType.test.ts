@@ -88,6 +88,14 @@ describe("detectMediaType", () => {
     expect(detectMediaType("fake.mhtml", png, "")).toBe("image/png");
   });
 
+  it("types a Confluence export named .doc by its archive header, and real Word files by theirs", () => {
+    const archive =
+      "MIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=B1\r\n\r\n--B1\r\n";
+    expect(detectMediaType("export.doc", encode(archive), "")).toBe("multipart/related");
+    const ole = new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0]);
+    expect(detectMediaType("memo.doc", ole, "")).toBe("application/msword");
+  });
+
   it("keeps misnamed binary files from being classified as text", () => {
     const pdf = encode("%PDF-1.7\n1 0 obj\n");
     const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);

@@ -62,3 +62,10 @@ func TestRenditionMarkdownFromHTMLCountsRealNestingNotImpliedSiblings(t *testing
 	_, err = RenditionMarkdownFromHTML([]byte(strings.Repeat("<ul><li>", 300)+"x"), 1000)
 	require.ErrorIs(t, err, ErrRenditionXHTMLBudget, "nested lists stay bounded")
 }
+
+func TestRenditionMarkdownFromHTMLKeepsBodyTextWhenHeadAndBodyTagsAreOmitted(t *testing.T) {
+	text, err := RenditionMarkdownFromHTML([]byte(`<html><head><title>Hidden</title><p>Visible text</p></html>`), 1000)
+	require.NoError(t, err)
+	assert.Contains(t, text, "Visible text")
+	assert.NotContains(t, text, "Hidden")
+}

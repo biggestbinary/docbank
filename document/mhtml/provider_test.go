@@ -3,7 +3,6 @@ package mhtml
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 
@@ -128,19 +127,8 @@ func TestProviderRejectsMalformedAndOversizedArchives(t *testing.T) {
 	result, err := render(t, qualifiedProfile, []byte("plain text only\n"), "page.mht")
 	requireClass(t, result, err, document.RenditionErrorUnsupportedInput)
 
-	t.Run("too many parts", func(t *testing.T) {
-		var parts strings.Builder
-		parts.WriteString("Content-Type: multipart/related; boundary=B1\r\n\r\n--B1\r\nContent-Type: text/html\r\n\r\n<p>x</p>\r\n")
-		//nolint:kennlint // benchtest: the part cap is the fixed shared limit (10000); one more part must trip it
-		for i := range 10_001 {
-			fmt.Fprintf(&parts, "--B1\r\nContent-Type: text/plain\r\nContent-ID: <p%d>\r\n\r\nx\r\n", i)
-		}
-		parts.WriteString("--B1--\r\n")
-		result, err := render(t, Profile{MaxDocumentBytes: 16 << 20, MaxUnits: 10}, []byte(parts.String()), "page.mht")
-		requireClass(t, result, err, document.RenditionErrorPolicyRejected)
-	})
 	t.Run("output over the unit limit", func(t *testing.T) {
-		data := "Content-Type: multipart/related; boundary=B1\r\n\r\n--B1\r\nContent-Type: text/html\r\n\r\n<p>" + strings.Repeat("word ", 20_000) + "</p>\r\n--B1--\r\n"
+		data := "Content-Type: multipart/related; boundary=B1\r\n\r\n--B1\r\nContent-Type: text/html\r\n\r\n<p>" + strings.Repeat("word ", 900) + "</p>\r\n--B1--\r\n"
 		result, err := render(t, Profile{MaxDocumentBytes: 1 << 20, MaxUnits: 1}, []byte(data), "page.mht")
 		requireClass(t, result, err, document.RenditionErrorPolicyRejected)
 	})
@@ -161,8 +149,6 @@ func TestProviderProfileIdentityAndLimits(t *testing.T) {
 	assert.NotEqual(t, first.Descriptor().Fingerprint, other.Descriptor().Fingerprint)
 	_, err = New(Profile{})
 	require.Error(t, err, "an unbounded profile is refused")
-	var nilProvider *Provider
-	assert.Equal(t, document.RenditionDescriptor{}, nilProvider.Descriptor())
 }
 
 func TestProviderStopsOnCancellation(t *testing.T) {

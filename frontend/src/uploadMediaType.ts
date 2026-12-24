@@ -161,6 +161,14 @@ function hasPDFMarker(head: Uint8Array, ext: string): boolean {
   return head.some((byte, i) => byte === 0x25 && matchesASCII(head, i, pdfMarker));
 }
 
+function looksLikeMimeArchive(head: Uint8Array): boolean {
+  const text = String.fromCharCode(...head.subarray(0, 512));
+  return (
+    /^[A-Za-z][A-Za-z0-9-]*:/.test(text) &&
+    /MIME-Version:|multipart\/related|x-mimearchive/i.test(text)
+  );
+}
+
 function sniffBinaryMediaType(head: Uint8Array, ext: string): string {
   if (hasPDFMarker(head, ext)) return "application/pdf";
   if (matchesASCII(head, 0, "{\\rtf")) return "application/rtf";
@@ -317,6 +325,9 @@ export function detectMediaType(
 
   const binary = sniffBinaryMediaType(head, ext);
   if (binary) return binary;
+
+  // A Confluence export keeps its .doc name; real Word files matched above.
+  if (ext === ".doc" && looksLikeMimeArchive(head)) return "multipart/related";
 
   const refined = textExtensions[ext];
   if (refined) {
