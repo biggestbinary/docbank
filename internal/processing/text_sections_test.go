@@ -399,3 +399,36 @@ func TestTextSectionsAcrossReRender(t *testing.T) {
 	require.ErrorIs(t, resolve("guide/c"), document.ErrTextSectionMissing)
 	require.ErrorIs(t, resolve("guide"), document.ErrTextSectionStale, "a parent holds its edited child")
 }
+
+func TestTextSectionsPartsOfLongUnheadedText(t *testing.T) {
+	t.Parallel()
+	var source strings.Builder
+	for i := range 400 {
+		fmt.Fprintf(&source, "Paragraph %d of an unheaded synthetic record.\n\n", i)
+	}
+	index := sectionIndex(t, source.String())
+	require.Greater(t, len(index.sections), 2)
+	for i, part := range index.sections[1:] {
+		require.Equal(t, fmt.Sprintf("part-%d", i+1), part.AnchorID)
+		require.Zero(t, part.Level, "a part is not a heading")
+		require.Empty(t, part.TitleMarkdown)
+		require.LessOrEqual(t, part.End-part.Start, document.MaxUnheadedPartBytes)
+	}
+	last := index.sections[len(index.sections)-1]
+	require.Equal(t, index.chars, last.End)
+
+	page, err := index.page(t.Context(), []byte(source.String()), document.TextSectionRequest{
+		Citation: document.TextCitation{Start: 0, End: 1}, AnchorID: "part-2", MaxChars: document.MaxTextSectionChars})
+	require.NoError(t, err)
+	require.Equal(t, document.SectionResolvedByAnchor, page.ResolvedBy)
+	require.True(t, page.Complete, "a part fits one page")
+	require.Contains(t, page.Text, "Paragraph ")
+
+	// A citation inside a part is cited to the part, and to its line.
+	marker := "Paragraph 399 "
+	offset := strings.Index(source.String(), marker)
+	cited := document.ResolvedTextCitation{Citation: document.TextCitation{Start: offset, End: offset + len(marker)}}
+	index.place([]byte(source.String()), &cited)
+	require.Equal(t, last.AnchorID, cited.AnchorID)
+	require.Equal(t, last.ContentSHA256, cited.ContentSHA256)
+}

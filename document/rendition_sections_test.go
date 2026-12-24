@@ -591,3 +591,50 @@ func TestVerifiedUnitCutsAreSafeToCallConcurrently(t *testing.T) {
 	}
 	group.Wait()
 }
+
+func TestBuildRenditionCutsLongUnheadedTextIntoParts(t *testing.T) {
+	t.Parallel()
+	var text strings.Builder
+	for i := range 800 {
+		text.WriteString("Paragraph " + strconv.Itoa(i) + " of an unheaded synthetic record with filler words.\n\n")
+	}
+	rendition := sectionRendition(t, sectionUnit(0, text.String()), sectionUnit(1, "A second short unit."))
+	require.Greater(t, len(rendition.Units), 3)
+	var joined strings.Builder
+	for i, unit := range rendition.Units[:len(rendition.Units)-1] {
+		assert.Equal(t, "part-"+strconv.Itoa(i+1), unit.Locator.AnchorID)
+		assert.Equal(t, rendition.Units[0].EvidenceUnitID, unit.EvidenceUnitID)
+		assert.NotEmpty(t, unit.Locator.ContentSHA256)
+		assert.LessOrEqual(t, len(unit.Text), MaxUnheadedPartBytes)
+		joined.WriteString(unit.Text)
+	}
+	assert.Equal(t, strings.TrimRight(string(rendition.Markdown[:joined.Len()]), "\n"), strings.TrimRight(joined.String(), "\n"), "the parts hold the unit's text in order")
+	last := rendition.Units[len(rendition.Units)-1]
+	assert.Equal(t, `A second short unit\.`, last.Text)
+	for _, unit := range rendition.Units {
+		assert.Positive(t, countSegments(rendition, unit.ID), "each part has its own lexical segments")
+	}
+}
+
+func countSegments(rendition RenditionV1, unitID string) int {
+	count := 0
+	for _, segment := range rendition.LexicalSegments {
+		if segment.UnitID == unitID {
+			count++
+		}
+	}
+	return count
+}
+
+func TestBuildRenditionKeepsHeadedAndShortTextUncut(t *testing.T) {
+	t.Parallel()
+	var text strings.Builder
+	for range 400 {
+		text.WriteString("An unheaded paragraph of synthetic filler words.\n\n")
+	}
+	headed := sectionRendition(t, sectionUnit(0, "# Title\n\n"+text.String()))
+	assert.Len(t, headed.Units, 1, "a heading keeps the unit whole")
+	short := sectionRendition(t, sectionUnit(0, "one short paragraph"))
+	assert.Len(t, short.Units, 1)
+	assert.Empty(t, short.Units[0].Locator.AnchorID)
+}

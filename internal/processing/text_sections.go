@@ -66,7 +66,7 @@ func buildTextSectionIndex(
 		index.sections[i] = document.TextOutlineEntry{Start: chars,
 			AnchorID: section.AnchorID, HeadingSlug: section.HeadingSlug, HeadingPath: section.HeadingPath,
 			ContentSHA256: section.ContentSHA256, LineStart: section.LineStart, LineEnd: section.LineEnd}
-		if i > 0 {
+		if i > 0 && !section.Part {
 			heading := headings[i-1]
 			index.sections[i].Level, index.sections[i].TitleMarkdown = heading.Level, heading.TitleMarkdown
 			index.sections[i].TitleTruncated = heading.TitleTruncated
@@ -95,7 +95,7 @@ func (index *textSectionIndex) find(
 			if entry.Start == request.Section.Start && entry.End == request.Section.End {
 				return entry, document.SectionResolvedByRange, nil
 			}
-		case entry.Level > 0 && entry.AnchorID == request.AnchorID:
+		case (entry.Level > 0 || document.IsUnheadedPartAnchor(entry.AnchorID)) && entry.AnchorID == request.AnchorID:
 			return entry, document.SectionResolvedByAnchor, nil
 		case entry.HeadingSlug == request.AnchorID:
 			return entry, document.SectionResolvedByAlias, nil
@@ -225,13 +225,17 @@ func (index *textSectionIndex) place(data []byte, result *document.ResolvedTextC
 	}
 	start := max(citation.Start, envelopeChars)
 	enclosing := index.enclosingSectionIndex(start, citation.End)
+	first, last := runeByteOffset(data, start), runeByteOffset(data, citation.End-1)
+	if document.IsUnheadedPartAnchor(index.sections[enclosing].AnchorID) && index.pageAt(data, first) > 0 {
+		// A paged rendition with no headings keeps citing its pages.
+		enclosing = 0
+	}
 	section := index.sections[enclosing]
 	result.ContentSHA256 = section.ContentSHA256
 	result.AnchorID, result.HeadingSlug = section.AnchorID, section.HeadingSlug
 	if len(section.HeadingPath) != 0 {
 		result.HeadingPath = section.HeadingPath
 	}
-	first, last := runeByteOffset(data, start), runeByteOffset(data, citation.End-1)
 	result.LineStart = 1 + bytes.Count(data[index.frontMatter:first], []byte{'\n'})
 	result.LineEnd = result.LineStart + bytes.Count(data[first:last], []byte{'\n'})
 	if enclosing == 0 {

@@ -47,7 +47,8 @@ gets the anchor `page-<n>` when the rendition is paged and the envelope's
 navigation names the page that holds it (`n` is the 1-based page number), and
 `line-<n>`, `n` being its first line, otherwise; one inside a section gets that
 section's anchor. A paged document whose pages have no headings is therefore
-cited by page, and any other document with no headings by line. A page that
+cited by page, and any other short document with no headings by line (a long one
+is cut into [parts](section-parts.md)). A page that
 follows a heading belongs to that heading's section, not to a page anchor.
 Navigation entries of page units carry a `page` number for this; a page with no
 text has no entry, so a page is never inferred from an entry's position.

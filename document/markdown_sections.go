@@ -3,6 +3,7 @@ package document
 import (
 	"bytes"
 	"sort"
+	"strconv"
 )
 
 // MarkdownSection is one heading section of a Markdown body, or the whole body
@@ -19,6 +20,9 @@ type MarkdownSection struct {
 	LineEnd       int
 	ByteStart     int
 	ByteEnd       int
+	// Part marks a section that is a size-bounded part of a body with no
+	// headings ("part-1", "part-2"), not a heading section.
+	Part bool
 }
 
 // MarkdownSections lists the sections of a Markdown body: the root first, then
@@ -26,13 +30,28 @@ type MarkdownSection struct {
 type MarkdownSections []MarkdownSection
 
 // IndexMarkdownSections describes the heading sections of body, which
-// ScanMarkdownHeadings found the headings of. A section runs to the next
-// heading of the same or a shallower level, so it holds its subsections. Its
-// anchor, heading path, content hash and line span are the ones the retained
+// ScanMarkdownHeadings found the headings of. A body with no headings that is
+// longer than MaxUnheadedPartBytes is described as consecutive parts, "part-1"
+// and on, each with an anchor, line span and content hash like a heading
+// section, so a long file without headings can be cited to a part of it. A
+// section runs to the next heading of the same or a shallower level, so it
+// holds its subsections. Its anchor, heading path, content hash and line span are the ones the retained
 // text outline reports, so a search locator and an outline entry agree.
 func IndexMarkdownSections(body []byte, headings []MarkdownHeading) MarkdownSections {
-	sections := make(MarkdownSections, len(headings)+1)
+	var starts []int
+	if len(headings) == 0 {
+		starts = unheadedPartStarts(body)
+	}
+	sections := make(MarkdownSections, len(headings)+1+len(starts))
 	sections[0] = MarkdownSection{ByteEnd: len(body)}
+	for i, start := range starts {
+		end := len(body)
+		if i+1 < len(starts) {
+			end = starts[i+1]
+		}
+		sections[i+1] = MarkdownSection{ByteStart: start, ByteEnd: end,
+			AnchorID: unheadedPartAnchorPrefix + strconv.Itoa(i+1), HeadingPath: []string{}, Part: true}
+	}
 	inputs := make([]SectionHeading, len(headings))
 	for i, heading := range headings {
 		inputs[i] = heading.SectionHeading()

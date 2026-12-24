@@ -1586,7 +1586,11 @@ func TestBuildRenditionV1ScalesLinearlyAtNearLimit(t *testing.T) {
 	expectedMarkdown := []byte(source + "\n")
 	expectedDigest := sha256.Sum256(expectedMarkdown)
 	assert.Equal(t, expectedMarkdown, rendered.Markdown)
-	assert.Equal(t, source, rendered.Units[0].Text)
+	var parts strings.Builder
+	for _, unit := range rendered.Units {
+		parts.WriteString(unit.Text)
+	}
+	assert.Equal(t, source, parts.String(), "the parts of a long unheaded unit hold all of its text")
 	var lexical strings.Builder
 	for _, segment := range rendered.LexicalSegments {
 		lexical.WriteString(segment.Text)
