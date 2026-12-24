@@ -450,7 +450,7 @@ func inspectText(data []byte, ext, mediaType string, policy InspectionPolicy) Ca
 		}
 	}
 	if mediaType == "application/xml" {
-		external, err := inspectXML(data, &record.Measurements, xmlMeasureNone, "")
+		external, err := inspectXML(data, &record.Measurements, xmlMeasureNone, "", false)
 		if err != nil {
 			record.Reason = CapabilityReasonMalformed
 			return record
@@ -813,7 +813,7 @@ func (container zipContainer) inspectEntry(
 	isWorksheet, isSlide := container.countsAs(file.Name)
 	if container.isMarkup(file.Name) {
 		external, err := inspectXML(body, measurements, container.measurement(file.Name, isWorksheet),
-			referenceOrigin(file.Name))
+			referenceOrigin(file.Name), container.nativeOffice)
 		if err != nil {
 			return CapabilityReasonMalformed
 		}
@@ -895,7 +895,7 @@ func (container zipContainer) measurement(name string, isWorksheet bool) xmlMeas
 }
 
 func inspectXML(
-	data []byte, measurements *CapabilityMeasurements, mode xmlMeasurement, home string,
+	data []byte, measurements *CapabilityMeasurements, mode xmlMeasurement, home string, nativeOffice bool,
 ) (bool, error) {
 	entryHome := home
 	home = documentBaseOrigin(data, home)
@@ -966,6 +966,13 @@ func inspectXML(
 				inherited.home = entryHome
 			}
 			attributes := value.Attr
+			if nativeOffice && isOfficeHyperlinkElement(value) {
+				// A tooltip is text the reader never emits, so a URL in it
+				// names nothing the document makes anyone fetch.
+				attributes = slices.DeleteFunc(slices.Clone(attributes), func(attribute xml.Attr) bool {
+					return attribute.Name.Local == "tooltip"
+				})
+			}
 			if mode == xmlMeasureOOXMLRelationships && isExternalHyperlinkRelationship(value) {
 				// The reader drops this target and never fetches it. The other
 				// attributes still face the usual checks.
@@ -1067,6 +1074,11 @@ func isExternalHyperlinkRelationship(element xml.StartElement) bool {
 	hyperlink, external := false, false
 	for _, attribute := range element.Attr {
 		name := attribute.Name.Local
+		if attribute.Name.Space == "xmlns" || attribute.Name.Space == "" && name == "xmlns" {
+			// A namespace declaration names no resource. The element's own
+			// resolved namespace was already checked above.
+			continue
+		}
 		if attribute.Name.Space != "" || seen[name] {
 			return false
 		}
@@ -1082,6 +1094,24 @@ func isExternalHyperlinkRelationship(element xml.StartElement) bool {
 		}
 	}
 	return hyperlink && external
+}
+
+const (
+	officeWordNS    = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+	officeDrawingNS = "http://schemas.openxmlformats.org/drawingml/2006/main"
+)
+
+// isOfficeHyperlinkElement reports whether an element is a Word hyperlink or a
+// DrawingML hyperlink click or hover. Only those carry a text tooltip.
+func isOfficeHyperlinkElement(element xml.StartElement) bool {
+	switch element.Name.Space {
+	case officeWordNS:
+		return element.Name.Local == "hyperlink"
+	case officeDrawingNS:
+		return element.Name.Local == "hlinkClick" || element.Name.Local == "hlinkHover" ||
+			element.Name.Local == "hlinkMouseOver"
+	}
+	return false
 }
 
 // doctypeReachesOutside reports whether a document type declaration names

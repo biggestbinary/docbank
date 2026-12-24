@@ -92,3 +92,58 @@ func TestHyperlinkAllowanceIsOptInAndLimitedToThePackageRelationships(t *testing
 	malformed := inspectDeck(t, relsOpen+relationship(`Type="`+relTypeBase+`hyperlink" Target="x" TargetMode="External"`), true)
 	assert.Equal(t, media.CapabilityReasonMalformed, malformed.Reason)
 }
+
+func TestNativeOfficeAdmitsALocallyDeclaredHyperlinkRelationship(t *testing.T) {
+	t.Parallel()
+	for name, body := range map[string]string{
+		"default namespace on the element": `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship xmlns="http://schemas.openxmlformats.org/package/2006/relationships" Id="r1" Type="` + relTypeBase + `hyperlink" Target="` + externalExample + `" TargetMode="External"/></Relationships>`,
+		"prefix declared on the element":   `<p:Relationships xmlns:p="http://schemas.openxmlformats.org/package/2006/relationships"><p:Relationship xmlns:q="urn:example:unrelated" Id="r1" Type="` + relTypeBase + `hyperlink" Target="` + externalExample + `" TargetMode="External"/></p:Relationships>`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, inspectDeck(t, body, true).Eligible)
+		})
+	}
+	lookalike := `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship xmlns="urn:example:other" Id="r1" Type="` + relTypeBase + `hyperlink" Target="` + externalExample + `" TargetMode="External"/></Relationships>`
+	assert.Equal(t, media.CapabilityReasonExternalReference, inspectDeck(t, lookalike, true).Reason,
+		"an element outside the relationships namespace is not a hyperlink relationship")
+}
+
+func TestNativeOfficeAdmitsALinkTooltipButNotARealLocator(t *testing.T) {
+	t.Parallel()
+	slide := func(attributes string) string {
+		return `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"` +
+			` xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:rPr>` +
+			`<a:hlinkClick r:id="rId1" ` + attributes + `/></a:rPr><a:t>anchor</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`
+	}
+	inspect := func(body string) media.CapabilityRecord {
+		rels := relsOpen + relationship(`Type="`+relTypeBase+`hyperlink" Target="`+externalExample+`" TargetMode="External"`) + `</Relationships>`
+		data := zipBytes(t, validPPTXEntries(zipEntry{name: slideRelsEntry, body: rels}, zipEntry{name: "ppt/slides/slide1.xml", body: body}))
+		policy := inspectionPolicy(data, "deck.pptx", pptxMediaType)
+		policy.NativeOffice = true
+		record, err := media.InspectCapability(t.Context(), bytes.NewReader(data), policy)
+		require.NoError(t, err)
+		return record
+	}
+	assert.True(t, inspect(slide(`tooltip="`+externalExample+`/tip"`)).Eligible, "a URL in the tooltip is only text the reader never emits")
+	assert.Equal(t, media.CapabilityReasonExternalReference, inspect(slide(`href="`+externalExample+`/x"`)).Reason)
+	assert.Equal(t, media.CapabilityReasonExternalReference, inspect(slide(`action="`+externalExample+`/x"`)).Reason)
+
+	other := `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:pic><p:blipFill><a:blip tooltip="` + externalExample + `"/></p:blipFill></p:pic></p:spTree></p:cSld></p:sld>`
+	assert.Equal(t, media.CapabilityReasonExternalReference, inspect(other).Reason, "only a hyperlink element may carry a tooltip")
+
+	word := func(body string) media.CapabilityRecord {
+		data := zipBytes(t, []zipEntry{
+			{name: "[Content_Types].xml", body: `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`},
+			{name: "word/document.xml", body: body},
+		})
+		policy := inspectionPolicy(data, "a.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+		policy.NativeOffice, policy.LocalOffice = true, true
+		record, err := media.InspectCapability(t.Context(), bytes.NewReader(data), policy)
+		require.NoError(t, err)
+		return record
+	}
+	const w = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"`
+	assert.True(t, word(`<w:document `+w+`><w:body><w:p><w:hyperlink w:tooltip="`+externalExample+`"><w:r><w:t>x</w:t></w:r></w:hyperlink></w:p></w:body></w:document>`).Eligible)
+	assert.Equal(t, media.CapabilityReasonExternalReference, word(`<w:document `+w+`><w:body><w:p><w:hyperlink w:anchor="`+externalExample+`"><w:r><w:t>x</w:t></w:r></w:hyperlink></w:p></w:body></w:document>`).Reason)
+}
