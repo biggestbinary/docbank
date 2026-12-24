@@ -392,7 +392,6 @@ quality uses `document/embedding/eval.Evaluate`, as `scripts/rerank-eval` does.
 | `restrictions` | MCP tools, 17 intake probes and search results with each of `[intake] api_only` and `[mcp] tools` alone, both, and neither; `TestStatusConnections` counts the connections `daemon status` opens | Needs `EVAL_BIN` for a base; `EVAL_BASE_BOTH_CONFIG` holds the base's config for both limits |
 | `search-floor` | Absent-topic accuracy, recall@10, MRR, floor sweep, lane scores, actual mode | 24 synthetic documents in `fixture.json`; stand-in hash-vector embedder; the chosen floor shows the mechanism, not a value for a real model |
 | `large-fence` | One search fenced to 9,000 or more versions against the 4,096-version sharded workaround: recall and rank agreement, leaked hits (including replacement versions), latency | Needs `EVAL_BIN` for a base; the vault is built through the upload API, so a run takes tens of minutes; `EVAL_FENCE_DOCS` scales it; `-run TestBoundaries` is a seconds-long pass that records status and error code for fence caps, malformed and repeated IDs, ordering and search limits |
-| `runtime-perms` | Runtime record mode and readability for another local user | The before run fails its assertions by design |
 
 Unit tests for the harness run with the tag too:
 
