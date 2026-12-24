@@ -222,8 +222,8 @@ stylesheet `url()` and `@import`. A reference to a part of the same archive
 neither is a relative or opaque value. Any other absolute reference is external
 and is never fetched. A CSS lexer reads `<style>` text and `style` attributes,
 so `url()` inside a comment is ignored and an escape such as `u\72l(` is seen.
-CSS that the lexer rejects, such as an unterminated string, yields no
-references and is not counted as external. When a page has an external
+CSS that the lexer rejects, such as an unterminated string, cannot be proven
+free of a reference, so it counts as external. When a page has an external
 reference, the receipt carries the warning `external_references_blocked`.
 When a `.doc` name held an archive, it carries `converted_format`. A withheld
 filename never earns that warning.
