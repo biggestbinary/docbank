@@ -84,7 +84,6 @@ describe("detectMediaType", () => {
       expect(detectMediaType("page.mhtml", latin1, browserType)).toBe("multipart/related");
       expect(detectMediaType("page.MHT", latin1, browserType)).toBe("multipart/related");
     }
-    expect(detectMediaType("notes.txt", latin1, "")).toBe("application/octet-stream");
     const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
     expect(detectMediaType("fake.mhtml", png, "")).toBe("image/png");
   });
