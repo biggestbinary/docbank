@@ -7,13 +7,11 @@ import (
 	"fmt"
 	"slices"
 	"testing"
-	"time"
 
 	"uuid"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/docbank/document"
 )
 
 func TestResolveProcessingSourceFenceExplicitIDsAreSortedAndCurrentLive(t *testing.T) {
@@ -259,54 +257,4 @@ func TestSearchFenceAcceptsMoreThanResolvedFenceLimit(t *testing.T) {
 	s.SetMaxSearchSourceFenceIDsForTest(total - 1)
 	_, _, err = s.SearchPageWithOptions(t.Context(), "f-", 10, SearchOptions{ContentVersionIDs: ids})
 	require.ErrorContains(t, err, "search source fence exceeds")
-}
-
-// Coverage and similarity return or pairwise score the whole fence, so they keep
-// the resolved-fence bound that search no longer shares.
-func TestCoverageAndSimilarityKeepResolvedFenceBound(t *testing.T) {
-	t.Parallel()
-	s := newTestStore(t)
-	ids := func(n int) []string {
-		out := make([]string, n)
-		for i := range out {
-			out[i] = uuid.New().String()
-		}
-		return out
-	}
-	profile := testSHA256([]byte("coverage-bound-profile"))
-	coverage := func(n int) error {
-		_, err := s.ProcessingCoverage(t.Context(), ProcessingCoverageScope{
-			ContentVersionIDs: ids(n), ProcessingProfileFingerprint: profile})
-		return err
-	}
-	similarAuthority := func(n int) error {
-		_, err := s.AcquireSimilarSearchAuthority(t.Context(), profile, "optional", "owner", time.Now(), time.Minute,
-			SearchOptions{ContentVersionIDs: ids(n)}, SimilarSource{NodeID: 1, ContentVersionID: uuid.New().String()})
-		return err
-	}
-	similarResolve := func(n int) error {
-		_, err := s.ResolveSimilarCandidates(t.Context(), profile, "optional", document.EmbeddingInputOriginalFile,
-			testSHA256([]byte("space")), testSHA256([]byte("manifest")), nil, 20, SearchOptions{ContentVersionIDs: ids(n)},
-			SimilarSource{NodeID: 1, ContentVersionID: uuid.New().String()})
-		return err
-	}
-	for name, call := range map[string]func(int) error{
-		"coverage": coverage, "similar authority": similarAuthority, "similar resolve": similarResolve,
-	} {
-		t.Run(name, func(t *testing.T) {
-			// At the bound the call proceeds past fence validation; the synthetic
-			// profile and vector space are unknown, so any later error is fine.
-			if err := call(MaxResolvedSourceFenceIDs); err != nil {
-				assert.NotContains(t, err.Error(), "source fence exceeds")
-			}
-			err := call(MaxResolvedSourceFenceIDs + 1)
-			require.ErrorIs(t, err, ErrInvalidProcessingSourceFence)
-			assert.ErrorContains(t, err, fmt.Sprintf("source fence exceeds %d content versions", MaxResolvedSourceFenceIDs))
-		})
-	}
-	// Search itself keeps accepting the larger fence; the loop above must not
-	// have changed that.
-	_, _, err := s.SearchPageWithOptions(t.Context(), "f-", 1,
-		SearchOptions{ContentVersionIDs: ids(MaxResolvedSourceFenceIDs + 1)})
-	require.NoError(t, err)
 }

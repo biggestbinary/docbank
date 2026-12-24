@@ -24,8 +24,8 @@ These operations accept a retained version:
 
 | Surface | Operation |
 | --- | --- |
-| HTTP | `POST /api/v1/search` with a `fence`, `GET /api/v1/coverage`, document resolution, `POST /api/v1/renditions/select`, rendition windows and text reads |
-| MCP | `search_documents` and `answer_question` with `content_version_ids`, and `get_document` with `content_version_id` |
+| HTTP | `POST /api/v1/search` with a `fence`, `GET /api/v1/coverage`, `POST /api/v1/renditions/select`, rendition windows and text reads |
+| MCP | `search_documents` and `answer_question` with `content_version_ids` |
 | Go | `ResolveProcessingSourceFence`, fenced `SearchPageWithOptions`, and `ProcessingCoverage` |
 
 `as_of` validity checks use the same rule. They report on the version that the

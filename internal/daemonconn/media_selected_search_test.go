@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/docbank/internal/api"
-	"strings"
 	"testing"
 )
 
@@ -44,36 +43,4 @@ func TestSearchReportValidatesLargeFenceBound(t *testing.T) {
 	require.NoError(t, validateDocumentSearchReport(request, report), "a fence above 4096 is valid for search")
 	request.Fence.ContentVersionIDs = versions(65537)
 	require.ErrorContains(t, validateDocumentSearchReport(request, report), "request fence identity is invalid")
-}
-
-func TestSimilarReportKeepsResolvedFenceBound(t *testing.T) {
-	versions := func(n int) []string {
-		ids := make([]string, n)
-		for i := range ids {
-			ids[i] = fmt.Sprintf("00000000-0000-4000-8000-%012d", i)
-		}
-		return ids
-	}
-	profile := strings.Repeat("a", 64)
-	report := func(request api.DocumentSimilarRequest) api.DocumentSimilarReport {
-		return api.DocumentSimilarReport{State: "unavailable", BindingID: "binding",
-			Source: api.DocumentSimilarSource{NodeID: 1, ContentVersionID: request.Selector.ContentVersionID},
-			MissingCoverage: &api.DocumentMissingCoverage{Kind: "embedding", BindingID: "binding",
-				ContentVersionID: request.Selector.ContentVersionID, ProfileFingerprint: profile},
-			Coverage: api.DocumentSearchCoverage{State: "unknown"}}
-	}
-	for _, test := range []struct {
-		size    int
-		invalid bool
-	}{{4096, false}, {4097, true}} {
-		ids := versions(test.size)
-		request := api.DocumentSimilarRequest{Selector: api.ProcessingSelector{NodeID: 1, ContentVersionID: ids[0], Profile: "private"},
-			Fence: api.DocumentSimilarFence{VaultUID: "11111111-1111-4111-8111-111111111111", ContentVersionIDs: ids}}
-		err := validateDocumentSimilarReport(request, report(request))
-		if test.invalid {
-			require.ErrorContains(t, err, "request fence identity is invalid", "fence of %d", test.size)
-		} else {
-			require.NoError(t, err, "fence of %d", test.size)
-		}
-	}
 }

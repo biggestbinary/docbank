@@ -178,19 +178,6 @@ func (inertRenditionProvider) Render(context.Context, document.AuthorizedUpload,
 	return document.RenditionResult{}, nil
 }
 
-func BenchmarkProcessingServiceSourceFence(b *testing.B) {
-	ids := make([]string, MaxSearchFenceIDs)
-	for index := range ids {
-		ids[index] = fmt.Sprintf("00000000-0000-4000-8000-%012d", index)
-	}
-	b.ReportAllocs()
-	for b.Loop() {
-		if _, err := normalizeFenceIDs(ids, MaxSearchFenceIDs); err != nil {
-			b.Fatal(err)
-		}
-	}
-}
-
 func frontmatterHashForService(value string) string {
 	return fmt.Sprintf("%064s", value)
 }
