@@ -31,7 +31,7 @@ func TestDaemonLeaseEnsuresInitialClientOnce(t *testing.T) {
 	lease := newDaemonLeaseWith(func(context.Context) (*daemonconn.Connection, error) {
 		ensures.Add(1)
 		return want, nil
-	}, func(*daemonconn.Connection) error { return nil })
+	}, keepConnection)
 
 	for range 2 {
 		got, err := daemonRead(t.Context(), lease, func(_ context.Context, c *daemonconn.Connection) (*daemonconn.Connection, error) {
@@ -78,7 +78,7 @@ func TestDaemonLeaseAllowsEffectiveKeyDifferentFromForbiddenBearer(t *testing.T)
 	want := daemonconn.New("http://unused.invalid", "independent-daemon-key")
 	lease := newDaemonLeaseWith(func(context.Context) (*daemonconn.Connection, error) {
 		return want, nil
-	}, func(*daemonconn.Connection) error { return nil })
+	}, keepConnection)
 	require.NoError(t, lease.bindAPIKeyExclusion(
 		daemonconn.NewAPIKeyExclusionPolicy("synthetic-mcp-bearer")))
 
@@ -212,7 +212,7 @@ func TestDaemonLeaseRecoversFromStaleRuntimeOnNextSafeCall(t *testing.T) {
 				daemonconn.ErrTransientDaemonAcquisition)
 		}
 		return want, nil
-	}, func(*daemonconn.Connection) error { return nil })
+	}, keepConnection)
 
 	called := false
 	_, err := daemonRead(t.Context(), lease, func(context.Context, *daemonconn.Connection) (string, error) {
@@ -323,7 +323,7 @@ func TestDaemonLeaseCancellationDoesNotReacquireOrReplay(t *testing.T) {
 		lease := newDaemonLeaseWith(func(context.Context) (*daemonconn.Connection, error) {
 			ensures.Add(1)
 			return nil, errors.New("must not be called")
-		}, func(*daemonconn.Connection) error { return nil })
+		}, keepConnection)
 
 		_, err := daemonRead(ctx, lease, func(context.Context, *daemonconn.Connection) (struct{}, error) {
 			return struct{}{}, errors.New("must not be called")
@@ -367,7 +367,7 @@ func TestDaemonLeaseCancellationPropagatesWhileAnotherCallerEnsures(t *testing.T
 			close(ensureStarted)
 			<-releaseEnsure
 			return current, nil
-		}, func(*daemonconn.Connection) error { return nil })
+		}, keepConnection)
 
 		firstDone := make(chan error, 1)
 		go func() {
@@ -415,7 +415,7 @@ func TestDaemonLeaseInitiatorCancellationDoesNotCancelSharedAcquisition(t *testi
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
-		}, func(*daemonconn.Connection) error { return nil })
+		}, keepConnection)
 
 		initiatorCtx, cancelInitiator := context.WithCancel(t.Context())
 		initiatorDone := make(chan error, 1)
@@ -491,7 +491,7 @@ func TestDaemonLeaseSharesAcquisitionFailure(t *testing.T) {
 		close(ensureStarted)
 		<-releaseEnsure
 		return nil, errors.New("synthetic acquisition failure")
-	}, func(*daemonconn.Connection) error { return nil })
+	}, keepConnection)
 
 	initiatorDone := make(chan error, 1)
 	go func() {
@@ -639,6 +639,10 @@ func TestDaemonBoundaryCopiesSafeProblemFactsWithoutRawCause(t *testing.T) {
 			code: "validation", mapped: store.ErrInvalidSearchScope},
 		{name: "local stale version", localCause: fmt.Errorf("synthetic-secret /private/vault private-document: %w", store.ErrProcessingSourceFenceStaleVersion),
 			code: "stale_version", mapped: store.ErrProcessingSourceFenceStaleVersion},
+		{name: "local stale original", localCause: fmt.Errorf("synthetic-secret /private/vault private-document: %w", errOriginalSelectionStale),
+			code: "download_selection_stale"},
+		{name: "local original on another node", localCause: fmt.Errorf("synthetic-secret /private/vault private-document: %w", errOriginalVersionNotFound),
+			code: "not_found", mapped: store.ErrNotFound},
 		{name: "unknown problem", code: "synthetic_unknown"},
 		{name: "scope overflow", code: "scope_too_large", observed: 4097, wantObserved: 4097},
 		{name: "one-byte code", code: "a"},
@@ -650,7 +654,7 @@ func TestDaemonBoundaryCopiesSafeProblemFactsWithoutRawCause(t *testing.T) {
 				"synthetic-secret /private/vault private-document", testCase.observed)
 			lease := newDaemonLeaseWith(func(context.Context) (*daemonconn.Connection, error) {
 				return current, nil
-			}, func(*daemonconn.Connection) error { return nil })
+			}, keepConnection)
 
 			_, err := daemonRead(t.Context(), lease, func(ctx context.Context, c *daemonconn.Connection) (struct{}, error) {
 				if testCase.localCause != nil {
@@ -704,7 +708,7 @@ func TestDaemonBoundaryDropsUnsafeProblemCodes(t *testing.T) {
 				"synthetic-secret /private/vault private-document", 4097)
 			lease := newDaemonLeaseWith(func(context.Context) (*daemonconn.Connection, error) {
 				return current, nil
-			}, func(*daemonconn.Connection) error { return nil })
+			}, keepConnection)
 
 			_, err := daemonRead(t.Context(), lease, func(ctx context.Context, c *daemonconn.Connection) (struct{}, error) {
 				_, err := c.API().Health(ctx)
@@ -734,7 +738,7 @@ func (failure *sensitiveDaemonFailureError) Error() string { return failure.deta
 func TestDaemonBoundaryDropsRawAcquisitionCause(t *testing.T) {
 	lease := newDaemonLeaseWith(func(context.Context) (*daemonconn.Connection, error) {
 		return nil, &sensitiveDaemonFailureError{detail: "synthetic-secret /private/vault private-document"}
-	}, func(*daemonconn.Connection) error { return nil })
+	}, keepConnection)
 
 	_, err := daemonRead(t.Context(), lease, func(context.Context, *daemonconn.Connection) (struct{}, error) {
 		return struct{}{}, errors.New("failed acquisition must not run the request")

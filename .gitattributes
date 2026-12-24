@@ -55,3 +55,5 @@ internal/mcp/agentguide/*.txt text eol=lf
 
 # Section anchor goldens bind byte offsets and hashes; checkouts must not rewrite line endings.
 document/testdata/anchors/golden-v1/* -text
+# The installer check compares the script byte for byte with generated output.
+scripts/install.sh text eol=lf

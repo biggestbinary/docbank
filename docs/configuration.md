@@ -548,9 +548,16 @@ increasing intervals, up to ten minutes. `docbank watch list` shows
 the detailed error, and Jobs shows "Processing couldn't be queued; retrying
 automatically." Both clear after recovery.
 A newer save can supersede older queued work.
-Consent skips and missing or stale document authority end admission quietly, and
-imports stay accepted. A daemon stop between import and queue admission can
-leave a version unprocessed; run explicit processing for that version.
+Consent skips, missing or stale document authority, and processing that already
+failed permanently or needs your attention end admission quietly, and imports
+stay accepted.
+
+If the daemon stops after importing a version but before queueing it, the next
+start queues it using the watch's current profile unless you rename or remove
+the watch. The file's profile must have had consent at import, unless Docbank
+couldn't check it then. The current one
+must have consent now, and the document must not have been edited since, or be in
+the trash when the daemon starts.
 
 Watches queue renditions only at import. If you grant consent or add a profile
 later, use explicit processing for earlier imports that lack a rendition.
@@ -596,7 +603,9 @@ source age, scan interval, and exclusion policy. JSON output reports
 `capture_on_change` as a boolean. `docbank watch list` shows a waiting watcher
 as `idle` and an ingesting watcher as `running`. While a watcher waits to read
 its folder, it shows `checking`. If access is refused, the failure explains how
-to allow access and restart Docbank. `EXCLUDES` counts both literal
+to allow access and restart Docbank. If the folder is missing at startup, the
+failure says to check the path or reconnect the drive, then restart Docbank.
+`EXCLUDES` counts both literal
 and glob rules, including the default patterns unless `default_excludes = false`.
 When an agent needs the separate `exclude` and `exclude_patterns` lists, pass
 `--json`. `docbank jobs` and `GET /api/v1/jobs` remain the all-task view. A
@@ -722,6 +731,41 @@ whose provider passes its probe. If the probe for the smallest name fails, the
 next consented profile receives the photos. Docbank checks readiness on demand
 when a description starts, and status output does not list it. Automatic work
 leaves settled descriptions alone.
+
+#### Image reader from a managing app
+
+An app that manages Docbank can supply one image model without a terminal setup.
+It writes an `[image_reader]` table and supplies the credential in an environment
+variable or a private file, then restarts Docbank:
+
+```toml
+[image_reader]
+manager = "Example"
+provider = "Provider"
+model = "vision-model"
+endpoint = "http://127.0.0.1:4100"
+credential_env = "DOCBANK_IMAGE_READER_KEY"
+```
+
+Alternatively, replace `credential_env` with `credential_file = "/absolute/path/to/token"`.
+The file must be owner-only, its parent directories must meet the secret file rules,
+and it must contain one bearer token on one line. Docbank
+reads it for each request, so the app can rotate the token. The file can appear
+after Docbank starts; requests fail until a valid token is available.
+
+The endpoint is the app's forwarder on this computer: `http` on `localhost`, in
+`127.0.0.0/8`, or `::1`. The variable holds the app's own access, never the
+provider's key. Docbank leaves the reader out, and logs why, when the environment
+credential is unavailable, a vision rendition profile exists, or a profile or credential
+binding named `docbank-image-reader` exists in `config.toml`. Settings, Photo
+descriptions shows the reader and asks once before photos go to it. Consent
+requires the same endpoint, so changing it, including its port, asks for consent
+again. The managing app should keep the forwarder's port fixed across restarts.
+
+Settings also offers Scanned PDFs when an image reader is available. Its consent
+is separate from photo descriptions and includes existing PDFs in the vault.
+Changing the image reader reprocesses every PDF.
+Docbank sends pages with fewer than 20 readable characters or any image among the first 20 pages as images.
 
 A consented explicit build under another provider fingerprint can refresh
 rotation even when the photo already has a description. Pending and accepted
@@ -1326,6 +1370,11 @@ vault that used either profile:
 - Coverage reports and profile-name rendition lookups treat earlier supplied
   transcripts as uncovered until they are processed again, while transcript
   reads and lexical search still return the earlier evidence.
+
+Clipping cues that run past the end of a recording also changes the
+`supplied-captions` fingerprint. After upgrading a vault that used that profile,
+plan and grant consent again, then retry recordings whose captions failed
+because a cue ran past the end or whose caption work was still queued.
 
 The daemon also registers two local media profiles. `supplied-transcript`
 processes supplied WAV, MP3, and M4A transcript text as untimed evidence; M4A
@@ -1990,8 +2039,10 @@ Secrets are resolved once per process; restart the process to rotate them.
 ## Secret files
 
 `DOCBANK_API_KEY_FILE`, `DOCBANK_MCP_HTTP_TOKEN_FILE`, `docbank push
---api-key-file`, `[media] pdf_passwords_file`, and `[integrations.kata]
-api_key_file` follow one rule. A leading `~/` means your home folder. Errors
+--api-key-file`, `--embedding-api-key-file` for
+[an embedding server](usage/document-processing.md#set-up-local-text-search),
+`[media] pdf_passwords_file`, and `[integrations.kata] api_key_file` follow one
+rule. A leading `~/` means your home folder. Errors
 show neither the path nor the contents.
 
 On Linux and macOS:

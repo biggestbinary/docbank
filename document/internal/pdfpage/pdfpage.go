@@ -1,4 +1,4 @@
-// Package pdfpage reads one PDF page's text layer for rendition providers.
+// Package pdfpage reads a PDF's text layer page by page for rendition providers.
 //
 // It sits outside providerutil because pdfproduction already imports
 // providerutil through pagerender.
@@ -17,9 +17,10 @@ import (
 // MaxPageTextBytes caps the text one page read may return.
 const MaxPageTextBytes = 4_000_000
 
-// ReadFunc reads one zero-based page. pdfproduction.ReadPDFTextPage is the
-// production implementation; tests inject failures.
-type ReadFunc func(ctx context.Context, pdf []byte, index int, maxPages int64, maxBytes int) (pdfproduction.PDFTextPage, error)
+// ReadFunc visits consecutive zero-based pages from first until its lease
+// ends. pdfproduction.ReadPDFTextPages is the production implementation;
+// tests inject failures.
+type ReadFunc func(ctx context.Context, pdf []byte, first int, maxPages int64, maxBytes int, visit func(pdfproduction.PDFTextPage) (int, error)) error
 
 // Reader reads and classifies pages of one PDF for one provider.
 type Reader struct {
@@ -42,22 +43,45 @@ type Page struct {
 	Locator  document.SourceEvidenceLocatorV1
 }
 
-// ReadPage reads the zero-based page and charges its escaped text to remaining.
-// Memory-limit and deadline failures are capacity errors a caller may retry;
-// other read failures, a page-count disagreement and a spent budget are
-// policy rejections. A finished operation reports its own error first.
-func (r Reader) ReadPage(ctx context.Context, operation *providerutil.Operation, pdf []byte, index int, remaining *int) (Page, error) {
-	page, err := r.Read(ctx, pdf, index, r.MaxPages, min(*remaining, MaxPageTextBytes))
-	if err != nil {
+// ReadPages reads every page in order, charges escaped text to remaining, and
+// passes each zero-based page to visit. Memory-limit and deadline failures are
+// capacity errors a caller may retry; other read failures, a page-count
+// disagreement and a spent budget are policy rejections. A finished operation
+// reports its own error first.
+func (r Reader) ReadPages(ctx context.Context, operation *providerutil.Operation, pdf []byte, remaining *int, visit func(index int, page Page) error) error {
+	index := 0
+	classify := func(raw pdfproduction.PDFTextPage) (int, error) {
+		page, err := r.classify(raw, index, remaining)
+		if err == nil {
+			err = visit(index, page)
+		}
+		if err != nil {
+			return 0, err
+		}
+		index++
+		return min(*remaining, MaxPageTextBytes), nil
+	}
+	for index < int(r.Pages) {
+		err := r.Read(ctx, pdf, index, r.MaxPages, min(*remaining, MaxPageTextBytes), classify)
+		if err == nil {
+			continue
+		}
 		if operationErr := operation.Check(); operationErr != nil {
-			return Page{}, operationErr
+			return operationErr
+		}
+		if refusal, ok := errors.AsType[*document.RenditionProviderError](err); ok {
+			return refusal
 		}
 		code := document.RenditionErrorPolicyRejected
 		if _, ok := errors.AsType[*pdfproduction.RSSLimitError](err); ok || errors.Is(err, context.DeadlineExceeded) {
 			code = document.RenditionErrorCapacity
 		}
-		return Page{}, r.Provider.Classified(code, "extract "+r.Subject+" text", err)
+		return r.Provider.Classified(code, "extract "+r.Subject+" text", err)
 	}
+	return nil
+}
+
+func (r Reader) classify(page pdfproduction.PDFTextPage, index int, remaining *int) (Page, error) {
 	if int64(page.Pages) != r.Pages {
 		return Page{}, r.reject(r.Subject + " page counts disagree")
 	}

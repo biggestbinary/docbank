@@ -41,9 +41,22 @@ func recoverEmbeddingRuntimeSpool(ctx context.Context, spoolDirectory string) er
 	return err
 }
 
-type environmentCredentialSecrets struct{ variables map[string]string }
+type environmentCredentialSecrets struct {
+	variables map[string]string
+	files     map[string]string
+}
 
 func (resolver environmentCredentialSecrets) ResolveSecret(_ context.Context, name string) (string, error) {
+	if path := resolver.files[name]; path != "" {
+		value, err := config.ReadSecretFile(path)
+		if err != nil {
+			return "", err
+		}
+		if !config.ValidSecret(value) {
+			return "", errors.New("credential must contain 1-4096 bytes without whitespace or control bytes")
+		}
+		return value, nil
+	}
 	variable, ok := resolver.variables[name]
 	if !ok {
 		return "", errors.New("credential binding is unavailable")
@@ -51,6 +64,9 @@ func (resolver environmentCredentialSecrets) ResolveSecret(_ context.Context, na
 	value, ok := os.LookupEnv(variable)
 	if !ok || value == "" {
 		return "", errors.New("credential environment variable is unavailable")
+	}
+	if name == config.ImageReaderProfile && !config.ValidSecret(value) {
+		return "", errors.New("credential must contain 1-4096 bytes without whitespace or control bytes")
 	}
 	return value, nil
 }
@@ -109,11 +125,12 @@ func configureEmbeddingRuntimeBundle(cfg config.Config) (embeddingRuntimeBundle,
 		if err != nil {
 			return embeddingRuntimeBundle{}, err
 		}
-		descriptor := config.EmbeddingDescriptor(configured, modelInput)
+		var descriptor document.EmbeddingDescriptor
 		var provider document.EmbeddingProvider
 		var classify func(error) (processing.EmbeddingProviderFailure, time.Duration)
 		switch configured.Runtime.AdapterContract {
 		case bridgeEmbeddingAdapterV2:
+			descriptor = config.EmbeddingDescriptor(configured, modelInput)
 			profile := embeddingbridge.Profile{Origin: configured.Runtime.Endpoint, Descriptor: descriptor, SecretBinding: configured.CredentialBinding,
 				EgressPolicy: providerEgressPolicy(configured.Runtime.ProviderEgressConfig), RequestTimeout: configured.Runtime.RequestTimeout.Std(),
 				MaxBatchItems: configured.MaxBatchItems, MaxInputBytes: configured.MaxInputBytes, MaxRequestBytes: configured.Runtime.MaxRequestBytes, MaxResponseBytes: configured.MaxResponseBytes}
@@ -138,7 +155,8 @@ func configureEmbeddingRuntimeBundle(cfg config.Config) (embeddingRuntimeBundle,
 				break
 			}
 			var resolver openaicompat.SecretResolver = secrets
-			binding := configured.CredentialBinding
+			profile := openAIRuntimeProfile(configured, modelInput)
+			binding := profile.SecretBinding
 			if configured.Embedder != nil {
 				if !configured.Embedder.APIKey.IsZero() {
 					resolver = embeddingCredentialSecret{binding: binding, ref: configured.Embedder.APIKey}
@@ -147,19 +165,7 @@ func configureEmbeddingRuntimeBundle(cfg config.Config) (embeddingRuntimeBundle,
 				}
 			}
 			if configured.Runtime.Anonymous {
-				binding = ""
 				resolver = nil
-			}
-			profile := openaicompat.Profile{Origin: configured.Runtime.Endpoint, Descriptor: descriptor,
-				ModelInput: modelInput, SecretBinding: binding,
-				DeploymentEpoch:        configured.Runtime.DeploymentEpoch,
-				ProviderRevisionHeader: configured.Runtime.ProviderRevisionHeader,
-				RequestTimeout:         configured.Runtime.RequestTimeout.Std(), MaxBatchItems: configured.MaxBatchItems,
-				MaxInputBytes: configured.MaxInputBytes, MaxRequestBytes: configured.Runtime.MaxRequestBytes,
-				MaxResponseBytes: configured.MaxResponseBytes,
-				EgressPolicy:     providerEgressPolicy(configured.Runtime.ProviderEgressConfig)}
-			if configured.Embedder != nil {
-				profile.API = configured.Embedder.API
 			}
 			descriptor, profile, err = finalizeOpenAIEmbeddingDescriptor(profile)
 			if err == nil {
@@ -314,6 +320,25 @@ func finalizeOpenAIEmbeddingDescriptor(profile openaicompat.Profile) (document.E
 	temporary.PolicyFingerprint, temporary.Fingerprint = fingerprint, ""
 	final, err := document.NewEmbeddingDescriptor(temporary)
 	return final, profile, err
+}
+
+func openAIRuntimeProfile(configured config.EmbeddingProfileConfig, modelInput document.ModelInputContract) openaicompat.Profile {
+	binding := configured.CredentialBinding
+	if configured.Runtime.Anonymous {
+		binding = ""
+	}
+	profile := openaicompat.Profile{Origin: configured.Runtime.Endpoint, Descriptor: config.EmbeddingDescriptor(configured, modelInput),
+		ModelInput: modelInput, SecretBinding: binding,
+		DeploymentEpoch:        configured.Runtime.DeploymentEpoch,
+		ProviderRevisionHeader: configured.Runtime.ProviderRevisionHeader,
+		RequestTimeout:         configured.Runtime.RequestTimeout.Std(), MaxBatchItems: configured.MaxBatchItems,
+		MaxInputBytes: configured.MaxInputBytes, MaxRequestBytes: configured.Runtime.MaxRequestBytes,
+		MaxResponseBytes: configured.MaxResponseBytes,
+		EgressPolicy:     providerEgressPolicy(configured.Runtime.ProviderEgressConfig)}
+	if configured.Embedder != nil {
+		profile.API = configured.Embedder.API
+	}
+	return profile
 }
 
 func configuredVoyageProvider(profile config.EmbeddingProfileConfig, modelInput document.ModelInputContract,

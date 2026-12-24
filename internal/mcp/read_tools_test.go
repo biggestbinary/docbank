@@ -213,7 +213,11 @@ func TestNineReadToolHandlersReturnBoundedPrivateStructuredResults(t *testing.T)
 			}},
 		{name: "get_processing_plan", arguments: map[string]any{"node_id": 7,
 			"content_version_id": testVersionID, "profile": "local"}},
-		{name: "get_processing_status", arguments: map[string]any{"job_id": strings.Repeat("e", 64)}},
+		{name: "get_processing_status", arguments: map[string]any{"job_id": strings.Repeat("e", 64)}, check: func(t *testing.T, output map[string]any, _ *sdkmcp.CallToolResult) {
+			t.Helper()
+			assert.EqualValues(t, 3, output["reused_rows"])
+			assert.EqualValues(t, 2, output["provider_calls"])
+		}},
 		{name: "get_processing_coverage", arguments: map[string]any{"profile": "local", "vault_id": testVaultID,
 			"content_version_ids": []string{testVersionID}}, check: func(t *testing.T, output map[string]any, _ *sdkmcp.CallToolResult) {
 			t.Helper()
@@ -401,7 +405,16 @@ func TestReadToolMapsSanitizedDaemonDomainErrors(t *testing.T) {
 		name, tool, code string
 		arguments        map[string]any
 		status           int
+		failProfileList  bool
 	}{
+		{name: "unknown rendition profile", tool: "resolve_rendition", code: "processing_profile_unavailable", status: http.StatusUnprocessableEntity,
+			arguments: map[string]any{"node_id": 7, "content_version_id": testVersionID, "profile": "missing"}},
+		{name: "unknown plan profile when listing fails", tool: "get_processing_plan", code: "processing_profile_unavailable", status: http.StatusUnprocessableEntity, failProfileList: true,
+			arguments: map[string]any{"node_id": 7, "content_version_id": testVersionID, "profile": "missing"}},
+		{name: "unknown plan profile", tool: "get_processing_plan", code: "processing_profile_unavailable", status: http.StatusUnprocessableEntity,
+			arguments: map[string]any{"node_id": 7, "content_version_id": testVersionID, "profile": "missing"}},
+		{name: "unknown coverage profile", tool: "get_processing_coverage", code: "processing_profile_unavailable", status: http.StatusUnprocessableEntity,
+			arguments: map[string]any{"vault_id": testVaultID, "content_version_ids": []string{testVersionID}, "profile": "missing"}},
 		{name: "reranking unavailable", tool: "search_documents", code: "reranking_unavailable", status: http.StatusUnprocessableEntity,
 			arguments: map[string]any{"query": "synthetic", "profile": "local", "filters": map[string]any{}, "rerank": true}},
 		{name: "reranking failed", tool: "search_documents", code: "reranking_failed", status: http.StatusBadGateway,
@@ -419,6 +432,10 @@ func TestReadToolMapsSanitizedDaemonDomainErrors(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			daemon := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 				if request.URL.Path == "/api/v1/processing/profiles" {
+					if test.failProfileList {
+						http.Error(response, "raw-provider-response", http.StatusInternalServerError)
+						return
+					}
 					writeReadToolProfiles(t, response)
 					return
 				}
@@ -439,6 +456,11 @@ func TestReadToolMapsSanitizedDaemonDomainErrors(t *testing.T) {
 			assert.Contains(t, string(encoded), `"code":"`+test.code+`"`)
 			assert.NotContains(t, string(encoded), "/synthetic/path")
 			assert.NotContains(t, string(encoded), "raw-provider-response")
+			if test.failProfileList {
+				assert.Contains(t, string(encoded), "The requested processing profile is unavailable.")
+			} else if test.code == "processing_profile_unavailable" {
+				assert.Contains(t, string(encoded), "Available processing profiles: local")
+			}
 			if strings.HasPrefix(test.code, "hidden_") {
 				assert.Contains(t, string(encoded), "docbank photos CLI command")
 				assert.Contains(t, string(encoded), "MCP photo tools remain locked")
@@ -985,6 +1007,9 @@ func newReadToolDaemon(t *testing.T) *httptest.Server {
 					Rank: 1, Score: 1, Path: "/synthetic.md", Excerpt: "synthetic", LexicalRank: 1,
 					Evidence: []api.DocumentEvidenceReference{{Kind: "node_name"}},
 				}}})
+		case "/api/v1/renditions/resolve":
+			ref := processing.RenditionReference{VaultUID: testVaultID, NodeID: 7, ContentVersionID: testVersionID, ContentSHA256: strings.Repeat("a", 64), RenditionAttachmentID: testAttachmentID, BuildID: testBuildID, RenditionSHA256: strings.Repeat("d", 64)}
+			writeDaemonJSON(t, response, api.RenditionResolutionPage{Items: []api.RenditionResolution{{NodeID: 7, ContentVersionID: testVersionID, ContentSHA256: ref.ContentSHA256, State: "ready", Reference: &ref, Completeness: "complete"}}})
 		case "/api/v1/renditions/windows":
 			writeDaemonJSON(t, response, api.RenditionTextWindow{VaultID: testVaultID, NodeID: 7,
 				ContentVersionID: testVersionID, AttachmentID: testAttachmentID,
@@ -1000,7 +1025,8 @@ func newReadToolDaemon(t *testing.T) *httptest.Server {
 				ConsentState: "active", BackupConsequence: "derivatives are backed up"})
 		case "/api/v1/processing/jobs/" + strings.Repeat("e", 64):
 			writeDaemonJSON(t, response, api.ProcessingStatus{JobID: strings.Repeat("e", 64),
-				State: "completed", Phase: "embedding", EmbeddingJobIDs: []string{}, CompletedBindings: 0})
+				State: "completed", Phase: "embedding", EmbeddingJobIDs: []string{}, CompletedBindings: 0,
+				ReusedRows: 3, ProviderCalls: 2})
 		case "/api/v1/coverage":
 			writeDaemonJSON(t, response, api.CoverageReport{VaultUID: testVaultID,
 				ProfileFingerprint: testProfileID, State: "complete",
@@ -1194,4 +1220,27 @@ func TestSearchReadRerankOutputAndFalseBaseline(t *testing.T) {
 func writeReadToolProfiles(t *testing.T, response http.ResponseWriter) {
 	t.Helper()
 	writeDaemonJSON(t, response, []api.ProcessingProfileSummary{{Name: "local", Fingerprint: strings.Repeat("a", 64), EmbeddingBindings: []string{"query"}, QueryEmbeddingBindings: []string{"query"}, RerankingAvailable: true}})
+}
+
+func TestResolveRenditionReferenceFeedsTextTool(t *testing.T) {
+	daemon := newReadToolDaemon(t)
+	lease := newDaemonLeaseWith(func(context.Context) (*daemonconn.Connection, error) {
+		return daemonconn.New(daemon.URL, "synthetic-key"), nil
+	}, func(*daemonconn.Connection) error { return nil })
+	result, err := invokeReadTool(t.Context(), lease, "resolve_rendition", map[string]any{"node_id": 7, "content_version_id": testVersionID, "profile": "local"})
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+	page := structuredMap(t, result.StructuredContent)
+	items, ok := page["items"].([]any)
+	require.True(t, ok)
+	require.Len(t, items, 1)
+	item, ok := items[0].(map[string]any)
+	require.True(t, ok)
+	ref := objectField(t, item, "reference")
+	result, err = invokeReadTool(t.Context(), lease, "read_rendition_text", map[string]any{"vault_id": ref["vault_uid"], "node_id": ref["node_id"], "content_version_id": ref["content_version_id"], "attachment_id": ref["rendition_attachment_id"], "offset": 1, "max_chars": 3})
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+	output := structuredMap(t, result.StructuredContent)
+	require.Equal(t, "é界🙂", output["text"])
+	require.EqualValues(t, 4, output["next_offset"])
 }

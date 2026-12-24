@@ -90,6 +90,8 @@ func executeReadTool(
 		output, err = findDocumentsByHash(ctx, lease, raw)
 	case "list_document_versions":
 		output, err = listDocumentVersions(ctx, lease, raw)
+	case "resolve_rendition":
+		output, err = resolveRendition(ctx, lease, raw)
 	case "read_rendition_text":
 		output, err = readRenditionText(ctx, lease, raw)
 	case "get_processing_plan":
@@ -943,6 +945,20 @@ type processingPlanOutput struct {
 	privateCache
 }
 
+func processingProfileGuidance(ctx context.Context, lease *daemonLease, err error) error {
+	facts, _ := toolProblemFacts(err)
+	if facts.Code != "processing_profile_unavailable" {
+		return err
+	}
+	profiles, listErr := documentRead(ctx, daemonDocumentSession(lease), func(ctx context.Context, c documentClient) ([]api.ProcessingProfileSummary, error) {
+		return c.ListDocumentProcessingProfiles(ctx)
+	})
+	if listErr != nil {
+		return &searchProfileError{code: facts.Code, message: domainErrorMessage(facts.Code)}
+	}
+	return availableProfilesError(profiles)
+}
+
 func getProcessingPlan(ctx context.Context, lease *daemonLease, raw []byte) (any, error) {
 	var input api.ProcessingSelector
 	if err := decodeReadArguments(raw, &input); err != nil {
@@ -952,7 +968,7 @@ func getProcessingPlan(ctx context.Context, lease *daemonLease, raw []byte) (any
 		return c.API().PlanDocumentProcessing(ctx, &apiclient.PlanDocumentProcessingRequestOptions{Body: &api.ProcessingPlanRequest{Selector: input}})
 	})
 	if err != nil {
-		return nil, err
+		return nil, processingProfileGuidance(ctx, lease, err)
 	}
 	if plan.Selector != input {
 		return nil, errors.New("processing plan response does not bind its selector")
@@ -1041,7 +1057,7 @@ func getProcessingCoverage(
 		})
 	})
 	if err != nil {
-		return processingCoverageOutput{}, err
+		return processingCoverageOutput{}, processingProfileGuidance(ctx, lease, err)
 	}
 	classes := append([]api.CoverageClass{report.Renditions}, report.Embeddings...)
 	output := processingCoverageOutput{VaultID: report.VaultUID,
@@ -1277,4 +1293,21 @@ func findDocumentsByHash(ctx context.Context, lease *daemonLease, raw []byte) (f
 		}
 	}
 	return out, err
+}
+
+func resolveRendition(ctx context.Context, lease *daemonLease, raw []byte) (any, error) {
+	var q api.ResolveRenditionsRequest
+	if err := decodeReadArguments(raw, &q); err != nil {
+		return nil, err
+	}
+	page, err := daemonRead(ctx, lease, func(ctx context.Context, c *daemonconn.Connection) (api.RenditionResolutionPage, error) {
+		return c.ResolveRenditions(ctx, q)
+	})
+	if err != nil {
+		return nil, processingProfileGuidance(ctx, lease, err)
+	}
+	return struct {
+		api.RenditionResolutionPage
+		privateCache
+	}{page, newPrivateCache()}, nil
 }

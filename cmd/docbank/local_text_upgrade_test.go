@@ -205,20 +205,26 @@ func TestLocalTextUpgradeCarriesSavedEmbeddingServerConsent(t *testing.T) {
 	require.False(t, again, "carrying twice grants nothing new")
 }
 
-// TestLocalTextUpgradeCarriesConsentAcrossNativeOffice covers the release that
-// reads DOCX, XLSX and PPTX itself: the composite identity changes even when
-// [office_pdf] does not, and the consent given under the old one must follow.
-func TestLocalTextUpgradeCarriesConsentAcrossNativeOffice(t *testing.T) {
+// TestLocalTextUpgradeCarriesConsentAcrossReaderChanges covers releases that
+// change a reader: native DOCX, XLSX and PPTX, then the epub/v4 reader. The
+// composite identity changes even when [office_pdf] does not, and the consent
+// given under the old one must follow.
+func TestLocalTextUpgradeCarriesConsentAcrossReaderChanges(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		cfg    config.Config
 		before int // the earlier composite that matches this [office_pdf] setting
-	}{{"without office", config.Default(), 3}, {"with office", syntheticOfficeConfig(config.Default()), 2}} {
+	}{
+		{"before native office without office", config.Default(), 3},
+		{"before native office with office", syntheticOfficeConfig(config.Default()), 2},
+		{"before epub v4 without office", config.Default(), 5},
+		{"before epub v4 with office", syntheticOfficeConfig(config.Default()), 4},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			v := newUpgradeVault(t)
 			configs, err := tc.cfg.EarlierLocalTextConfigs()
 			require.NoError(t, err)
-			require.Len(t, configs, 4)
+			require.Len(t, configs, 6)
 			before := v.builtin(configs[tc.before], embedlocal.Granite30MModel)
 			v.approve(before)
 			current := v.builtin(tc.cfg, embedlocal.Granite30MModel)

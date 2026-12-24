@@ -203,6 +203,8 @@ type ProcessingJob struct {
 }
 
 type ProcessingStatus struct {
+	ReusedRows        int      `json:"reused_rows" minimum:"0"`
+	ProviderCalls     int      `json:"provider_calls" minimum:"0" doc:"Embedding provider invocations (batches), not HTTP requests."`
 	JobID             string   `json:"job_id" pattern:"^[0-9a-f]{64}$"`
 	State             string   `json:"state"`
 	Phase             string   `json:"phase"`
@@ -714,7 +716,7 @@ type ProvenancePage struct {
 type VersionPruneRequest struct {
 	VersionIDs []string `json:"version_ids,omitempty" format:"uuid" minItems:"1" maxItems:"1000" uniqueItems:"true"`
 	KeepNewest int      `json:"keep_newest,omitzero" minimum:"1"`
-	OlderThan  string   `json:"older_than,omitzero" example:"90d"`
+	OlderThan  *string  `json:"older_than,omitzero" nullable:"false" example:"90d"`
 	AllPrior   bool     `json:"all_prior,omitzero"`
 	Run        bool     `json:"run,omitzero" default:"false"`
 }

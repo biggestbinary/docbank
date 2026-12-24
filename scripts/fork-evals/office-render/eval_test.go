@@ -167,15 +167,24 @@ func convert(ctx context.Context, data []byte, extension string, policy renderpd
 		return 0, "", err
 	}
 	pages := converted.Receipt().Pages
+	text, err := convertedText(ctx, converted.PDF(), pages)
+	return pages, text, err
+}
+
+// convertedText joins the text layer of every converted page.
+func convertedText(ctx context.Context, pdf []byte, pages int) (string, error) {
 	var text strings.Builder
-	for index := range pages {
-		page, err := pdfproduction.ReadPDFTextPage(ctx, converted.PDF(), index, 500, 4_000_000)
+	for read := 0; read < pages; {
+		err := pdfproduction.ReadPDFTextPages(ctx, pdf, read, 500, 4_000_000, func(page pdfproduction.PDFTextPage) (int, error) {
+			text.WriteString(page.Text)
+			read++
+			return 4_000_000, nil
+		})
 		if err != nil {
-			return pages, "", err
+			return "", err
 		}
-		text.WriteString(page.Text)
 	}
-	return pages, text.String(), nil
+	return text.String(), nil
 }
 
 func firstLine(value string) string {

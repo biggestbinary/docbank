@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"unicode/utf8"
@@ -79,12 +80,12 @@ func AdmitPackageImport(ctx context.Context, d Deps, g PackageMutationGate, owne
 	if err != nil {
 		return PackageImportJob{}, err
 	}
-	if preview.Blocking {
-		return PackageImportJob{}, store.ErrPackageConflict
-	}
-	var summary PackagePreflight
-	if summary, err = packagePreflightFromRecord(preview); err != nil {
+	summary, err := packagePreflightFromRecord(preview)
+	if err != nil {
 		return PackageImportJob{}, err
+	}
+	if preview.Blocking {
+		return PackageImportJob{}, blockedPreflightError{diagnostics: summary.DiagnosticCount}
 	}
 	if summary.Records < 1 || summary.Records > maxPackageRecords {
 		return PackageImportJob{}, store.ErrPackageConflict
@@ -144,6 +145,16 @@ func AdmitPackageImport(ctx context.Context, d Deps, g PackageMutationGate, owne
 	}
 	return packageImportStatus(ctx, d.Store, admitted)
 }
+
+// blockedPreflightError keeps the package_conflict code and says why.
+type blockedPreflightError struct{ diagnostics int }
+
+func (e blockedPreflightError) Error() string {
+	return fmt.Sprintf("the package preflight found blocking problems (%d diagnostics in total); "+
+		"read them with package preflight --json, fix the package, and import a new preflight", e.diagnostics)
+}
+
+func (e blockedPreflightError) Unwrap() error { return store.ErrPackageConflict }
 
 func validPackageName(name string) bool {
 	if name == "" || len(name) > 128 {
@@ -210,10 +221,16 @@ func packageImportStatus(ctx context.Context, catalog *store.Store, job store.Pa
 	if err != nil {
 		return PackageImportJob{}, err
 	}
-	return PackageImportJob{OperationID: job.OperationID, JobID: job.ID,
+	result := PackageImportJob{OperationID: job.OperationID, JobID: job.ID,
 		PackageID: job.PackageID, PreflightID: job.PreflightID, State: job.State,
 		Committed: progress.Committed, Total: binding.Total, GapCount: progress.GapCount, Gaps: progress.Gaps,
-		CreatedAt: job.CreatedAt, UpdatedAt: job.UpdatedAt}, nil
+		CreatedAt: job.CreatedAt, UpdatedAt: job.UpdatedAt}
+	switch job.FailureCode {
+	case store.PackageImportSourceChanged:
+		result.FailureCode = job.FailureCode
+		result.FailureHint = "The package source or its accessibility changed after preflight. Check the source, then run a fresh preflight."
+	}
+	return result, nil
 }
 
 // ReadPackageImport returns current progress for one owner-scoped operation.

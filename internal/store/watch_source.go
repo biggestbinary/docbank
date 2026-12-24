@@ -48,19 +48,16 @@ func (s *Store) RebindWatchedSource(ctx context.Context, watchName, oldRef, newR
 		}
 		destination, err := watchSourceTx(ctx, tx, watchName, newRef, s.postgresSchema != "")
 		switch {
-		case err == nil && (!retry || destination.nodeID != expectedNodeID):
-			return fmt.Errorf("watched destination %q/%q is occupied", watchName, newRef)
 		case err != nil && !errors.Is(err, ErrNotFound):
 			return err
-		case retry && errors.Is(err, ErrNotFound):
+		case retry && (err != nil || destination.nodeID != expectedNodeID):
 			return fmt.Errorf("watched source %q/%q: %w", watchName, oldRef, ErrNotFound)
+		case err == nil && !retry:
+			return fmt.Errorf("watched destination %q/%q is occupied", watchName, newRef)
 		}
 		node, err = nodeByIDTx(ctx, tx, expectedNodeID)
 		if err != nil {
 			return err
-		}
-		if node.TrashedAt != nil {
-			return fmt.Errorf("watched node %d is trashed", expectedNodeID)
 		}
 		if node.IsDir() {
 			return fmt.Errorf("watched node %d: %w", node.ID, ErrNotFile)
@@ -87,4 +84,37 @@ func (s *Store) RebindWatchedSource(ctx context.Context, watchName, oldRef, newR
 		return Node{}, err
 	}
 	return node, nil
+}
+
+// PendingWatchImports lists only live versions still current after a restart.
+func (s *Store) PendingWatchImports(ctx context.Context, watch string) ([]Node, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+nodeCols+` FROM `+nodeFrom+`
+		JOIN watch_sources AS w ON w.node_id=n.id AND w.pending_version_id=n.current_version_id
+		WHERE w.watch_name=$1 AND n.trashed_at IS NULL`, storedString(s.postgresSchema != "", watch))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var nodes []Node
+	for rows.Next() {
+		n, err := scanNode(rows)
+		if err != nil {
+			return nil, err
+		}
+		nodes = append(nodes, n)
+	}
+	return nodes, rows.Err()
+}
+
+// ClearPendingWatchImports leaves any newer import pending.
+func (s *Store) ClearPendingWatchImports(ctx context.Context, nodes []Node) error {
+	return s.withStorageTx(ctx, func(tx *sql.Tx) error {
+		for _, n := range nodes {
+			if _, err := tx.ExecContext(ctx, `UPDATE watch_sources SET pending_version_id=NULL
+				WHERE node_id=$1 AND pending_version_id=$2`, n.ID, n.CurrentVersionID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }

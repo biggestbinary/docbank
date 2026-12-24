@@ -12,5 +12,5 @@ const label = "before: local-text without the native Office reader (default inst
 // newProvider builds the composite as the PR base ships it. No [office_pdf] is
 // configured, so DOCX, XLSX and PPTX have no reader.
 func newProvider() (document.RenditionProvider, error) {
-	return localtext.New(localtext.Profile{BeforeNativeOffice: true})
+	return localtext.New(localtext.Profile{Earlier: localtext.BeforeNativeOffice})
 }

@@ -316,6 +316,7 @@ CREATE TABLE IF NOT EXISTS package_labels (
     PRIMARY KEY (package_id, provenance, label_set, label, endpoint, occurrence_id, page_number)
 );
 CREATE INDEX IF NOT EXISTS package_labels_lookup ON package_labels(label, provenance, package_id);
+CREATE INDEX IF NOT EXISTS package_labels_version ON package_labels(content_version_id);
 CREATE TRIGGER IF NOT EXISTS package_labels_immutable_update
 BEFORE UPDATE ON package_labels BEGIN
     SELECT RAISE(ABORT, 'package labels are immutable');
@@ -332,6 +333,7 @@ CREATE TABLE IF NOT EXISTS package_import_jobs (
     state TEXT NOT NULL,
     epoch INTEGER NOT NULL,
     token TEXT NOT NULL,
+    failure_code TEXT NOT NULL DEFAULT '',
     job_json BLOB NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
@@ -354,6 +356,7 @@ BEFORE UPDATE ON package_import_receipts BEGIN
     SELECT RAISE(ABORT, 'package import receipts are immutable');
 END;
 CREATE UNIQUE INDEX IF NOT EXISTS package_import_receipts_record ON package_import_receipts(package_id, record_key);
+CREATE INDEX IF NOT EXISTS package_import_receipts_version ON package_import_receipts(content_version_id);
 
 -- Physical page frames are independent of optional renderer recipes.
 CREATE TABLE IF NOT EXISTS page_documents (
@@ -399,6 +402,8 @@ CREATE TABLE IF NOT EXISTS page_render_jobs (
 );
 CREATE INDEX IF NOT EXISTS page_render_jobs_pending ON page_render_jobs(state,created_at,id);
 CREATE INDEX IF NOT EXISTS page_render_jobs_request ON page_render_jobs(request_sha256);
+CREATE INDEX IF NOT EXISTS page_render_jobs_node ON page_render_jobs(node_id);
+CREATE INDEX IF NOT EXISTS page_render_jobs_version ON page_render_jobs(version_id);
 
 -- One stable logical identity follows the vault through JSONL backup and
 -- restore. Filesystem location is deliberately not identity.
@@ -1062,6 +1067,8 @@ CREATE INDEX IF NOT EXISTS media_occurrences_source
     ON media_occurrences(source_id, visible, caller_principal, occurrence_id);
 CREATE INDEX IF NOT EXISTS media_operations_source_admission
     ON media_operations(principal, source_id, created_at);
+CREATE INDEX IF NOT EXISTS media_input_artifacts_version
+    ON media_input_artifacts(content_version_id);
 
 CREATE TRIGGER IF NOT EXISTS media_sources_immutable_update
 BEFORE UPDATE ON media_sources BEGIN
@@ -1174,6 +1181,7 @@ CREATE TABLE IF NOT EXISTS watch_sources (
     node_id    INTEGER NOT NULL UNIQUE REFERENCES nodes(id) ON DELETE CASCADE,
     blob_hash  TEXT NOT NULL,
     size       INTEGER NOT NULL CHECK (size >= 0),
+    pending_version_id TEXT,
     PRIMARY KEY (watch_name, source_ref)
 ) WITHOUT ROWID;
 
@@ -1540,6 +1548,8 @@ CREATE TABLE IF NOT EXISTS embedding_generation_inputs (
     PRIMARY KEY (generation_id, input_id),
     UNIQUE (generation_id, input_order)
 );
+
+CREATE INDEX IF NOT EXISTS embedding_generation_inputs_checksum ON embedding_generation_inputs(rendered_checksum, input_order, generation_id);
 
 CREATE TABLE IF NOT EXISTS embedding_explicit_requests (
     generation_id TEXT NOT NULL REFERENCES embedding_input_generations(generation_id) ON DELETE CASCADE,
@@ -2997,6 +3007,7 @@ CREATE TABLE IF NOT EXISTS document_people (
     PRIMARY KEY (content_version_id, person_id, role, actor_key, evidence_kind, evidence_id)
 );
 CREATE INDEX IF NOT EXISTS document_people_person ON document_people(person_id, content_version_id);
+CREATE INDEX IF NOT EXISTS document_people_node ON document_people(node_id);
 
 -- Invalidate before version or node deletion cascades remove assertions.
 CREATE TRIGGER IF NOT EXISTS content_versions_invalidate_person_bindings
@@ -3019,6 +3030,8 @@ CREATE INDEX IF NOT EXISTS person_document_assertions_person ON person_document_
 CREATE INDEX IF NOT EXISTS person_identities_person ON person_identities(person_id, kind);
 CREATE INDEX IF NOT EXISTS person_external_person ON person_external_identities(person_id);
 CREATE INDEX IF NOT EXISTS custodian_assignments_person ON custodian_assignments(person_id, scope_kind);
+CREATE INDEX IF NOT EXISTS custodian_assignments_node ON custodian_assignments(node_id);
+CREATE INDEX IF NOT EXISTS custodian_assignments_version ON custodian_assignments(content_version_id);
 
 -- Mailbox containers retain ordered ordinary blobs without changing pack v1.
 CREATE TABLE IF NOT EXISTS mailbox_containers (

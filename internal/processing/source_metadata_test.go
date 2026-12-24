@@ -1,6 +1,7 @@
 package processing
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bytes"
 	"context"
@@ -13,6 +14,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -726,7 +728,7 @@ func TestExtractSourceMetadataUsesSharedEmailInterpretation(t *testing.T) {
 			date := strings.TrimSpace("Tue, 2 Jan 2024 03:04:05 " + zone)
 			payload := []byte("From: =?UTF-8?Q?Ad=C3=A1?= <ada@example.test>\r\n" +
 				"Subject: =?UTF-8?Q?Synthetic_caf=C3=A9?=\r\nDate: " + date + "\r\n" +
-				"Received: from sender.example.test\r\n\tby receiver.example.test\r\n\r\nbody")
+				"Received: from sender.example.test\r\n\tby receiver.example.test\r\n\r\nLook for %PDF-")
 			digest := sha256.Sum256(payload)
 			decoded, err := emailmime.Decode(t.Context(), hex.EncodeToString(digest[:]),
 				int64(len(payload)), bytes.NewReader(payload), sourceMetadataTestSpool(t))
@@ -1796,4 +1798,410 @@ func TestCalendarMetadataFieldLimitPreservesLateTitle(t *testing.T) {
 	require.True(t, found)
 	require.Equal(t, []string{"mailto:organizer@example.test"}, creators)
 	require.Contains(t, sourceMetadataWarningCodes(metadata), "field_limit")
+}
+
+func TestSourceMetadataExifCaptureCompanionsInPhotos(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, fraction, offset, normalized, source, warning string }{
+		{"both", "25", "+02:00", "2024-06-02T00:30:00.25+02:00", "DateTimeOriginal", ""},
+		{"east", "", "+02:00", "2024-06-02T00:30:00+02:00", "DateTimeOriginal", ""},
+		{"frame one", "1", "", "2024-06-02T00:30:00.1", "DateTimeOriginal", ""},
+		{"frame two", "25", "", "2024-06-02T00:30:00.25", "DateTimeOriginal", ""},
+		{"bad offset range", "25", "+25:00", "2024-06-02T00:30:00.25", "DateTimeOriginal", "OffsetTimeOriginal"},
+		{"bad offset text", "25", "ab:cd", "2024-06-02T00:30:00.25", "DateTimeOriginal", "OffsetTimeOriginal"},
+		{"bad digits", "12a", "+02:00", "2024-06-02T00:30:00+02:00", "DateTimeOriginal", "SubSecTimeOriginal"},
+		{"blank offset", "", "   :  ", "2024-06-02T00:30:00", "DateTimeOriginal", ""},
+		{"unknown offset", "", "-00:00", "2024-06-02T00:30:00", "DateTimeOriginal", "OffsetTimeOriginal"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tiff := syntheticTIFF(42, nil, []syntheticTIFFEntry{tiffASCII(0x9003, "2024:06:02 00:30:00"), tiffASCII(0x9291, tc.fraction), tiffASCII(0x9011, tc.offset)})
+			inputs := [][]byte{tiff}
+			if tc.name == "both" {
+				inputs = append(inputs, jpegWithExif(tiff))
+			}
+			for _, data := range inputs {
+				metadata, err := ExtractSourceMetadata(t.Context(), sourceMetadataTestSpool(t), data)
+				require.NoError(t, err)
+				stamp, ok := sourceMetadataTimestamp(metadata, "created")
+				require.True(t, ok)
+				assert.Equal(t, tc.normalized, stamp.Normalized)
+				for _, field := range metadata.Fields {
+					if field.Key == "created" {
+						assert.Equal(t, tc.source, field.SourceField)
+					}
+				}
+				if tc.warning == "" {
+					assert.Empty(t, metadata.Warnings)
+				} else {
+					require.Len(t, metadata.Warnings, 1)
+					assert.Equal(t, "unparseable_metadata", metadata.Warnings[0].Code)
+					assert.Equal(t, tc.warning, metadata.Warnings[0].SourceField)
+				}
+			}
+		})
+	}
+}
+
+func TestSourceMetadataExifGPSDoesNotSetCaptureZone(t *testing.T) {
+	t.Parallel()
+	gps := syntheticBMFFBox("CMT4", syntheticTIFFRoot([]syntheticTIFFEntry{tiffASCII(0x001d, "2024:01:02"), tiffRationals(0x0007, [][2]uint32{{3, 1}, {4, 1}, {5, 1}})}))
+	for _, tc := range []struct {
+		name    string
+		exif    []syntheticTIFFEntry
+		capture bool
+	}{
+		{"capture and GPS", []syntheticTIFFEntry{tiffASCII(0x9003, "2024:01:02 03:04:05")}, true},
+		{"GPS only", nil, false},
+		{"digitization only", []syntheticTIFFEntry{tiffASCII(0x9004, "2024:01:02 03:04:05"), tiffASCII(0x9012, "+02:00")}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			directories := [][]byte{syntheticBMFFBox("CMT1", syntheticCR3CMT1()), gps}
+			if len(tc.exif) > 0 {
+				directories = append(directories, syntheticBMFFBox("CMT2", syntheticTIFFRoot(tc.exif)))
+			}
+			data := syntheticCR3WithDirectories(directories...)
+			metadata, err := ExtractSourceMetadata(t.Context(), sourceMetadataTestSpool(t), data)
+			require.NoError(t, err)
+			gpsStamp, ok := sourceMetadataTimestamp(metadata, "image.exif.gps_timestamp")
+			require.True(t, ok)
+			assert.Equal(t, "2024-01-02T03:04:05Z", gpsStamp.Normalized)
+			stamp, ok := sourceMetadataTimestamp(metadata, "created")
+			assert.Equal(t, tc.capture, ok)
+			if ok {
+				assert.Equal(t, document.SourceMetadataTimezoneOmitted, stamp.Timezone)
+				assert.Empty(t, stamp.Offset)
+			}
+			assert.Empty(t, metadata.Warnings)
+		})
+	}
+}
+
+func TestSourceMetadataExifOversizedDateKeepsOtherFields(t *testing.T) {
+	t.Parallel()
+	for _, offset := range []string{"", "+02:00"} {
+		data := syntheticTIFF(42, []syntheticTIFFEntry{tiffASCII(0x010f, "Camera")}, []syntheticTIFFEntry{tiffASCII(0x9003, "2024:06:02 00:30:00."+strings.Repeat("1", 70000)), tiffASCII(0x9011, offset)})
+		metadata, err := ExtractSourceMetadata(t.Context(), sourceMetadataTestSpool(t), data)
+		require.NoError(t, err)
+		_, ok := sourceMetadataTimestamp(metadata, "created")
+		assert.False(t, ok)
+		cameraMake, ok := sourceMetadataString(metadata, "image.exif.camera_make")
+		require.True(t, ok)
+		assert.Equal(t, "Camera", cameraMake)
+		require.Len(t, metadata.Warnings, 1)
+		assert.Equal(t, "value_too_large", metadata.Warnings[0].Code)
+		assert.Equal(t, "DateTimeOriginal", metadata.Warnings[0].SourceField)
+	}
+}
+
+func TestSourceMetadataExifOversizedDateKeepsGPS(t *testing.T) {
+	t.Parallel()
+	gps := syntheticTIFFRoot([]syntheticTIFFEntry{tiffASCII(0x001d, "2024:01:02"), tiffRationals(0x0007, [][2]uint32{{3, 1}, {4, 1}, {5, 1}})})
+	exif := syntheticTIFFRoot([]syntheticTIFFEntry{tiffASCII(0x9003, "2024:06:02 00:30:00."+strings.Repeat("1", 70000)), tiffASCII(0x9011, "+02:00")})
+	data := syntheticCR3WithDirectories(syntheticBMFFBox("CMT1", syntheticCR3CMT1()), syntheticBMFFBox("CMT2", exif), syntheticBMFFBox("CMT4", gps))
+	metadata, err := ExtractSourceMetadata(t.Context(), sourceMetadataTestSpool(t), data)
+	require.NoError(t, err)
+	_, ok := sourceMetadataTimestamp(metadata, "created")
+	assert.False(t, ok)
+	stamp, ok := sourceMetadataTimestamp(metadata, "image.exif.gps_timestamp")
+	require.True(t, ok)
+	assert.Equal(t, "2024-01-02T03:04:05Z", stamp.Normalized)
+	require.Len(t, metadata.Warnings, 1)
+	assert.Equal(t, "value_too_large", metadata.Warnings[0].Code)
+}
+
+func TestSourceMetadataExifLongCompanions(t *testing.T) {
+	t.Parallel()
+	for _, n := range []int{10, 70000, (1 << 20) + 1} {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			fraction := strings.Repeat("1", n)
+			data := syntheticTIFF(42, nil, []syntheticTIFFEntry{tiffASCII(0x9003, "2024:06:02 00:30:00"), tiffASCII(0x9291, fraction)})
+			metadata, err := ExtractSourceMetadata(t.Context(), sourceMetadataTestSpool(t), data)
+			require.NoError(t, err)
+			stamp, ok := sourceMetadataTimestamp(metadata, "created")
+			require.True(t, ok)
+			require.Equal(t, "2024:06:02 00:30:00", stamp.Raw)
+			if n <= 1<<20 {
+				require.Equal(t, "2024-06-02T00:30:00.111111111", stamp.Normalized)
+			} else {
+				require.Equal(t, "2024-06-02T00:30:00", stamp.Normalized)
+			}
+			value, ok := sourceMetadataString(metadata, "image.exif.subsec_time_original")
+			if n == 10 {
+				require.True(t, ok)
+				require.Equal(t, fraction, value)
+			} else {
+				require.False(t, ok)
+			}
+			if n == 70000 {
+				require.Contains(t, sourceMetadataWarningCodes(metadata), "value_too_large")
+			} else if n > 1<<20 {
+				require.Contains(t, sourceMetadataWarningCodes(metadata), "unparseable_metadata")
+			} else {
+				require.Empty(t, metadata.Warnings)
+			}
+		})
+	}
+}
+
+func TestSourceMetadataExifDuplicateJPEGSegments(t *testing.T) {
+	t.Parallel()
+	segment := func(date string) []byte {
+		tiff := syntheticTIFF(42, nil, []syntheticTIFFEntry{tiffASCII(0x9003, date)})
+		payload := append([]byte("Exif\x00\x00"), tiff...)
+		header := []byte{0xff, 0xe1, 0, 0}
+		binary.BigEndian.PutUint16(header[2:], uint16(len(payload)+2))
+		return append(header, payload...)
+	}
+	base := mediatest.JPEG(40, 30, color.Black)
+	data := append([]byte{}, base[:2]...)
+	data = append(data, segment("2024:06:02 00:30:00")...)
+	data = append(data, segment("2025:06:02 00:30:00")...)
+	data = append(data, base[2:]...)
+	metadata, err := ExtractSourceMetadata(t.Context(), sourceMetadataTestSpool(t), data)
+	require.NoError(t, err)
+	stamp, ok := sourceMetadataTimestamp(metadata, "created")
+	require.True(t, ok)
+	require.Equal(t, "2024-06-02T00:30:00", stamp.Normalized)
+}
+
+func TestSourceMetadataExifCompanionWithExistingZoneOrFraction(t *testing.T) {
+	t.Parallel()
+	for _, date := range []string{"2024-06-02T00:30:00.123", "2024-06-02T00:30:00.123+02:00"} {
+		t.Run(date, func(t *testing.T) {
+			tiff := syntheticTIFF(42, []syntheticTIFFEntry{tiffASCII(0x010f, "Camera")}, []syntheticTIFFEntry{tiffASCII(0x9003, date), tiffASCII(0x9291, "25")})
+			metadata, err := ExtractSourceMetadata(t.Context(), sourceMetadataTestSpool(t), tiff)
+			require.NoError(t, err)
+			stamp, ok := sourceMetadataTimestamp(metadata, "created")
+			require.True(t, ok)
+			require.Equal(t, date, stamp.Normalized)
+			cameraMake, ok := sourceMetadataString(metadata, "image.exif.camera_make")
+			require.True(t, ok)
+			require.Equal(t, "Camera", cameraMake)
+			_, ok = sourceMetadataString(metadata, "image.exif.subsec_time_original")
+			require.False(t, ok)
+			require.Len(t, metadata.Warnings, 1)
+			require.Equal(t, "unparseable_metadata", metadata.Warnings[0].Code)
+			require.Equal(t, "SubSecTimeOriginal", metadata.Warnings[0].SourceField)
+		})
+	}
+}
+
+func TestSourceMetadataExifRejectsNonASCIICompanions(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, value, normalized string
+		tag                     uint16
+	}{
+		{"OffsetTimeOriginal", "+02:00", "2024-06-02T00:30:00", 0x9011},
+		{"SubSecTimeOriginal", "25", "2024-06-02T00:30:00", 0x9291},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entry := tiffASCII(tc.tag, tc.value)
+			entry.kind = 1
+			data := syntheticTIFF(42, nil, []syntheticTIFFEntry{tiffASCII(0x9003, "2024:06:02 00:30:00"), entry})
+			metadata, err := ExtractSourceMetadata(t.Context(), sourceMetadataTestSpool(t), data)
+			require.NoError(t, err)
+			stamp, ok := sourceMetadataTimestamp(metadata, "created")
+			require.True(t, ok)
+			require.Equal(t, tc.normalized, stamp.Normalized)
+			require.Len(t, metadata.Warnings, 1)
+			require.Equal(t, "unparseable_metadata", metadata.Warnings[0].Code)
+			require.Equal(t, tc.name, metadata.Warnings[0].SourceField)
+		})
+	}
+}
+
+func TestSourceMetadataExifPreservesNonASCIIDate(t *testing.T) {
+	t.Parallel()
+	entry := tiffASCII(0x9003, "2024:06:02 00:30:00")
+	entry.kind = 1
+	data := syntheticTIFF(42, nil, []syntheticTIFFEntry{entry})
+	metadata, err := ExtractSourceMetadata(t.Context(), sourceMetadataTestSpool(t), data)
+	require.NoError(t, err)
+	stamp, ok := sourceMetadataTimestamp(metadata, "created")
+	require.True(t, ok)
+	require.Equal(t, "2024-06-02T00:30:00", stamp.Normalized)
+	require.Empty(t, metadata.Warnings)
+}
+
+func TestExifCR3PartialDirectoryKeepsCapture(t *testing.T) {
+	t.Parallel()
+	exif := syntheticTIFFRoot([]syntheticTIFFEntry{tiffASCII(0x9003, "2024:01:02 03:04:05"), tiffASCII(0x9003, "2025:01:02 03:04:05")})
+	data := syntheticCR3WithDirectories(syntheticBMFFBox("CMT1", syntheticCR3CMT1()), syntheticBMFFBox("CMT2", exif))
+	metadata, err := ExtractSourceMetadata(t.Context(), sourceMetadataTestSpool(t), data)
+	require.NoError(t, err)
+	stamp, ok := sourceMetadataTimestamp(metadata, "created")
+	require.True(t, ok)
+	require.Equal(t, "2024-01-02T03:04:05", stamp.Normalized)
+}
+
+func TestExifFractionOnZonedDate(t *testing.T) {
+	t.Parallel()
+	data := syntheticTIFF(42, nil, []syntheticTIFFEntry{tiffASCII(0x9003, "2024-06-02T00:30:00Z"), tiffASCII(0x9291, "25")})
+	metadata, err := ExtractSourceMetadata(t.Context(), sourceMetadataTestSpool(t), data)
+	require.NoError(t, err)
+	stamp, ok := sourceMetadataTimestamp(metadata, "created")
+	require.True(t, ok)
+	require.Equal(t, "2024-06-02T00:30:00.25Z", stamp.Normalized)
+	require.Empty(t, metadata.Warnings)
+}
+
+func TestExifCR3CaptureCompanions(t *testing.T) {
+	t.Parallel()
+	exif := syntheticTIFFRoot([]syntheticTIFFEntry{tiffASCII(0x9003, "2024:01:02 03:04:05"), tiffASCII(0x9291, "7"), tiffASCII(0x9011, "-05:00")})
+	data := syntheticCR3WithDirectories(syntheticBMFFBox("CMT1", syntheticCR3CMT1()), syntheticBMFFBox("CMT2", exif))
+	metadata, err := ExtractSourceMetadata(t.Context(), sourceMetadataTestSpool(t), data)
+	require.NoError(t, err)
+	stamp, ok := sourceMetadataTimestamp(metadata, "created")
+	require.True(t, ok)
+	require.Equal(t, "2024-01-02T03:04:05.7-05:00", stamp.Normalized)
+	require.Empty(t, metadata.Warnings)
+}
+
+func TestExtractSourceMetadataPDFLeadingBytes(t *testing.T) {
+	t.Parallel()
+	for _, prefix := range []string{"\n", "\xef\xbb\xbf"} {
+		data := append([]byte(prefix), syntheticMetadataPDF(2)...)
+		metadata, err := ExtractSourceMetadata(t.Context(), sourceMetadataTestSpool(t), data)
+		require.NoError(t, err)
+		pages, found := sourceMetadataInteger(metadata, "page_count")
+		require.True(t, found, "%v", metadata.Warnings)
+		require.Equal(t, int64(2), pages)
+	}
+}
+
+func TestExtractSourceMetadataTarContainingPDF(t *testing.T) {
+	t.Parallel()
+	var archive bytes.Buffer
+	writer := tar.NewWriter(&archive)
+	pdf := syntheticMetadataPDF(2)
+	require.NoError(t, writer.WriteHeader(&tar.Header{Name: "report.pdf", Size: int64(len(pdf))}))
+	_, err := writer.Write(pdf)
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+
+	metadata, err := ExtractSourceMetadata(t.Context(), sourceMetadataTestSpool(t), archive.Bytes())
+	require.NoError(t, err)
+	require.Empty(t, metadata.Fields)
+}
+
+func TestExtractSourceMetadataPDFMention(t *testing.T) {
+	t.Parallel()
+	for _, text := range []string{"Look for %PDF-", "# Header\nLook for %PDF-", "format,marker\npdf,%PDF-"} {
+		metadata, err := ExtractSourceMetadata(t.Context(), sourceMetadataTestSpool(t), []byte(text))
+		require.NoError(t, err)
+		assert.Contains(t, sourceMetadataWarningCodes(metadata), "unsupported_format")
+	}
+}
+
+func TestPDFZeroOffsetTimestamp(t *testing.T) {
+	t.Parallel()
+	for _, raw := range []string{"D:20261224020756Z00'00'", "D:20261224020756+00'00'"} {
+		metadata, err := ExtractSourceMetadata(t.Context(), sourceMetadataTestSpool(t), syntheticMetadataPDFWithInfo(2,
+			"<< /CreationDate ("+raw+") >>"))
+		require.NoError(t, err)
+		stamp, ok := sourceMetadataTimestamp(metadata, "created")
+		require.True(t, ok)
+		instant, err := time.Parse(time.RFC3339, stamp.Normalized)
+		require.NoError(t, err)
+		assert.Equal(t, "2026-12-24T02:07:56Z", instant.UTC().Format(time.RFC3339))
+		assert.Equal(t, raw, stamp.Raw)
+	}
+}
+
+func TestExtractID3RecordingDate(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, date, clock, tdrc, want, raw, warning string
+	}{
+		{"date", "1503", "", "", "2024-03-15", "2024 1503", ""},
+		{"minute", "2902", "1420", "", "2024-02-29T14:20", "2024 2902 1420", ""},
+		{"year", "", "", "", "2024", "2024", ""},
+		{"bad day", "3102", "1420", "", "2024", "2024", "TDAT"},
+		{"bad time", "1503", "2560", "", "2024-03-15", "2024 1503", "TIME"},
+		{"preferred date", "1503", "", "2023-12-31", "2023-12-31", "2023-12-31", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var frames []syntheticID3Frame
+			for _, frame := range []struct{ id, text string }{{"TIME", tc.clock}, {"TDAT", tc.date}, {"TYER", "2024"}, {"TDRC", tc.tdrc}} {
+				if frame.text != "" {
+					frames = append(frames, syntheticID3Frame{id: frame.id, text: []byte(frame.text)})
+				}
+			}
+			tag := append(syntheticID3Tag(3, frames...), make([]byte, 10)...)
+			putSynchsafe(tag[6:10], len(tag)-10)
+			metadata, err := ExtractSourceMetadata(t.Context(), sourceMetadataTestSpool(t), tag)
+			require.NoError(t, err)
+			stamp, found := sourceMetadataTimestamp(metadata, "created")
+			require.True(t, found)
+			assert.Equal(t, tc.want, stamp.Normalized)
+			assert.Equal(t, tc.raw, stamp.Raw)
+			assert.Equal(t, document.SourceMetadataTimezoneOmitted, stamp.Timezone)
+			if tc.warning != "" {
+				require.Len(t, metadata.Warnings, 1)
+				assert.Equal(t, tc.warning, metadata.Warnings[0].SourceField)
+				assert.Equal(t, "unparseable_timestamp", metadata.Warnings[0].Code)
+			} else {
+				assert.Empty(t, metadata.Warnings)
+			}
+			if tc.name == "year" {
+				events, _, _, _, err := metadataAdapter(documentEventInput("audio/mpeg", metadata.Fields))
+				require.NoError(t, err)
+				require.Len(t, events, 1)
+				assert.Equal(t, tc.want, events[0].DateValue)
+			}
+		})
+	}
+}
+
+func TestCalendarDatesOmitted(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name             string
+		count, malformed int
+	}{
+		{"fits", 2, 0},
+		{"overflow", 400, 0},
+		{"full warnings", 400, document.MaxSourceMetadataWarnings},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var payload strings.Builder
+			payload.WriteString("BEGIN:VCALENDAR\r\n")
+			for range tc.malformed {
+				payload.WriteString("BEGIN:VEVENT\r\nDTSTART:bad\r\nEND:VEVENT\r\n")
+			}
+			for range tc.count {
+				payload.WriteString("BEGIN:VEVENT\r\nDTSTART:20260309T100000Z\r\nDTEND:20260309T110000Z\r\nEND:VEVENT\r\n")
+			}
+			payload.WriteString("END:VCALENDAR\r\n")
+			metadata, err := ExtractSourceMetadata(t.Context(), sourceMetadataTestSpool(t), []byte(payload.String()))
+			require.NoError(t, err)
+			input := documentEventInput("text/calendar", metadata.Fields)
+			input.Metadata = metadata
+			record, _, err := DeriveDocumentEvents(input)
+			require.NoError(t, err)
+			if tc.count == 400 {
+				require.Len(t, record.Diagnostics, 1)
+				assert.Equal(t, "calendar_dates_omitted", record.Diagnostics[0].Code)
+			} else {
+				assert.Empty(t, record.Diagnostics)
+			}
+		})
+	}
+}
+
+func TestCalendarLegacyFieldLimit(t *testing.T) {
+	t.Parallel()
+	event := "BEGIN:VEVENT\r\nDTSTART:20260309T100000Z\r\nEND:VEVENT\r\n"
+	payload := "BEGIN:VCALENDAR\r\n" + strings.Repeat(event, document.MaxSourceMetadataFields+1) + "END:VCALENDAR\r\n"
+	metadata, err := ExtractSourceMetadata(t.Context(), sourceMetadataTestSpool(t), []byte(payload))
+	require.NoError(t, err)
+	require.Equal(t, []string{"field_limit", "calendar_dates_omitted"}, sourceMetadataWarningCodes(metadata))
+	// Older extractions recorded only the field limit.
+	metadata.Warnings = metadata.Warnings[:1]
+	input := documentEventInput("text/calendar", metadata.Fields)
+	input.Metadata = metadata
+	record, _, err := DeriveDocumentEvents(input)
+	require.NoError(t, err)
+	assert.Empty(t, record.Diagnostics)
 }

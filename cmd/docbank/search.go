@@ -124,7 +124,7 @@ var searchCmd = &cobra.Command{
 			if searchVersion != "" && !daemonconn.IsCanonicalUUIDv4(searchVersion) {
 				return usageError(errors.New("--version must be a canonical UUIDv4"))
 			}
-			c, err := daemonconn.Ensure(cmd.Context())
+			c, err := ensureReadyVault(cmd.Context(), cmd)
 			if err != nil {
 				return err
 			}
@@ -156,7 +156,7 @@ var searchCmd = &cobra.Command{
 			if err := validateDocumentSearchOptions(strings.Join(args, " "), options); err != nil {
 				return err
 			}
-			c, err := daemonconn.Ensure(cmd.Context())
+			c, err := ensureReadyVault(cmd.Context(), cmd)
 			if err != nil {
 				return err
 			}
@@ -187,7 +187,7 @@ var searchCmd = &cobra.Command{
 				return err
 			}
 		}
-		c, err := daemonconn.Ensure(cmd.Context())
+		c, err := ensureReadyVault(cmd.Context(), cmd)
 		if err != nil {
 			return err
 		}

@@ -124,6 +124,18 @@ linters:
         description: Kit sleeptest, deadlinetest, and benchtest analyzers for test timing, memory probes, scale drills, and large-N loops.
         original-url: go.kenn.io/kit/lint
         settings:
+          enable: [packagesize]
+          # Packages above the limit of 30,000 lines. Lower a ceiling when a package shrinks; do not raise it.
+          # Fork: cmd/docbank, internal/processing and internal/store carry fork code above
+          # upstream's ceilings; these fork ceilings sit just above their size at the merge (FORK.md).
+          packagesize:
+            ceilings:
+              - go.kenn.io/docbank/cmd/docbank=64000
+              - go.kenn.io/docbank/internal/api=47000
+              - go.kenn.io/docbank/internal/api_test=37000
+              - go.kenn.io/docbank/internal/mcp=32000
+              - go.kenn.io/docbank/internal/processing=84000
+              - go.kenn.io/docbank/internal/store=237500
           disable: [errtext, nohttpmux, rowserrcheck, sqlcheck, sqlclosecheck, testifyhelper]
           benchtest:
             enabled: true

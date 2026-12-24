@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-14
+last_edited: 2026-12-23
 title: Document understanding in Go
 description: Choose Go packages for document extraction, canonical evidence, renditions, and embeddings without opening a Docbank vault.
 ---
@@ -49,7 +49,7 @@ renditions; for the optional pinned local page runtime, see
 
 | Provider package | Where it runs | Contract and scope |
 |------------------|---------------|--------------------|
-| `document/pdftext` | In process | PDF text-layer pages and exact `no_text_layer` omissions, with optional local per-page OCR |
+| `document/pdftext` | In process | PDF text-layer pages and exact `no_text_layer` omissions |
 | `document/epub` | In process | EPUB XHTML spine text and virtual usage |
 | `document/mhtml` | In process | RFC 2557 web archives and `.doc` files that hold one; HTML text only, one section unit for each HTML part |
 | [`document/plaintext`](https://github.com/kenn-io/docbank/tree/main/document/plaintext) | In process | UTF-8 text, including declared source, structured-text, CSV, and mail formats; one generic unit with degraded provenance |
@@ -129,65 +129,6 @@ body is empty. Older binaries refuse omission-only evidence or its empty
 Markdown body. Use a version that supports local PDF text to read these
 results.
 
-### Read scanned pages with local OCR
-
-Set `Profile.OCR` to fall back to local OCR for the pages that have no text.
-Embedded text always wins: Docbank reads every page's text layer first and
-renders only the pages that lack readable text.
-
-```go
-runtime, err := pagerender.New(ctx, pageRuntimeProfile) // pinned Poppler runtime
-processor := glmocrClient                               // loopback GLM-OCR client
-provider, err := pdftext.New(pdftext.Profile{
-    MaxDocumentBytes: 16 << 20, MaxPages: 1000,
-    OCR: &pdftext.OCRProfile{Renderer: runtime, Processor: processor},
-})
-```
-
-`Renderer` is any `pdftext.PageRenderer`; `*pagerender.Runtime` implements it
-with `RenderPages`, which renders chosen one-based page numbers at 300 DPI. The
-processor must implement `ocr.LocalProcessor`. `LocalOnly` says that every
-request stays on the local host, and `PolicyFingerprint` covers the settings
-that change its output. Build the GLM-OCR client with
-`glmocr.NewClient(policy, glmocr.ClientConfig{MaxRetries: glmocr.SingleAttempt})`
-so each call is one request and the page budget below is exact; docbank does
-not check a processor's own retries.
-`glmocr.NewPolicy` rejects any endpoint that is not an explicit loopback HTTP
-URL, and the client reports `LocalOnly` only when it built its own loopback-only
-transport; a client given its own `HTTPClient` is refused. `pdftext.New` rejects
-a processor that is not local-only. The renderer, the
-processor identity and policy, DPI, page timeout, retry delay, and attempt count
-become part of the provider's policy fingerprint, so changing any of them
-creates a new rendition identity.
-
-Each missing page gets one attempt plus at most one retry. Docbank retries a
-transient or capacity failure and an attempt that exceeds `PageTimeout`
-(default two minutes). It does not retry a permanent rejection. A page that
-still fails does not fail the rendition. It becomes a unit with the text
-`[OCR failed for page N]`, the page locator `N`, and a `text` omission with the
-reason `ocr_failed`. Evidence for such a document is `partial`. If the page
-cannot be rendered, it fails the same way and never reaches the OCR service.
-Cancellation and authorization expiry still end the whole call.
-
-The receipt warns about machine text and any failure:
-
-| Situation | `Receipt.Warnings` |
-| --- | --- |
-| At least one page used OCR | `machine_ocr` |
-| At least one page is a placeholder | `partial_ocr_failure`, `degraded_provenance` |
-
-OCR text is machine-read and can be wrong. Treat `machine_ocr` pages as lower
-confidence than native text. When the authorization allows a structured
-artifact, the receipt also retains a `pdftext-evidence/v1` artifact that lists
-each page as `native_text`, `ocr`, or `ocr_failed_placeholder`, plus
-`failed_ocr_pages`. `Usage.Requests` counts the OCR requests and
-`Usage.Retries` counts retries. Docbank drops this optional artifact when it
-would push the encoded result past `MaxTotalResultBytes`; the page text is kept.
-Without `Profile.OCR`, behavior is unchanged.
-
-The daemon's `docbank-pdftext-rendition/v1` adapter does not configure OCR yet.
-Use the Go package to enable it.
-
 Text-only admission accepts DCT, JBIG2, and JPX image streams without decoding
 pixels and permits external references, though extraction opens no external
 resource. Other adapters use default inspection, which bounds JPEG, JBIG2, and
@@ -199,12 +140,12 @@ ordinary decoded streams, page counts, text, and result bytes remain bounded.
 You can set page limits from 1 through 100,000. Parser, limit, and cancellation
 errors fail the build, while omissions describe absent or unreadable text.
 Daemon processing authorizations expire after ten minutes, so a PDF can exceed
-its processing time budget within the configured page limit. For each page, the
-provider opens a seekable view of the verified source in a fresh runtime with a
-512 MiB WASM memory cap, a 60-second execution deadline, and the existing
-process RSS watchdog. Waiting for the shared engine uses the job context and
-authorization expiry, and each completed page releases the engine so a waiting
-redaction job can acquire it.
+its processing time budget within the configured page limit. Consecutive pages
+reuse one engine and open document, with a 512 MiB WASM memory cap, a 60-second
+execution deadline per page, and the existing process RSS watchdog. Waiting for
+the shared engine uses the job context and authorization expiry. The provider
+releases the engine after about a second, or after the page in progress if that
+takes longer, so a waiting redaction job can acquire it.
 
 ## Extract EPUB locally
 
@@ -219,9 +160,10 @@ binds both limits to its policy identity.
 
 To use the provider with an embedded vault, pass it through
 `ProcessingProfileConfig.RenditionProvider` along with its processing profile.
-In the daemon, select it with the `docbank-epub-rendition/v1` adapter and set
-`max_document_bytes` and `max_units` to match the limits you used to construct
-the descriptor. Use the public planning and consent flow before processing.
+In the daemon, select it with the `docbank-epub-rendition/v1` adapter; to set
+the limits and find the descriptor fingerprint, see
+[configuration](usage/configuration.md#local-epub-rendition). Use the public
+planning and consent flow before processing.
 Filename disclosure follows the profile's `disclose_filename` setting, and
 extraction works with the filename disclosed or withheld.
 
@@ -321,9 +263,10 @@ and [renditions](https://github.com/kenn-io/docbank/blob/main/document/rendition
 
 If you only need text normalization for ordered source units such as pages, use
 `document.NormalizeDocument`. It turns those units into consistent text and
-returns heading paths, chunks, checksums, and source spans that locate each
-result in the original input. The same input and policy always produce the same
-result.
+returns heading paths, chunks, checksums, and spans. Each chunk's span names a
+unit (`UnitIndex`) and a character range in that unit's normalized `Text`, not
+in your input. `CharStart` and `CharEnd` count Unicode characters, and `CharEnd`
+is exclusive. The same input and policy always produce the same result.
 
 ```go
 policy, err := document.NewNormalizePolicy(2_000_000)
@@ -450,10 +393,12 @@ keeps the supplied form free of invented values.
 
 ### Supplied caption timing limits
 
-If any cue ends after the recording's measured duration, even by one
-millisecond, the `supplied-captions` profile rejects the entire caption file.
-It preserves the supplied times without rounding, clipping, or adding a
-tolerance. Check that the captions match that recording before you import them.
+When a cue starts before the recording ends but finishes after it, the
+`supplied-captions` profile ends that cue at the recording's measured duration
+in the transcript. All other cue times stay as supplied, and the imported
+caption file is unchanged. If any cue starts at or after the end of the
+recording, the profile rejects the entire caption file. Check that the captions
+match that recording before you import them.
 
 ## Run Mistral OCR safely
 

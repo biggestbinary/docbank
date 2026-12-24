@@ -144,7 +144,7 @@ func (upload *coverageAuthorizedUpload) Close() error {
 
 func syntheticMarkdownCoverageDescriptor(t *testing.T) document.RenditionDescriptor {
 	t.Helper()
-	descriptor, err := document.NewRenditionDescriptor(document.RenditionDescriptor{
+	descriptor := mustRenditionDescriptor(t, document.RenditionDescriptor{
 		ID: "synthetic-markdown", ContractVersion: document.RenditionProviderContractVersion,
 		PolicyFingerprint: strings.Repeat("b", 64),
 		TrustBoundary:     document.RenditionTrustOperatorNetwork,
@@ -158,7 +158,6 @@ func syntheticMarkdownCoverageDescriptor(t *testing.T) document.RenditionDescrip
 			document.EvidenceArtifactMarkdown, document.EvidenceArtifactStructured,
 		},
 	})
-	require.NoError(t, err)
 	return descriptor
 }
 

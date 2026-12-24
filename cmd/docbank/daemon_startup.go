@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,6 +23,7 @@ import (
 	"go.kenn.io/kit/embedlocal"
 	"go.kenn.io/kit/telemetry/posthog"
 
+	"go.kenn.io/docbank/document/vision"
 	"go.kenn.io/docbank/internal/api"
 	"go.kenn.io/docbank/internal/blob"
 	"go.kenn.io/docbank/internal/config"
@@ -76,7 +78,7 @@ func (s *daemonStartupStatus) Fail(code string, err error) {
 	defer s.mu.Unlock()
 	s.failed = true
 	s.code = code
-	s.detail = err.Error()
+	s.detail = "the vault upgrade did not finish; check the daemon logs for the cause: " + err.Error()
 }
 
 func (s *daemonStartupStatus) State() (bool, string, string) {
@@ -225,6 +227,9 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 		return nil, err
 	}
 	addCleanup(func(context.Context) { _ = s.Close() })
+	if err := s.ExpireInterruptedRenditionLeases(sigCtx, time.Now()); err != nil {
+		return nil, fmt.Errorf("recovering interrupted rendition jobs: %w", err)
+	}
 
 	catalogStores, err := s.BlobStores(sigCtx)
 	if err != nil {
@@ -297,6 +302,41 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 	embeddingRuntimes, err := configureEmbeddingRuntimeBundle(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("configuring embedding runtimes: %w", err)
+	}
+	// A managing app supplies a reader only when no reader is configured.
+	var ownReaders []string
+	for name, profile := range cfg.RenditionProfiles {
+		if profile.DescriptorID == vision.ProviderID {
+			ownReaders = append(ownReaders, name)
+		}
+	}
+	slices.Sort(ownReaders)
+	managedReader := ""
+	if reader := cfg.ImageReader; reader != nil && len(ownReaders) == 0 {
+		withReader, readerErr := cfg.WithImageReader(*reader)
+		if readerErr == nil && reader.CredentialEnv != "" && !config.ValidSecret(os.Getenv(reader.CredentialEnv)) {
+			readerErr = fmt.Errorf("environment variable %s must contain 1-4096 bytes without whitespace or control bytes", reader.CredentialEnv)
+		}
+		if readerErr != nil {
+			logger.Warn("image reader from the managing app is not used", "error", readerErr)
+		} else {
+			cfg, managedReader = withReader, config.ImageReaderProfile
+		}
+	}
+	photoReader := managedReader
+	pdfReaderName := ""
+	readers := ownReaders
+	if managedReader != "" {
+		readers = []string{managedReader}
+	}
+	for _, reader := range readers {
+		withPDF, readerErr := cfg.WithPDFReader(reader)
+		if readerErr != nil {
+			logger.Warn("scanned PDF reader is not used", "reader", reader, "error", readerErr)
+		} else {
+			cfg, photoReader, pdfReaderName = withPDF, reader, reader+"-pdf-pages"
+			break
+		}
 	}
 	officeRuntime, err := newOfficeRuntime(cfg)
 	if err != nil {
@@ -455,6 +495,7 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 	watchProfiles := watchProfileNames(cfg.Watches)
 	processingService, err := processing.NewService(sigCtx, processing.ServiceConfig{
 		Catalog: s, Blobs: blobs, Gate: operationGate, Profiles: processingProfiles,
+		Clock:             processingServiceClock,
 		WatchProfiles:     watchProfiles,
 		RenditionRuntimes: runtimeRegistry,
 		Principal:         "daemon:operator", Scope: "document-processing", SpoolDirectory: layout.BlobTmpDir(),
@@ -601,6 +642,24 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 			return nil
 		},
 	}
+	imageReaderSource := api.ImageReaderSource{}
+	var imageReader *processing.ImageReaderSetup
+	var pdfReader *processing.ImageReaderSetup
+	var scannedPDF *processing.PDFTextRunner
+	if pdfReaderName != "" {
+		pdfReader = &processing.ImageReaderSetup{Service: processingService, Profile: pdfReaderName}
+		scannedPDF = &processing.PDFTextRunner{Service: processingService, Profile: pdfReaderName}
+		profile := cfg.RenditionProfiles[photoReader]
+		endpoint, _ := url.Parse(profile.Runtime.Endpoint)
+		if endpoint != nil {
+			imageReaderSource.Provider = endpoint.Hostname()
+		}
+		imageReaderSource.Model = profile.Model
+	}
+	if managedReader != "" {
+		imageReader = &processing.ImageReaderSetup{Service: processingService, Profile: managedReader}
+		imageReaderSource.Manager, imageReaderSource.Provider, imageReaderSource.Model = cfg.ImageReader.Manager, cfg.ImageReader.Provider, cfg.ImageReader.Model
+	}
 	facesEnabled, err := faces.IsEnabled(sigCtx)
 	if err != nil {
 		return nil, fmt.Errorf("checking face suggestions consent: %w", err)
@@ -623,6 +682,7 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 		if err != nil {
 			return nil, fmt.Errorf("configuring watch %q: %w", watchConfig.Name, err)
 		}
+		watcher.QueueImport = watchImportQueue(watchConfig, processingService.RenditionConsentState, logger)
 		watcher.AfterImport = watchImportAdmission(watchConfig, processingService.AdmitImportedRendition)
 		configuredWatches = append(configuredWatches, configuredWatch{name: watchConfig.Name, watcher: watcher})
 	}
@@ -676,7 +736,8 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 		BackupScheduleWake: backupScheduleWake,
 		Jobs:               jobSupervisor, Gate: operationGate, WebURL: p.webURL, BlobRegistry: blobRegistry,
 		WebLoginEnabled: p.webLoginEnabled, APIAddress: p.apiAddr,
-		Processing: processingService, LocalText: localText, PDFText: pdfText, Faces: faces,
+		Processing: processingService, LocalText: localText, PDFText: pdfText, ScannedPDF: scannedPDF, Faces: faces,
+		ImageReader: imageReader, PDFReader: pdfReader, ImageReaderSource: imageReaderSource,
 		LocalTextStatus: func(ctx context.Context) (api.LocalTextStatus, error) {
 			status, err := localTextStatus(ctx, processingProfiles, processingService, localText, layout.Root, startupChoice, restartPending.Load(), configured, inherited, inheritedPhase(phase.Load()))
 			status.PhotoSetup = photoModels.status()
@@ -709,6 +770,11 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 			pending, err := pdfText.Pending(ctx)
 			if pending || err != nil {
 				return pending, err
+			}
+			if scannedPDF != nil {
+				if pending, err := scannedPDF.Pending(ctx); pending || err != nil {
+					return pending, err
+				}
 			}
 			return s.EmbeddingProviderRetryPending(ctx, embeddingRuntimeRegistry.Fingerprints())
 		},
@@ -746,6 +812,11 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 	}
 	if err := jobSupervisor.StartWorker("text:pdf", func(ctx context.Context) error { return pdfText.Backfill(ctx, logger) }); err != nil {
 		return nil, err
+	}
+	if scannedPDF != nil {
+		if err := jobSupervisor.StartWorker("text:scanned-pdf", func(ctx context.Context) error { return scannedPDF.Backfill(ctx, logger) }); err != nil {
+			return nil, err
+		}
 	}
 	if err := startEmailPDFRuntime(
 		emailPDF, cfg, jobSupervisor, s, blobs, layout.BlobTmpDir(), layout.EmailPDFSpoolDir(),
@@ -927,7 +998,7 @@ func startRenditionWorker(
 	worker, err := processing.NewRenditionWorker(processing.RenditionWorkerConfig{
 		Catalog: s, Blobs: blobs, Runtime: runtimes, Gate: gate,
 		Owner: fmt.Sprintf("daemon-rendition-worker-%d", index), LeaseDuration: 5 * time.Minute,
-		IdleDelay: time.Second, Logger: logger, Clock: renditionWorkerClock,
+		Wake: s.RenditionQueued(), IdleDelay: time.Second, Logger: logger, Clock: renditionWorkerClock,
 	})
 	if err != nil {
 		return fmt.Errorf("configuring rendition worker: %w", err)
