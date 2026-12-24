@@ -293,8 +293,7 @@ func (s *Store) searchExplainedLexicalCandidates(ctx context.Context, query stri
 				JOIN nodes n ON n.id=cv.node_id` + headJoin(opts, "n.current_version_id=cv.version_id") + `
 				WHERE rendition_lexical_fts MATCH ? AND gb.generation_id=?
 				 AND n.trashed_at IS NULL ` + renditionFilterSQL + legacyShadowSQL(opts, false) + `
-				ORDER BY rendition_lexical_fts.rank,n.name,n.id,
-				 rendition_lexical_fts.build_id,rendition_lexical_fts.segment_id`
+				ORDER BY rendition_lexical_fts.rank`
 			args = slices.Concat(selectedArgs, []any{fq, generationID})
 		}
 		args = append(args, filterArgs...)
@@ -316,23 +315,21 @@ func (s *Store) searchExplainedLexicalCandidates(ctx context.Context, query stri
 			anchor  string
 		}
 		seenContent := make(map[candidateKey]struct{}, remaining+1)
-		for rows.Next() {
-			var candidate ExplainedLexicalCandidate
-			var indexRowID int64
-			var extra []any
-			if s.postgresSchema != "" {
-				extra = []any{&indexRowID}
-			}
-			node, err := scanExplainedLexicalRow(rows, &candidate, extra...)
-			if err != nil {
-				return err
-			}
+		type scanned struct {
+			candidate ExplainedLexicalCandidate
+			node      Node
+			indexRow  int64
+		}
+		// accept applies the document filters to one row and reports whether
+		// the page, plus the extra row that detects truncation, is full.
+		accept := func(row scanned) bool {
+			candidate, node := row.candidate, row.node
 			candidate.Node, candidate.Match = node, SearchMatchContent
 			if _, duplicate := nameSeen[node.ID]; duplicate && !contentFirst &&
 				(!opts.PerSection || candidate.Locator.AnchorID == "") {
 				// A filename hit already stands for this document. At section
 				// granularity only content that names a section is a separate result.
-				continue
+				return false
 			}
 			key := candidateKey{nodeID: node.ID}
 			if len(opts.SelectedBuilds) != 0 {
@@ -342,7 +339,7 @@ func (s *Store) searchExplainedLexicalCandidates(ctx context.Context, query stri
 				key.anchor = candidate.Locator.AnchorID
 			}
 			if _, duplicate := seenContent[key]; duplicate {
-				continue
+				return false
 			}
 			seenContent[key] = struct{}{}
 			if generationID == "" {
@@ -353,11 +350,52 @@ func (s *Store) searchExplainedLexicalCandidates(ctx context.Context, query stri
 			}
 			content = append(content, candidate)
 			if s.postgresSchema != "" {
-				indexRowIDs = append(indexRowIDs, indexRowID)
+				indexRowIDs = append(indexRowIDs, row.indexRow)
 			}
-			if len(content) == remaining+1 {
-				break
+			return len(content) == remaining+1
+		}
+		// SQLite streams the rendition query in rank order so the page stops
+		// at its limit instead of sorting every match. Equal ranks settle by
+		// name here, so the group holding the page boundary is read whole and
+		// ordered exactly as the SQL ORDER BY used to order it. The other
+		// queries keep their own SQL order and are each a group of one.
+		streamed := s.postgresSchema == "" && generationID != ""
+		var tied []scanned
+		flush := func() bool {
+			if streamed {
+				slices.SortFunc(tied, func(a, b scanned) int {
+					return cmp.Or(cmp.Compare(a.node.Name, b.node.Name), cmp.Compare(a.node.ID, b.node.ID),
+						cmp.Compare(a.candidate.BuildID, b.candidate.BuildID),
+						cmp.Compare(a.candidate.SegmentID, b.candidate.SegmentID))
+				})
 			}
+			if slices.ContainsFunc(tied, accept) {
+				return true
+			}
+			tied = tied[:0]
+			return false
+		}
+		full := false
+		for rows.Next() {
+			var row scanned
+			var extra []any
+			if s.postgresSchema != "" {
+				extra = []any{&row.indexRow}
+			}
+			node, err := scanExplainedLexicalRow(rows, &row.candidate, extra...)
+			if err != nil {
+				return err
+			}
+			row.node = node
+			if len(tied) != 0 && (!streamed || *tied[0].candidate.Score != *row.candidate.Score) {
+				if full = flush(); full {
+					break
+				}
+			}
+			tied = append(tied, row)
+		}
+		if !full {
+			flush()
 		}
 		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 			return err
