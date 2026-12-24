@@ -32,6 +32,17 @@ func (service *Service) ResolveTextCitation(
 		if err != nil {
 			return err
 		}
+		if artifact.Inline != nil {
+			text, err := readCitationRange(ctx, bytes.NewReader(artifact.Inline), citation, artifact.Size)
+			if err != nil {
+				return err
+			}
+			result = resolvedTextCitation(citation, text)
+			if artifact.Size <= document.MaxTextNavigationBytes && int64(len(artifact.Inline)) == artifact.Size {
+				data = artifact.Inline
+			}
+			return nil
+		}
 		result, data, err = readTextCitationData(ctx, service.blobs, citation, artifact.Size,
 			artifact.Size <= document.MaxTextNavigationBytes)
 		return err
@@ -85,13 +96,17 @@ func readTextCitationData(
 	if err := finishCitationStream(ctx, stream, readErr); err != nil {
 		return document.ResolvedTextCitation{}, nil, err
 	}
-	digest := sha256.Sum256([]byte(text))
-	result := document.ResolvedTextCitation{Citation: citation, Text: text,
-		TextSHA256: hex.EncodeToString(digest[:]), TextBytes: len(text)}
+	result := resolvedTextCitation(citation, text)
 	if keep && int64(kept.Len()) == size {
 		return result, kept.Bytes(), nil
 	}
 	return result, nil, nil
+}
+
+func resolvedTextCitation(citation document.TextCitation, text string) document.ResolvedTextCitation {
+	digest := sha256.Sum256([]byte(text))
+	return document.ResolvedTextCitation{Citation: citation, Text: text,
+		TextSHA256: hex.EncodeToString(digest[:]), TextBytes: len(text)}
 }
 
 func openCitationStream(

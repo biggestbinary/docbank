@@ -41,10 +41,7 @@ func TestCollectionQualityHTTPConfigurationAndCoverage(t *testing.T) {
 			ts, _ := newTestServer(t, func(d *api.Deps) { collectionCoverageConfig(d, tc.profiles...) })
 			imported := importCollection(t, ts.URL, ts.Client(), "manual.txt", "synthetic manual", nil)
 			for _, suffix := range []string{"", "/quality", "/members"} {
-				resp, body := get(t, ts, "/api/v1/collections/"+imported.IngestID+suffix+tc.query, nil)
-				require.Equal(t, http.StatusOK, resp.StatusCode, body)
-				var raw map[string]any
-				require.NoError(t, json.Unmarshal([]byte(body), &raw))
+				raw := getJSON[map[string]any](t, ts, "/api/v1/collections/"+imported.IngestID+suffix+tc.query)
 				collection := raw
 				if suffix != "" {
 					var ok bool
@@ -70,10 +67,7 @@ func TestCollectionQualityHTTPConfigurationAndCoverage(t *testing.T) {
 					assert.Nil(t, coverage["counts"])
 				}
 			}
-			resp, body := get(t, ts, "/api/v1/collections"+tc.query, nil)
-			require.Equal(t, http.StatusOK, resp.StatusCode, body)
-			var page map[string]any
-			require.NoError(t, json.Unmarshal([]byte(body), &page))
+			page := getJSON[map[string]any](t, ts, "/api/v1/collections"+tc.query)
 			items, ok := page["items"].([]any)
 			require.True(t, ok)
 			require.Len(t, items, 1)
@@ -112,4 +106,31 @@ func TestCollectionQualityKeepsAutomaticPDFProfileUnconfigured(t *testing.T) {
 	require.Equal(t, "unconfigured", quality.Collection.Coverage.Configuration)
 	require.Empty(t, quality.Collection.Coverage.Profile)
 	require.Nil(t, quality.Collection.Coverage.Counts)
+}
+
+func TestCollectionQualityDefaultsToPhotoReaderWithPDFReader(t *testing.T) {
+	t.Parallel()
+	ts, _ := newTestServer(t, func(d *api.Deps) {
+		cfg, err := d.Cfg.WithImageReader(config.ImageReaderConfig{Manager: "Example", Provider: "Provider", Model: "synthetic", Endpoint: "http://127.0.0.1:4100", CredentialEnv: "READER_KEY"})
+		require.NoError(t, err)
+		d.Cfg, err = cfg.WithPDFReader(config.ImageReaderProfile)
+		require.NoError(t, err)
+	})
+	imported := importCollection(t, ts.URL, ts.Client(), "manual.txt", "synthetic manual", nil)
+	for _, query := range []string{"", "?profile=" + config.ImageReaderProfile + "-pdf-pages"} {
+		resp, body := get(t, ts, "/api/v1/collections/"+imported.IngestID+"/quality"+query, nil)
+		require.Equal(t, http.StatusOK, resp.StatusCode, body)
+		var quality struct {
+			Collection struct {
+				Coverage api.ProcessingCoverage `json:"coverage"`
+			} `json:"collection"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(body), &quality))
+		require.Equal(t, "configured", quality.Collection.Coverage.Configuration)
+		want := config.ImageReaderProfile
+		if query != "" {
+			want += "-pdf-pages"
+		}
+		require.Equal(t, want, quality.Collection.Coverage.Profile)
+	}
 }

@@ -509,6 +509,8 @@ func webSessionRequestAllowed(r *http.Request) bool {
 		switch path {
 		case "/api/v1/processing/local/plans", "/api/v1/processing/local/setup",
 			"/api/v1/processing/faces/plans", "/api/v1/processing/faces/setup",
+			"/api/v1/processing/image-reader/plans", "/api/v1/processing/image-reader/setup",
+			"/api/v1/processing/image-reader/pdf/plans", "/api/v1/processing/image-reader/pdf/setup",
 			"/api/v1/processing/plans", "/api/v1/processing/jobs",
 			"/api/v1/processing/consent/grants", "/api/v1/processing/consent/revocations",
 			"/api/v1/processing/source-fences/resolve", "/api/v1/search", "/api/v1/search/similar":
@@ -566,7 +568,15 @@ func webSessionRequestAllowed(r *http.Request) bool {
 	if after, ok := strings.CutPrefix(path, webMapTilePath+"/"); ok {
 		return r.URL.RawQuery == "" && len(strings.Split(after, "/")) == 3
 	}
-	if path == "/api/v1/duplicates" {
+	version, isVersion := strings.CutPrefix(path, "/api/v1/versions/")
+	id, isZIP := strings.CutSuffix(version, "/zip-entries")
+	if isVersion && isZIP {
+		parsed, err := uuid.Parse(id)
+		if err != nil || parsed.String() != id {
+			return false
+		}
+	}
+	if path == "/api/v1/duplicates" || (isVersion && isZIP) {
 		values, err := url.ParseQuery(r.URL.RawQuery)
 		if err != nil {
 			return false

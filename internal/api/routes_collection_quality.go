@@ -30,9 +30,9 @@ func selectCollectionProfile(d Deps, name string, builtin bool) (collectionProfi
 		selected.Names = append(selected.Names, key)
 	}
 	sort.Strings(selected.Names)
-	if d.Processing != nil && (name != "" || builtin && len(selected.Names) == 0) {
+	if _, configured := cfg.ProcessingProfiles[name]; !configured && d.Processing != nil && (name != "" || builtin && len(selected.Names) == 0) {
 		for _, profile := range d.Processing.Profiles() {
-			if profile.Name == processing.PDFTextProfileName && (profile.Name == name || name == "") {
+			if profile.Name == name || name == "" && profile.Name == processing.PDFTextProfileName {
 				selected.Name = profile.Name
 				selected.Coverage = store.CoverageSelection{Configuration: "configured", ProfileFingerprint: profile.Fingerprint}
 				if len(selected.Names) == 0 {
@@ -43,11 +43,11 @@ func selectCollectionProfile(d Deps, name string, builtin bool) (collectionProfi
 		}
 	}
 	if name == "" {
-		switch len(selected.Names) {
+		switch names := defaultCollectionProfiles(cfg, selected.Names); len(names) {
 		case 0:
 			return selected, nil
 		case 1:
-			name = selected.Names[0]
+			name = names[0]
 		default:
 			selected.Coverage.Configuration = "profile_required"
 			return selected, nil
@@ -63,6 +63,18 @@ func selectCollectionProfile(d Deps, name string, builtin bool) (collectionProfi
 	selected.Name = name
 	selected.Coverage = store.CoverageSelection{Configuration: "configured", ProfileFingerprint: fingerprint}
 	return selected, nil
+}
+
+func defaultCollectionProfiles(cfg config.Config, names []string) []string {
+	defaults := make([]string, 0, len(names))
+	for _, name := range names {
+		renderer := cfg.RenditionProfiles[cfg.ProcessingProfiles[name].Rendition]
+		if renderer.AdapterContract == document.PDFPagesAdapterContract {
+			continue
+		}
+		defaults = append(defaults, name)
+	}
+	return defaults
 }
 
 func configuredProfileFingerprint(cfg config.Config, name string) (string, error) {

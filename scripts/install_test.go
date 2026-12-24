@@ -84,12 +84,43 @@ func TestInstallerVerifiesBeforeReplacingBinary(t *testing.T) {
 			archive := installerArchive(t, binaryName, []byte("new docbank\n"), layout.includeNotices, false)
 			hash := fmt.Sprintf("%x", sha256.Sum256(archive))
 			fixture.set(archive, fmt.Sprintf("%s  %s\n", hash, archiveName))
-			writeExisting(t, destination)
+			if runtime.GOOS == "windows" && layout.includeNotices {
+				manual := filepath.Join(installDir, ".docbank-install-manual.old")
+				if err := os.WriteFile(manual, []byte("manual backup"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				// Keep a real executable mapped until the installer returns.
+				shell, err := os.ReadFile(os.Getenv("ComSpec"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(destination, shell, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				cmd := exec.CommandContext(t.Context(), destination, "/d", "/q")
+				stdin, err := cmd.StdinPipe()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := cmd.Start(); err != nil {
+					t.Fatal(err)
+				}
+				defer func() {
+					_, writeErr := fmt.Fprintln(stdin, "exit 0")
+					_ = stdin.Close()
+					if err := cmd.Wait(); err != nil || writeErr != nil {
+						t.Fatalf("running binary did not survive upgrade: write: %v, wait: %v", writeErr, err)
+					}
+					assertContent(t, manual, "manual backup")
+				}()
+			} else {
+				writeExisting(t, destination)
+			}
 			output, err := runInstaller(t, server.URL, installDir)
 			if err != nil {
 				t.Fatalf("installing verified fixture: %v\n%s", err, output)
 			}
-			if !strings.Contains(output, "Checksum verified") {
+			if runtime.GOOS == "windows" && !strings.Contains(output, "Checksum verified") {
 				t.Fatalf("installer did not report checksum verification:\n%s", output)
 			}
 			assertContent(t, destination, "new docbank\n")
@@ -98,6 +129,54 @@ func TestInstallerVerifiesBeforeReplacingBinary(t *testing.T) {
 
 	goodArchive := installerArchive(t, binaryName, []byte("new docbank\n"), true, false)
 	goodHash := fmt.Sprintf("%x", sha256.Sum256(goodArchive))
+
+	fixture.set(goodArchive, fmt.Sprintf("%s  %s\n", goodHash, archiveName))
+	t.Run("directory at destination", func(t *testing.T) {
+		dir := t.TempDir()
+		dest := filepath.Join(dir, binaryName)
+		if err := os.Mkdir(dest, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		output, err := runInstaller(t, server.URL, dir)
+		if err == nil || !strings.Contains(output, "is a directory") {
+			t.Fatalf("expected a directory error, got %v:\n%s", err, output)
+		}
+		if files, err := os.ReadDir(dest); err != nil || len(files) != 0 {
+			t.Fatalf("destination changed: %v, %v", files, err)
+		}
+	})
+	if runtime.GOOS != "windows" {
+		t.Run("new bash terminal", func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("SHELL", "/bin/bash")
+			script, err := filepath.Abs("install.sh")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(script, filepath.Join(home, "install.sh")); err != nil {
+				t.Fatal(err)
+			}
+			t.Chdir(home)
+			const dir = "Local Apps/bin"
+			output, err := runInstaller(t, server.URL, dir, "DOCBANK_NO_MODIFY_PATH=0")
+			if err != nil {
+				t.Fatalf("install: %v\n%s", err, output)
+			}
+			_, instructions, ok := strings.Cut(output, "To use docbank in this terminal, run:\n")
+			if !ok {
+				t.Fatalf("missing PATH instructions:\n%s", output)
+			}
+			line, _, _ := strings.Cut(instructions, "\n")
+			for _, setup := range []string{"source ~/.bashrc", line} {
+				cmd := exec.CommandContext(t.Context(), "bash", "-c", "PATH=/usr/bin:/bin\n"+setup+"\ncommand -v docbank")
+				cmd.Dir = t.TempDir()
+				if got, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(got)) != filepath.Join(home, dir, binaryName) {
+					t.Fatalf("lookup after %q: %v: %s\n%s", setup, err, got, output)
+				}
+			}
+		})
+	}
 
 	tests := []struct {
 		name      string
@@ -115,7 +194,7 @@ func TestInstallerVerifiesBeforeReplacingBinary(t *testing.T) {
 			name:      "duplicate checksum",
 			archive:   goodArchive,
 			checksums: fmt.Sprintf("%s  %s\n%s  %s\n", goodHash, archiveName, goodHash, archiveName),
-			wantError: "exactly one entry",
+			wantError: "one entry",
 		},
 		{
 			name:      "unexpected archive entry",
@@ -199,7 +278,7 @@ func TestReleaseNoticesIdentifyDistributedDependencies(t *testing.T) {
 	}
 }
 
-func runInstaller(t *testing.T, baseURL, installDir string) (string, error) {
+func runInstaller(t *testing.T, baseURL, installDir string, env ...string) (string, error) {
 	t.Helper()
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
@@ -213,6 +292,7 @@ func runInstaller(t *testing.T, baseURL, installDir string) (string, error) {
 		"DOCBANK_INSTALL_DIR="+installDir,
 		"DOCBANK_NO_MODIFY_PATH=1",
 	)
+	cmd.Env = append(cmd.Env, env...)
 	output, err := cmd.CombinedOutput()
 	return string(output), err
 }

@@ -491,7 +491,7 @@ func validateFamilyUnitKindForCompleteness(
 		if unitKind != EvidenceUnitGeneric {
 			return errors.New("degraded-provenance evidence must use generic units")
 		}
-		if !validEvidenceFamily(family) {
+		if !ValidEvidenceFamily(family) {
 			return fmt.Errorf("unknown document family %q", family)
 		}
 		return nil
@@ -503,7 +503,7 @@ func validateFamilyUnitKindForCompleteness(
 }
 
 func validateFamilyUnitKind(family string, unitKind EvidenceUnitKind) error {
-	if !validEvidenceFamily(family) {
+	if !ValidEvidenceFamily(family) {
 		return fmt.Errorf("unknown document family %q", family)
 	}
 	var allowed bool
@@ -531,7 +531,8 @@ func validateFamilyUnitKind(family string, unitKind EvidenceUnitKind) error {
 	return nil
 }
 
-func validEvidenceFamily(family string) bool {
+// ValidEvidenceFamily reports whether evidence can identify this document family.
+func ValidEvidenceFamily(family string) bool {
 	switch family {
 	case "audio", "image", "video", "pdf", "word", "drawing", "presentation", "spreadsheet", "ebook", "structured", "source", "text", "mail":
 		return true

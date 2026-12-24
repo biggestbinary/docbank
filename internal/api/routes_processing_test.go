@@ -85,10 +85,7 @@ func TestProcessingProfilesRouteListsExecutableProfilesDeterministically(t *test
 	t.Parallel()
 	ts, _ := newTestServer(t, configureProcessingTestService(t))
 
-	response, body := get(t, ts, "/api/v1/processing/profiles", nil)
-	require.Equal(t, http.StatusOK, response.StatusCode, body)
-	var profiles []api.ProcessingProfileSummary
-	require.NoError(t, json.Unmarshal([]byte(body), &profiles))
+	profiles := getJSON[[]api.ProcessingProfileSummary](t, ts, "/api/v1/processing/profiles")
 	require.Len(t, profiles, 1)
 	assert.Equal(t, "private", profiles[0].Name)
 	assert.Len(t, profiles[0].Fingerprint, 64)
@@ -102,10 +99,7 @@ func TestProcessingProfilesReportQueryEmbeddingBindings(t *testing.T) {
 	t.Run("query capable", func(t *testing.T) {
 		ts, _ := newTestServer(t, configureProcessingTestServiceWithEmbeddingProvider(t,
 			newProcessingTestEmbeddingProvider(t), true))
-		response, body := get(t, ts, "/api/v1/processing/profiles", nil)
-		require.Equal(t, http.StatusOK, response.StatusCode, body)
-		var profiles []api.ProcessingProfileSummary
-		require.NoError(t, json.Unmarshal([]byte(body), &profiles))
+		profiles := getJSON[[]api.ProcessingProfileSummary](t, ts, "/api/v1/processing/profiles")
 		require.Len(t, profiles, 1)
 		assert.Equal(t, []string{"semantic"}, profiles[0].EmbeddingBindings)
 		assert.Equal(t, []string{"semantic"}, profiles[0].QueryEmbeddingBindings)
@@ -114,10 +108,7 @@ func TestProcessingProfilesReportQueryEmbeddingBindings(t *testing.T) {
 	t.Run("processing only", func(t *testing.T) {
 		ts, _ := newTestServer(t, configureProcessingTestServiceWithEmbeddingProvider(t,
 			newProcessingTestEmbeddingProviderWithoutQuery(t), true))
-		response, body := get(t, ts, "/api/v1/processing/profiles", nil)
-		require.Equal(t, http.StatusOK, response.StatusCode, body)
-		var profiles []api.ProcessingProfileSummary
-		require.NoError(t, json.Unmarshal([]byte(body), &profiles))
+		profiles := getJSON[[]api.ProcessingProfileSummary](t, ts, "/api/v1/processing/profiles")
 		require.Len(t, profiles, 1)
 		assert.Equal(t, []string{"semantic"}, profiles[0].EmbeddingBindings)
 		assert.Empty(t, profiles[0].QueryEmbeddingBindings)
@@ -129,9 +120,7 @@ func TestProcessingProfilesReportReranking(t *testing.T) {
 	t.Run("absent without provider", func(t *testing.T) {
 		ts, _ := newTestServer(t, configureProcessingTestService(t))
 		response, body := get(t, ts, "/api/v1/processing/profiles", nil)
-		require.Equal(t, http.StatusOK, response.StatusCode, body)
-		var profiles []api.ProcessingProfileSummary
-		require.NoError(t, json.Unmarshal([]byte(body), &profiles))
+		profiles := decodeReply[[]api.ProcessingProfileSummary](t, http.StatusOK, response, body)
 		require.Len(t, profiles, 1)
 		assert.False(t, profiles[0].RerankingAvailable)
 		assert.NotContains(t, body, "reranking_available")
@@ -141,9 +130,7 @@ func TestProcessingProfilesReportReranking(t *testing.T) {
 		ts, _ := newTestServer(t, configureProcessingTestServiceWithReranker(t,
 			&routeRerankingProvider{}, retrieval.ProviderFailureDegrade))
 		response, body := get(t, ts, "/api/v1/processing/profiles", nil)
-		require.Equal(t, http.StatusOK, response.StatusCode, body)
-		var profiles []api.ProcessingProfileSummary
-		require.NoError(t, json.Unmarshal([]byte(body), &profiles))
+		profiles := decodeReply[[]api.ProcessingProfileSummary](t, http.StatusOK, response, body)
 		require.Len(t, profiles, 1)
 		assert.True(t, profiles[0].RerankingAvailable)
 		assert.Contains(t, body, `"reranking_available":true`)
@@ -261,11 +248,8 @@ func TestProcessingCoverageTracksTrashRestoreAndSupersessionEligibility(t *testi
 
 	readCoverage := func(versionID string) api.CoverageReport {
 		t.Helper()
-		response, body := get(t, ts, "/api/v1/coverage?profile=private&vault_uid="+
-			catalog.VaultID()+"&content_version_id="+versionID, nil)
-		require.Equal(t, http.StatusOK, response.StatusCode, body)
-		var report api.CoverageReport
-		require.NoError(t, json.Unmarshal([]byte(body), &report))
+		report := getJSON[api.CoverageReport](t, ts, "/api/v1/coverage?profile=private&vault_uid="+
+			catalog.VaultID()+"&content_version_id="+versionID)
 		return report
 	}
 	assert.Equal(t, 1, readCoverage(node.CurrentVersionID).Renditions.Complete)
@@ -312,9 +296,7 @@ func TestProcessingSourceFenceResolveRouteSupportsExactIDsAndMetadataFilters(t *
 
 	response, body := do(t, ts, http.MethodPost, "/api/v1/processing/source-fences/resolve", nil,
 		map[string]any{"content_version_ids": []string{second.CurrentVersionID, first.CurrentVersionID}})
-	require.Equal(t, http.StatusOK, response.StatusCode, body)
-	var explicit api.DocumentSourceFenceResolution
-	require.NoError(t, json.Unmarshal([]byte(body), &explicit))
+	explicit := decodeReply[api.DocumentSourceFenceResolution](t, http.StatusOK, response, body)
 	assert.Equal(t, catalog.VaultID(), explicit.Fence.VaultUID)
 	assert.ElementsMatch(t, []string{first.CurrentVersionID, second.CurrentVersionID},
 		explicit.Fence.ContentVersionIDs)
@@ -325,9 +307,7 @@ func TestProcessingSourceFenceResolveRouteSupportsExactIDsAndMetadataFilters(t *
 		map[string]any{"filters": map[string]any{
 			"tag_id": tag.ID, "mime_type": "APPLICATION/PDF", "under_node_id": scope.ID,
 		}})
-	require.Equal(t, http.StatusOK, response.StatusCode, body)
-	var filtered api.DocumentSourceFenceResolution
-	require.NoError(t, json.Unmarshal([]byte(body), &filtered))
+	filtered := decodeReply[api.DocumentSourceFenceResolution](t, http.StatusOK, response, body)
 	assert.Equal(t, []string{second.CurrentVersionID}, filtered.Fence.ContentVersionIDs)
 	assert.Equal(t, 1, filtered.ObservedScopeCount)
 
@@ -447,11 +427,8 @@ func runProcessingForCoverage(t *testing.T, ts *httptest.Server, node store.Node
 	t.Helper()
 	selector := map[string]any{"node_id": node.ID,
 		"content_version_id": node.CurrentVersionID, "profile": "private"}
-	planResponse, planBody := do(t, ts, http.MethodPost, "/api/v1/processing/plans", nil,
-		map[string]any{"selector": selector})
-	require.Equal(t, http.StatusOK, planResponse.StatusCode, planBody)
-	var plan api.ProcessingPlan
-	require.NoError(t, json.Unmarshal([]byte(planBody), &plan))
+	plan := doJSON[api.ProcessingPlan](t, ts, http.MethodPost, "/api/v1/processing/plans", nil,
+		map[string]any{"selector": selector}, http.StatusOK)
 	jobResponse, jobBody := do(t, ts, http.MethodPost, "/api/v1/processing/jobs", nil,
 		map[string]any{"selector": selector, "plan_fingerprint": plan.Fingerprint, "consent": true})
 	require.Equal(t, http.StatusOK, jobResponse.StatusCode, jobBody)
@@ -472,9 +449,7 @@ func TestProcessingStartsTransientWorker(t *testing.T) {
 			node := createFileWithContent(t, ts, catalog, "/request.txt", "synthetic processing request\n")
 			selector := api.ProcessingSelector{NodeID: node.ID, ContentVersionID: node.CurrentVersionID, Profile: "private"}
 			response, body := do(t, ts, http.MethodPost, "/api/v1/processing/plans", nil, api.ProcessingPlanRequest{Selector: selector})
-			require.Equal(t, http.StatusOK, response.StatusCode, body)
-			var plan api.ProcessingPlan
-			require.NoError(t, json.Unmarshal([]byte(body), &plan))
+			plan := decodeReply[api.ProcessingPlan](t, http.StatusOK, response, body)
 			fingerprint := plan.Fingerprint
 			if rejected {
 				fingerprint = processingTestHash("stale")
@@ -557,9 +532,7 @@ func assertBrowserProcessingActivity(t *testing.T, configure func(*api.Deps), st
 	headers := map[string]string{"X-Api-Key": "", api.WebSessionHeader: session.Token}
 	selector := api.ProcessingSelector{NodeID: node.ID, ContentVersionID: node.CurrentVersionID, Profile: "private"}
 	response, body = do(t, ts, http.MethodPost, "/api/v1/processing/plans", headers, api.ProcessingPlanRequest{Selector: selector})
-	require.Equal(t, http.StatusOK, response.StatusCode, body)
-	var plan api.ProcessingPlan
-	require.NoError(t, json.Unmarshal([]byte(body), &plan))
+	plan := decodeReply[api.ProcessingPlan](t, http.StatusOK, response, body)
 	payload, err := json.Marshal(api.StartProcessingRequest{Selector: selector, PlanFingerprint: plan.Fingerprint, Consent: true})
 	require.NoError(t, err)
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+"/api/v1/processing/jobs", bytes.NewReader(payload))
@@ -584,9 +557,7 @@ func assertBrowserProcessingActivity(t *testing.T, configure func(*api.Deps), st
 		t.Fatal("provider did not start")
 	}
 	jobResponse, jobBody := get(t, ts, "/api/v1/jobs", headers)
-	require.Equal(t, http.StatusOK, jobResponse.StatusCode, jobBody)
-	var active api.JobList
-	require.NoError(t, json.Unmarshal([]byte(jobBody), &active))
+	active := decodeReply[api.JobList](t, http.StatusOK, jobResponse, jobBody)
 	busy := 0
 	for _, job := range active.Items {
 		if job.Busy {
@@ -603,9 +574,7 @@ func assertBrowserProcessingActivity(t *testing.T, configure func(*api.Deps), st
 	require.NotNil(t, event.Status)
 	require.Equal(t, "completed", event.Status.State)
 	jobResponse, jobBody = get(t, ts, "/api/v1/jobs", headers)
-	require.Equal(t, http.StatusOK, jobResponse.StatusCode, jobBody)
-	var finished api.JobList
-	require.NoError(t, json.Unmarshal([]byte(jobBody), &finished))
+	finished := decodeReply[api.JobList](t, http.StatusOK, jobResponse, jobBody)
 	for _, job := range finished.Items {
 		assert.False(t, job.Busy, "completed processing must leave Running")
 	}
@@ -658,10 +627,7 @@ func TestProcessingShutdownDrainsAcceptedJobAndPreservesRecovery(t *testing.T) {
 		t.Cleanup(func() { closeProcessingSignal(provider.release) })
 		node := createFileWithContent(t, ts, catalog, "/shutdown.txt", "recover accepted processing after shutdown\n")
 		selector := api.ProcessingSelector{NodeID: node.ID, ContentVersionID: node.CurrentVersionID, Profile: "private"}
-		planResponse, planBody := do(t, ts, http.MethodPost, "/api/v1/processing/plans", nil, api.ProcessingPlanRequest{Selector: selector})
-		require.Equal(t, http.StatusOK, planResponse.StatusCode, planBody)
-		var plan api.ProcessingPlan
-		require.NoError(t, json.Unmarshal([]byte(planBody), &plan))
+		plan := doJSON[api.ProcessingPlan](t, ts, http.MethodPost, "/api/v1/processing/plans", nil, api.ProcessingPlanRequest{Selector: selector}, http.StatusOK)
 		start := api.StartProcessingRequest{Selector: selector, PlanFingerprint: plan.Fingerprint, Consent: true}
 		payload, err := json.Marshal(start)
 		require.NoError(t, err)
@@ -813,11 +779,8 @@ func assertProcessingSurvivesDisconnect(t *testing.T, ts *httptest.Server, selec
 	started, release chan struct{},
 ) api.ProcessingJob {
 	t.Helper()
-	planResponse, planBody := do(t, ts, http.MethodPost, "/api/v1/processing/plans", nil,
-		map[string]any{"selector": selector})
-	require.Equal(t, http.StatusOK, planResponse.StatusCode, planBody)
-	var plan api.ProcessingPlan
-	require.NoError(t, json.Unmarshal([]byte(planBody), &plan))
+	plan := doJSON[api.ProcessingPlan](t, ts, http.MethodPost, "/api/v1/processing/plans", nil,
+		map[string]any{"selector": selector}, http.StatusOK)
 	payload, err := json.Marshal(map[string]any{"selector": selector,
 		"plan_fingerprint": plan.Fingerprint, "consent": true})
 	require.NoError(t, err)
@@ -888,11 +851,8 @@ func TestProcessingRoutesRunReadCoverAndSearchOneExactVersion(t *testing.T) {
 	selector := map[string]any{"node_id": node.ID,
 		"content_version_id": node.CurrentVersionID, "profile": "private"}
 
-	planResponse, planBody := do(t, ts, http.MethodPost, "/api/v1/processing/plans", nil,
-		map[string]any{"selector": selector})
-	require.Equal(t, http.StatusOK, planResponse.StatusCode, planBody)
-	var plan api.ProcessingPlan
-	require.NoError(t, json.Unmarshal([]byte(planBody), &plan))
+	plan := doJSON[api.ProcessingPlan](t, ts, http.MethodPost, "/api/v1/processing/plans", nil,
+		map[string]any{"selector": selector}, http.StatusOK)
 
 	staleResponse, staleBody := do(t, ts, http.MethodPost, "/api/v1/processing/jobs", nil,
 		map[string]any{"selector": selector, "plan_fingerprint": processingTestHash("stale"), "consent": true})
@@ -940,13 +900,10 @@ func TestProcessingRoutesRunReadCoverAndSearchOneExactVersion(t *testing.T) {
 	assert.Equal(t, renditionBody, selectorBody)
 	assert.Equal(t, job.AttachmentID, selectorResponse.Header.Get("X-Docbank-Rendition-Attachment"))
 
-	windowResponse, windowBody := do(t, ts, http.MethodPost, "/api/v1/renditions/windows", nil,
+	window := doJSON[api.RenditionTextWindow](t, ts, http.MethodPost, "/api/v1/renditions/windows", nil,
 		map[string]any{"vault_id": catalog.VaultID(), "node_id": node.ID,
 			"content_version_id": node.CurrentVersionID, "attachment_id": job.AttachmentID,
-			"offset": 5, "max_chars": 9})
-	require.Equal(t, http.StatusOK, windowResponse.StatusCode, windowBody)
-	var window api.RenditionTextWindow
-	require.NoError(t, json.Unmarshal([]byte(windowBody), &window))
+			"offset": 5, "max_chars": 9}, http.StatusOK)
 	runes := []rune(renditionBody)
 	assert.Equal(t, string(runes[5:14]), window.Text)
 	assert.Equal(t, 5, window.RequestedOffset)
@@ -1120,12 +1077,9 @@ func TestDocumentSearchRerankingReturnsAppliedAndDegradedReceipts(t *testing.T) 
 		first := createFileWithContent(t, ts, catalog, "/degraded.txt", "needle degraded result\n")
 		runProcessingForCoverage(t, ts, first)
 		grantProcessingTestConsent(t, ts, first)
-		planResponse, planBody := do(t, ts, http.MethodPost, "/api/v1/processing/plans", nil,
+		plan := doJSON[api.ProcessingPlan](t, ts, http.MethodPost, "/api/v1/processing/plans", nil,
 			map[string]any{"selector": map[string]any{"node_id": first.ID,
-				"content_version_id": first.CurrentVersionID, "profile": "private"}})
-		require.Equal(t, http.StatusOK, planResponse.StatusCode, planBody)
-		var plan api.ProcessingPlan
-		require.NoError(t, json.Unmarshal([]byte(planBody), &plan))
+				"content_version_id": first.CurrentVersionID, "profile": "private"}}, http.StatusOK)
 		var rerankingHop *api.ProcessingFlowHop
 		for index := range plan.Flow {
 			if plan.Flow[index].Capability == "reranking" {
@@ -1186,11 +1140,8 @@ func TestProcessingConsentRoutesRequireReviewedPlanAndRevocationFailsClosed(t *t
 	node := createFileWithContent(t, ts, catalog, "/consent.txt", "private consent evidence\n")
 	selector := map[string]any{"node_id": node.ID,
 		"content_version_id": node.CurrentVersionID, "profile": "private"}
-	planResponse, planBody := do(t, ts, http.MethodPost, "/api/v1/processing/plans", nil,
-		map[string]any{"selector": selector})
-	require.Equal(t, http.StatusOK, planResponse.StatusCode, planBody)
-	var plan api.ProcessingPlan
-	require.NoError(t, json.Unmarshal([]byte(planBody), &plan))
+	plan := doJSON[api.ProcessingPlan](t, ts, http.MethodPost, "/api/v1/processing/plans", nil,
+		map[string]any{"selector": selector}, http.StatusOK)
 
 	requiredResponse, requiredBody := do(t, ts, http.MethodPost, "/api/v1/processing/jobs", nil,
 		map[string]any{"selector": selector, "plan_fingerprint": plan.Fingerprint, "consent": false})
@@ -1206,21 +1157,15 @@ func TestProcessingConsentRoutesRequireReviewedPlanAndRevocationFailsClosed(t *t
 		map[string]any{"selector": selector, "plan_fingerprint": plan.Fingerprint})
 	require.Equal(t, http.StatusOK, grantResponse.StatusCode, grantBody)
 	assert.Contains(t, grantBody, `"profile_fingerprint":"`+plan.ProfileFingerprint+`"`)
-	activePlanResponse, activePlanBody := do(t, ts, http.MethodPost, "/api/v1/processing/plans", nil,
-		map[string]any{"selector": selector})
-	require.Equal(t, http.StatusOK, activePlanResponse.StatusCode, activePlanBody)
-	var activePlan api.ProcessingPlan
-	require.NoError(t, json.Unmarshal([]byte(activePlanBody), &activePlan))
+	activePlan := doJSON[api.ProcessingPlan](t, ts, http.MethodPost, "/api/v1/processing/plans", nil,
+		map[string]any{"selector": selector}, http.StatusOK)
 	assert.Equal(t, "active", activePlan.ConsentState)
 	assert.False(t, activePlan.ConsentRequired)
 	assert.Equal(t, plan.Fingerprint, activePlan.Fingerprint,
 		"consent state is not part of the reviewed provider-flow fingerprint")
 
-	grantedResponse, grantedBody := do(t, ts, http.MethodPost, "/api/v1/processing/plans", nil,
-		map[string]any{"selector": selector})
-	require.Equal(t, http.StatusOK, grantedResponse.StatusCode, grantedBody)
-	var grantedPlan api.ProcessingPlan
-	require.NoError(t, json.Unmarshal([]byte(grantedBody), &grantedPlan))
+	grantedPlan := doJSON[api.ProcessingPlan](t, ts, http.MethodPost, "/api/v1/processing/plans", nil,
+		map[string]any{"selector": selector}, http.StatusOK)
 	assert.False(t, grantedPlan.ConsentRequired)
 	assert.Equal(t, plan.Fingerprint, grantedPlan.Fingerprint)
 
@@ -1253,11 +1198,8 @@ func TestDerivativePurgeRequiresExactPreviewAndRemovesLiveRendition(t *testing.T
 	node := createFileWithContent(t, ts, catalog, "/purge.txt", "purge this rendition\n")
 	selector := map[string]any{"node_id": node.ID,
 		"content_version_id": node.CurrentVersionID, "profile": "private"}
-	planResponse, planBody := do(t, ts, http.MethodPost, "/api/v1/processing/plans", nil,
-		map[string]any{"selector": selector})
-	require.Equal(t, http.StatusOK, planResponse.StatusCode, planBody)
-	var processingPlan api.ProcessingPlan
-	require.NoError(t, json.Unmarshal([]byte(planBody), &processingPlan))
+	processingPlan := doJSON[api.ProcessingPlan](t, ts, http.MethodPost, "/api/v1/processing/plans", nil,
+		map[string]any{"selector": selector}, http.StatusOK)
 	jobResponse, jobBody := do(t, ts, http.MethodPost, "/api/v1/processing/jobs", nil,
 		map[string]any{"selector": selector, "plan_fingerprint": processingPlan.Fingerprint, "consent": true})
 	require.Equal(t, http.StatusOK, jobResponse.StatusCode, jobBody)
@@ -1267,11 +1209,8 @@ func TestDerivativePurgeRequiresExactPreviewAndRemovesLiveRendition(t *testing.T
 	require.Positive(t, packed.PacksSealed)
 
 	purgeRequest := map[string]any{"attachment_ids": []string{job.AttachmentID}}
-	purgePlanResponse, purgePlanBody := do(t, ts, http.MethodPost, "/api/v1/derivatives/purge-plans", nil,
-		purgeRequest)
-	require.Equal(t, http.StatusOK, purgePlanResponse.StatusCode, purgePlanBody)
-	var purgePlan api.DerivativePurgePlan
-	require.NoError(t, json.Unmarshal([]byte(purgePlanBody), &purgePlan))
+	purgePlan := doJSON[api.DerivativePurgePlan](t, ts, http.MethodPost, "/api/v1/derivatives/purge-plans", nil,
+		purgeRequest, http.StatusOK)
 	assert.True(t, purgePlan.ImmutableBackupCopiesUntouched)
 
 	createFileWithContent(t, ts, catalog, "/unrelated.txt", "unrelated ingest must not invalidate the preview\n")
@@ -1383,11 +1322,8 @@ func configureProcessingTestServiceWithReranker(t *testing.T, reranker retrieval
 func grantProcessingTestConsent(t *testing.T, ts *httptest.Server, node store.Node) {
 	t.Helper()
 	selector := map[string]any{"node_id": node.ID, "content_version_id": node.CurrentVersionID, "profile": "private"}
-	planResponse, planBody := do(t, ts, http.MethodPost, "/api/v1/processing/plans", nil,
-		map[string]any{"selector": selector})
-	require.Equal(t, http.StatusOK, planResponse.StatusCode, planBody)
-	var plan api.ProcessingPlan
-	require.NoError(t, json.Unmarshal([]byte(planBody), &plan))
+	plan := doJSON[api.ProcessingPlan](t, ts, http.MethodPost, "/api/v1/processing/plans", nil,
+		map[string]any{"selector": selector}, http.StatusOK)
 	grantResponse, grantBody := do(t, ts, http.MethodPost, "/api/v1/processing/consent/grants", nil,
 		map[string]any{"selector": selector, "plan_fingerprint": plan.Fingerprint})
 	require.Equal(t, http.StatusOK, grantResponse.StatusCode, grantBody)
@@ -1615,9 +1551,7 @@ func TestProcessingStartReturnsUnavailableForHeldRequiredEmbedding(t *testing.T)
 				node := createFileWithContent(t, ts, catalog, path, path)
 				selector := api.ProcessingSelector{NodeID: node.ID, ContentVersionID: node.CurrentVersionID, Profile: "private"}
 				response, body := do(t, ts, http.MethodPost, "/api/v1/processing/plans", nil, api.ProcessingPlanRequest{Selector: selector})
-				require.Equal(t, http.StatusOK, response.StatusCode, body)
-				var plan api.ProcessingPlan
-				require.NoError(t, json.Unmarshal([]byte(body), &plan))
+				plan := decodeReply[api.ProcessingPlan](t, http.StatusOK, response, body)
 				response, body = do(t, ts, http.MethodPost, "/api/v1/processing/jobs", nil, api.StartProcessingRequest{Selector: selector, PlanFingerprint: plan.Fingerprint, Consent: true})
 				return response.StatusCode, body
 			}
@@ -1730,9 +1664,7 @@ func TestRenditionDownloadOutlivesRequestTimeout(t *testing.T) {
 	node := createFileWithContent(t, ts, catalog, "/synthetic.txt", strings.Repeat("synthetic transfer evidence\n", 3000))
 	selector := map[string]any{"node_id": node.ID, "content_version_id": node.CurrentVersionID, "profile": "private"}
 	response, body := do(t, ts, http.MethodPost, "/api/v1/processing/plans", nil, map[string]any{"selector": selector})
-	require.Equal(t, http.StatusOK, response.StatusCode, body)
-	var plan api.ProcessingPlan
-	require.NoError(t, json.Unmarshal([]byte(body), &plan))
+	plan := decodeReply[api.ProcessingPlan](t, http.StatusOK, response, body)
 	response, body = do(t, ts, http.MethodPost, "/api/v1/processing/jobs", nil, map[string]any{"selector": selector, "plan_fingerprint": plan.Fingerprint, "consent": true})
 	require.Equal(t, http.StatusOK, response.StatusCode, body)
 	job := processingJobFromStream(t, body)
@@ -1785,9 +1717,7 @@ func TestProcessingReportsConsentExpiredDuringRendition(t *testing.T) {
 		node := createFileWithContent(t, ts, catalog, "/consent-change.txt", "synthetic consent evidence\n")
 		selector := api.ProcessingSelector{NodeID: node.ID, ContentVersionID: node.CurrentVersionID, Profile: "private"}
 		response, body := do(t, ts, http.MethodPost, "/api/v1/processing/plans", nil, api.ProcessingPlanRequest{Selector: selector})
-		require.Equal(t, http.StatusOK, response.StatusCode, body)
-		var plan api.ProcessingPlan
-		require.NoError(t, json.Unmarshal([]byte(body), &plan))
+		plan := decodeReply[api.ProcessingPlan](t, http.StatusOK, response, body)
 		grant := api.ProcessingConsentGrantRequest{Selector: selector, PlanFingerprint: plan.Fingerprint}
 		expires := time.Now().UTC().Add(2 * time.Second)
 		grant.ExpiresAt = expires.Format(time.RFC3339Nano)
@@ -1811,9 +1741,7 @@ func TestProcessingReportsConsentExpiredDuringRendition(t *testing.T) {
 			"consent that expires while the provider renders must stop the job")
 
 		response, body = do(t, ts, http.MethodPost, "/api/v1/processing/jobs", nil, start)
-		require.Equal(t, http.StatusPreconditionFailed, response.StatusCode, body)
-		var problem api.Error
-		require.NoError(t, json.Unmarshal([]byte(body), &problem))
+		problem := decodeReply[api.Error](t, http.StatusPreconditionFailed, response, body)
 		assert.Equal(t, "processing_consent_expired", problem.Code)
 	})
 }
@@ -1910,9 +1838,7 @@ func TestEvidenceWindowHTTPContract(t *testing.T) {
 	node := createFileWithContent(t, ts, catalog, "/evidence.txt", "aé界🙂z\n")
 	selector := map[string]any{"node_id": node.ID, "content_version_id": node.CurrentVersionID, "profile": "private"}
 	response, body := do(t, ts, http.MethodPost, "/api/v1/processing/plans", nil, map[string]any{"selector": selector})
-	require.Equal(t, http.StatusOK, response.StatusCode, body)
-	var plan api.ProcessingPlan
-	require.NoError(t, json.Unmarshal([]byte(body), &plan))
+	plan := decodeReply[api.ProcessingPlan](t, http.StatusOK, response, body)
 	response, body = do(t, ts, http.MethodPost, "/api/v1/processing/jobs", nil, map[string]any{"selector": selector, "plan_fingerprint": plan.Fingerprint, "consent": true})
 	require.Equal(t, http.StatusOK, response.StatusCode, body)
 	job := processingJobFromStream(t, body)
@@ -2016,13 +1942,10 @@ func TestDocumentSearchAllLiveEmptyExplain(t *testing.T) {
 		{"hybrid", []api.DocumentSearchTrace{{Code: "lexical_candidates", Count: 0}, {Code: "semantic_candidates", Count: 0}, {Code: "fused_candidates", Count: 0}}},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
-			response, body := do(t, ts, http.MethodPost, "/api/v1/search", nil, map[string]any{
+			report := doJSON[api.DocumentSearchReport](t, ts, http.MethodPost, "/api/v1/search", nil, map[string]any{
 				"profile": "private", "query": "synthetic", "mode": tc.mode,
 				"scope": map[string]any{"kind": "all_live"}, "explain": true,
-			})
-			require.Equal(t, http.StatusOK, response.StatusCode, body)
-			var report api.DocumentSearchReport
-			require.NoError(t, json.Unmarshal([]byte(body), &report))
+			}, http.StatusOK)
 			assert.Empty(t, report.Results)
 			assert.Equal(t, tc.trace, report.Trace)
 		})
@@ -2115,9 +2038,7 @@ func TestProcessingProfilesIncludeConfiguredWithoutRuntime(t *testing.T) {
 	require.Equal(t, http.StatusOK, response.StatusCode, body)
 	require.NotContains(t, body, `"name":"archive"`)
 	response, body = get(t, ts, "/api/v1/processing/profiles?include_configured=true", nil)
-	require.Equal(t, http.StatusOK, response.StatusCode, body)
-	var profiles []api.ProcessingProfileSummary
-	require.NoError(t, json.Unmarshal([]byte(body), &profiles))
+	profiles := decodeReply[[]api.ProcessingProfileSummary](t, http.StatusOK, response, body)
 	require.Equal(t, "archive", profiles[0].Name)
 	require.Len(t, profiles[0].Fingerprint, 64)
 	require.False(t, profiles[0].Rendition)
@@ -2195,4 +2116,28 @@ func TestDocumentSearchGranularityAndSectionLocator(t *testing.T) {
 	response, body = do(t, ts, http.MethodPost, "/api/v1/search/validate", nil, map[string]any{
 		"query": "vellum", "mode": "lexical", "profile": "private", "granularity": "paragraph"})
 	require.Equal(t, http.StatusUnprocessableEntity, response.StatusCode, body)
+}
+
+func TestResolveRenditions(t *testing.T) {
+	t.Parallel()
+	for _, origin := range []string{"", "https://docs.example.org"} {
+		ts, catalog := newTestServer(t, func(d *api.Deps) {
+			configureProcessingTestService(t)(d)
+			d.Cfg.Web.PublicOrigin = origin
+			d.Cfg.Web.BasePath = "/vault"
+		})
+		node := createFileWithContent(t, ts, catalog, "/evidence.txt", "aé界🙂z\n")
+		selector := map[string]any{"node_id": node.ID, "content_version_id": node.CurrentVersionID, "profile": "private"}
+		response, body := do(t, ts, http.MethodPost, "/api/v1/processing/plans", nil, map[string]any{"selector": selector})
+		plan := decodeReply[api.ProcessingPlan](t, http.StatusOK, response, body)
+		response, body = do(t, ts, http.MethodPost, "/api/v1/processing/jobs", nil, map[string]any{"selector": selector, "plan_fingerprint": plan.Fingerprint, "consent": true})
+		require.Equal(t, http.StatusOK, response.StatusCode, body)
+		job := processingJobFromStream(t, body)
+		response, body = do(t, ts, http.MethodPost, "/api/v1/renditions/resolve", nil, selector)
+		page := decodeReply[api.RenditionResolutionPage](t, http.StatusOK, response, body)
+		require.Len(t, page.Items, 1)
+		item := page.Items[0]
+		require.NotNil(t, item.Reference)
+		require.Equal(t, job.AttachmentID, item.Reference.RenditionAttachmentID)
+	}
 }

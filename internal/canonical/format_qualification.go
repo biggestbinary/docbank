@@ -60,7 +60,7 @@ const (
 	localLayoutEvidence   = "TestLayoutQualifiesDocumentAndImageText"
 	localLayoutDescriptor = "c369f53c41acbfacc01d9576518e8078ab2df66885032ca130d5ce027a928c00"
 	// Independently pin the parser implementation, excluding its Go toolchain.
-	sourceMetadataExtractorID = "5c9177674fce408c705d148301c836297047147067b4a5d54bb1bf6eaaf9d314"
+	sourceMetadataExtractorID = "f5017b3c02af6d82e0f55963cd8b698a0f9a916ee22c1c6df21786c9975de602"
 )
 
 var baseQualifications = []FormatQualification{
@@ -83,20 +83,20 @@ var baseQualifications = []FormatQualification{
 	{CatalogID: "mhtml", Capability: FormatCapabilityDetect, Evidence: documentDetectionEvidence, ImplementationID: documentDetectionID, InputKind: FormatInputOriginalFile},
 	{CatalogID: "mhtml", Capability: FormatCapabilityMetadata, Evidence: "TestExtractSourceMetadataFromSyntheticMHTML", ImplementationID: sourceMetadataExtractorID, InputKind: FormatInputOriginalFile},
 	{CatalogID: "mhtml", Capability: FormatCapabilityText, Evidence: "TestProviderExtractsSanitizedMarkdownWithoutFetching", DescriptorFingerprint: "78acac0a8d1af68255e8551933231ea688686d257b195e9fd66dc0fca1b44830", InputKind: FormatInputOriginalFile},
-	{CatalogID: "eml", Capability: FormatCapabilityText, Evidence: localTextRoutingEvidence, DescriptorFingerprint: "37ffe18cbef63d474d4a543ae7d07f3975323b66bd64a0c6805c6f35202dc75f", InputKind: FormatInputOriginalFile},
-	{CatalogID: "eml", Capability: FormatCapabilityText, Evidence: localTextRoutingEvidence, DescriptorFingerprint: "41e10b5022bb30e0f9529368a93385e958da8ec778081820c471de21abee2917", InputKind: FormatInputOriginalFile},
-	{CatalogID: "epub", Capability: FormatCapabilityText, Evidence: localTextRoutingEvidence, DescriptorFingerprint: "37ffe18cbef63d474d4a543ae7d07f3975323b66bd64a0c6805c6f35202dc75f", InputKind: FormatInputOriginalFile},
-	{CatalogID: "epub", Capability: FormatCapabilityText, Evidence: localTextRoutingEvidence, DescriptorFingerprint: "41e10b5022bb30e0f9529368a93385e958da8ec778081820c471de21abee2917", InputKind: FormatInputOriginalFile},
-	{CatalogID: "mhtml", Capability: FormatCapabilityText, Evidence: localTextRoutingEvidence, DescriptorFingerprint: "37ffe18cbef63d474d4a543ae7d07f3975323b66bd64a0c6805c6f35202dc75f", InputKind: FormatInputOriginalFile},
-	{CatalogID: "mhtml", Capability: FormatCapabilityText, Evidence: localTextRoutingEvidence, DescriptorFingerprint: "41e10b5022bb30e0f9529368a93385e958da8ec778081820c471de21abee2917", InputKind: FormatInputOriginalFile},
-	{CatalogID: "pdf", Capability: FormatCapabilityText, Evidence: localTextRoutingEvidence, DescriptorFingerprint: "37ffe18cbef63d474d4a543ae7d07f3975323b66bd64a0c6805c6f35202dc75f", InputKind: FormatInputOriginalFile},
-	{CatalogID: "pdf", Capability: FormatCapabilityText, Evidence: localTextRoutingEvidence, DescriptorFingerprint: "41e10b5022bb30e0f9529368a93385e958da8ec778081820c471de21abee2917", InputKind: FormatInputOriginalFile},
-	{CatalogID: "docx", Capability: FormatCapabilityText, Evidence: localTextRoutingEvidence, DescriptorFingerprint: "37ffe18cbef63d474d4a543ae7d07f3975323b66bd64a0c6805c6f35202dc75f", InputKind: FormatInputOriginalFile},
-	{CatalogID: "docx", Capability: FormatCapabilityText, Evidence: localTextRoutingEvidence, DescriptorFingerprint: "41e10b5022bb30e0f9529368a93385e958da8ec778081820c471de21abee2917", InputKind: FormatInputOriginalFile},
-	{CatalogID: "pptx", Capability: FormatCapabilityText, Evidence: localTextRoutingEvidence, DescriptorFingerprint: "37ffe18cbef63d474d4a543ae7d07f3975323b66bd64a0c6805c6f35202dc75f", InputKind: FormatInputOriginalFile},
-	{CatalogID: "pptx", Capability: FormatCapabilityText, Evidence: localTextRoutingEvidence, DescriptorFingerprint: "41e10b5022bb30e0f9529368a93385e958da8ec778081820c471de21abee2917", InputKind: FormatInputOriginalFile},
-	{CatalogID: "xlsx", Capability: FormatCapabilityText, Evidence: localTextRoutingEvidence, DescriptorFingerprint: "37ffe18cbef63d474d4a543ae7d07f3975323b66bd64a0c6805c6f35202dc75f", InputKind: FormatInputOriginalFile},
-	{CatalogID: "xlsx", Capability: FormatCapabilityText, Evidence: localTextRoutingEvidence, DescriptorFingerprint: "41e10b5022bb30e0f9529368a93385e958da8ec778081820c471de21abee2917", InputKind: FormatInputOriginalFile},
+	{CatalogID: "eml", Capability: FormatCapabilityText, Evidence: localTextRoutingEvidence, DescriptorFingerprint: "1ec79a2291265a02ee66f3b65c8704aee73bd34f7c4915030a9f1db6f90c5ffe", InputKind: FormatInputOriginalFile},
+	{CatalogID: "eml", Capability: FormatCapabilityText, Evidence: localTextRoutingEvidence, DescriptorFingerprint: "b2e9b0e8057abfdb251d6af535dcdc5a56f0e49914cc1a20c25b8237fd423c5d", InputKind: FormatInputOriginalFile},
+	{CatalogID: "epub", Capability: FormatCapabilityText, Evidence: localTextRoutingEvidence, DescriptorFingerprint: "1ec79a2291265a02ee66f3b65c8704aee73bd34f7c4915030a9f1db6f90c5ffe", InputKind: FormatInputOriginalFile},
+	{CatalogID: "epub", Capability: FormatCapabilityText, Evidence: localTextRoutingEvidence, DescriptorFingerprint: "b2e9b0e8057abfdb251d6af535dcdc5a56f0e49914cc1a20c25b8237fd423c5d", InputKind: FormatInputOriginalFile},
+	{CatalogID: "mhtml", Capability: FormatCapabilityText, Evidence: localTextRoutingEvidence, DescriptorFingerprint: "1ec79a2291265a02ee66f3b65c8704aee73bd34f7c4915030a9f1db6f90c5ffe", InputKind: FormatInputOriginalFile},
+	{CatalogID: "mhtml", Capability: FormatCapabilityText, Evidence: localTextRoutingEvidence, DescriptorFingerprint: "b2e9b0e8057abfdb251d6af535dcdc5a56f0e49914cc1a20c25b8237fd423c5d", InputKind: FormatInputOriginalFile},
+	{CatalogID: "pdf", Capability: FormatCapabilityText, Evidence: localTextRoutingEvidence, DescriptorFingerprint: "1ec79a2291265a02ee66f3b65c8704aee73bd34f7c4915030a9f1db6f90c5ffe", InputKind: FormatInputOriginalFile},
+	{CatalogID: "pdf", Capability: FormatCapabilityText, Evidence: localTextRoutingEvidence, DescriptorFingerprint: "b2e9b0e8057abfdb251d6af535dcdc5a56f0e49914cc1a20c25b8237fd423c5d", InputKind: FormatInputOriginalFile},
+	{CatalogID: "docx", Capability: FormatCapabilityText, Evidence: localTextRoutingEvidence, DescriptorFingerprint: "1ec79a2291265a02ee66f3b65c8704aee73bd34f7c4915030a9f1db6f90c5ffe", InputKind: FormatInputOriginalFile},
+	{CatalogID: "docx", Capability: FormatCapabilityText, Evidence: localTextRoutingEvidence, DescriptorFingerprint: "b2e9b0e8057abfdb251d6af535dcdc5a56f0e49914cc1a20c25b8237fd423c5d", InputKind: FormatInputOriginalFile},
+	{CatalogID: "pptx", Capability: FormatCapabilityText, Evidence: localTextRoutingEvidence, DescriptorFingerprint: "1ec79a2291265a02ee66f3b65c8704aee73bd34f7c4915030a9f1db6f90c5ffe", InputKind: FormatInputOriginalFile},
+	{CatalogID: "pptx", Capability: FormatCapabilityText, Evidence: localTextRoutingEvidence, DescriptorFingerprint: "b2e9b0e8057abfdb251d6af535dcdc5a56f0e49914cc1a20c25b8237fd423c5d", InputKind: FormatInputOriginalFile},
+	{CatalogID: "xlsx", Capability: FormatCapabilityText, Evidence: localTextRoutingEvidence, DescriptorFingerprint: "1ec79a2291265a02ee66f3b65c8704aee73bd34f7c4915030a9f1db6f90c5ffe", InputKind: FormatInputOriginalFile},
+	{CatalogID: "xlsx", Capability: FormatCapabilityText, Evidence: localTextRoutingEvidence, DescriptorFingerprint: "b2e9b0e8057abfdb251d6af535dcdc5a56f0e49914cc1a20c25b8237fd423c5d", InputKind: FormatInputOriginalFile},
 	{CatalogID: "mp3", Capability: FormatCapabilityMetadata, Evidence: "TestExtractID3TextEncodingsAndFrameBoundary", ImplementationID: sourceMetadataExtractorID, InputKind: FormatInputOriginalFile},
 	{CatalogID: "mp4", Capability: FormatCapabilityDetect, Evidence: "TestDetectBytesRecognizesSupportedContainers", ImplementationID: mediaDetectionID, InputKind: FormatInputOriginalFile},
 	{CatalogID: "mp4", Capability: FormatCapabilityMetadata, Evidence: "TestExtractSourceMetadataReadsMP4CreationTime", ImplementationID: sourceMetadataExtractorID, InputKind: FormatInputOriginalFile},

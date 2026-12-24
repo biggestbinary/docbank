@@ -177,6 +177,7 @@ Authoritative chronological ledger of every change on `biggestbinary/docbank` re
 | #52 (this PR) | feature | `document/media` (`InspectionPolicy.NativeOffice`), `document/ooxml`, `document/localtext`, `document` (`HyperlinkTargetsDroppedWarning`): a DOCX, XLSX or PPTX whose only external relationships are exact hyperlink relationships is admitted. The reader drops the target, keeps the anchor text, never fetches, and records `hyperlink_targets_dropped.N`; any other external relationship still refuses the file. Policies `ooxml/v2`, `localtext/v3`; `BeforeHyperlinkDrop` rebuilds the #50 identity and `internal/config` carries its consent forward. | Real Office files nearly always carry hyperlinks, and #50 refused all of them as `external_reference` (kata `ws9s`, owner decision 2026-12-24). | upstream candidate (2b); not submitted |
 | #53 (this PR) | refactor | `internal/daemonconn`, `cmd/docbank`, `docs/configuration.md`, `docs/internal/daemon-api-design.md`, `scripts/fork-evals`: delete `daemonconn.WriteRecord` and its tests. The daemon makes the vault root a private `0700` directory (`safefileio.EnsurePrivateDirShallow`) and calls Kit's `RuntimeStore.Write` again; `TestDaemonRuntimeRecordLivesInPrivateVaultFolder` proves the folder is private and the record keeps its path and schema. The `runtime-perms` eval and its `NoAPIKey` option are removed. The record file is `0644` inside the private folder until Kit ships a private write. | Upstream closed its copy of the wrapper; the private folder already keeps other users out, and the fork carried about 90 lines of Kit's store logic for defense in depth (kata `bmab`, owner decision 2026-12-24). | fork-only until Kit offers a private write |
 | #54 (this PR) | feature | `document` (`unheaded_parts.go`, `IndexMarkdownSections`, `BuildRenditionV1`), `internal/processing` (`text_sections.go`), `internal/daemonconn`: a retained document with no headings and more than 16,000 bytes is cut into `part-N` sections (at a unit separator, else a blank line, a line break, or a character boundary), in the text outline, in the rendition units and lexical segments, and in search locators; `read_text_section` reads a part by anchor. `scripts/fork-evals/unheaded-sections` measures it. Semantic chunks of such a document stay unplaced. No policy or contract version change: existing renditions keep one section until processed again. | A long text, JSON or PDF file with no headings was one section: a hit could not say where it matched and a citation named the whole file (kata `nv1a`, hfnp finding: 1,017 text, 124 JSON and 83 PDF documents on the owner vault). | upstream candidate (3); not submitted |
+| #55 (this PR) | upstream-sync | Merge `kenn-io/docbank:main` (`943f9f1e`, 144 commits). Resolutions: PostgreSQL migration `000009_ingest_source_lookup` → `000012` (upstream took `000009`–`000011`) with a schema-53 contract, and the fork upgrade test covers fork schemas 50 and 51; `document/internal/pdfpage` reads pages through upstream's leased `ReadPDFTextPages`; daemon protocol `151`; `kit` pinned to upstream's version; package-size ceilings for `cmd/docbank`, `internal/processing` and `internal/store` set just above their merged size. Removed as redundant: fork per-page PDF OCR in `document/pdftext` (`ocr.go`, `OCRProfile`, `localtext.Profile.PDFOCR`), `pagerender.RenderPages`, `ocr.LocalProcessor`, `glmocr.SingleAttempt`/`LocalOnly`/`PolicyFingerprint`, the `pdf-ocr` eval and its docs section. Kept: `providerhttp.NewLoopbackClient` (used by `docling` and `[local_layout]`). `localtext.Profile.Earlier` (`BeforeNativeOffice`, `BeforeHyperlinkDrop`, `BeforeEPUBv4`) replaces the `BeforeNativeOffice` and `BeforeHyperlinkDrop` flags, so consent given under the fork's epub/v3 composite carries over to the epub/v4 one. Retained-version fence test: plain-text extraction no longer makes retained versions searchable upstream. | Stay current with upstream. Upstream #1958 serves scanned PDFs through the image reader, which the daemon wires up; the fork OCR path had no caller. Without the new earlier identity, upgraded vaults would lose `local-text` consent because upstream's EPUB change altered the composite fingerprint. | fork-only (sync) |
 
 Fork-only paths, excluded from every series: `FORK.md`, `scripts/fork-evals/`,
 the `eval` target in `Makefile`, the `docbank_eval` lines in `.golangci.yml`
@@ -239,7 +240,7 @@ POSIX-only Office test path; series 3 and 4 both used protocol `144`. Windows
 runs themselves have not been done here.
 
 Land them in this order (owner to confirm): 1, 2a, 2b1, 2b2, 3, then 4. Series 3 adds one SQLite index
-and one PostgreSQL migration (`000009_ingest_source_lookup`) with its schema
+and one PostgreSQL migration (`000012_ingest_source_lookup`) with its schema
 contract file, which also lifts the schema contract test.
 
 How this differs from the starting classification: #8 moved from series 1 to
@@ -304,7 +305,7 @@ Decision: PR (send upstream), Fork (keep on fork only), Remove.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Private vault folder for the runtime record (#1, #53) | Fork | ✅ live `daemon status` reads it | ✅ `WriteRecord` deleted (#53) | ⏳ pxgy | — | ❌ | ❌ |
 | 1 | Windows protected DACL (#1) | Remove | ❌ Linux only | — | — | — | — | — |
-| 1 | Per-page PDF text-or-OCR (#5, #19) | Fork | ❌ daemon never sets `PDFOCR` | ⏳ fake version UUID (pxgy); receipt counts fixed (#44) | ✅ GLM-OCR endpoint loop dropped (#44) | — | — | — |
+| 1 | Per-page PDF text-or-OCR (#5, #19) | Remove | ❌ daemon never set `PDFOCR`; upstream #1958 reads scanned PDF pages with the image reader | ✅ removed in the `943f9f1e` sync | — | — | — | — |
 | 2a | Web archives: MHTML, MHT, Confluence Word `.doc` (#7, #9, #11, #20) | PR | ✅ 93 of 100 sampled Confluence `.doc` files are MHTML | ✅ fuzz claim removed; malformed CSS fails closed; undecodable bytes stay uncharged by decision (this PR) | ✅ CSS matrix repeat dropped (#44) | — | ❌ | ❌ |
 | 2a | Sandboxed Office renditions (#6) | Fork | ❌ `[office_pdf]` not configured; ODF and Visio needed after the_librarian#8v3h | ⏳ explicit `officeRuntimeFor` (pxgy) | ⏳ pxgy | — | — | — |
 | 3 | Lane scores, floor, actual mode (#3, #12) | PR | ✅ `docbank_retriever.py` | ✅ | ✅ error-prose asserts dropped (#44) | ❌ eval (pxgy) | ❌ | ❌ |
@@ -314,7 +315,7 @@ Decision: PR (send upstream), Fork (keep on fork only), Remove.
 | 2b1 | Office runtime once, shared PDF page reader (#21, #8) | PR | ✅ the_librarian `docbank_extractor.py`, owner-scripts `vault-sync.py` | ✅ split (50gn) | ✅ duplicate tests dropped (50gn) | — | ❌ | ❌ |
 | 2b2 | Local-text routing, consent carry-over, replay (#14, #15, #18) | PR | ✅ the_librarian `docbank_extractor.py`, `docbank_retriever.py`; collector `email.py` | ✅ split and simplified (50gn) | ✅ duplicate tests dropped (50gn) | ⏳ re-run the eval on 2b2 | ❌ | ❌ |
 | 2b2 | Warnings on rendition text windows; `localtext.Profile.PDFOCR` | Remove | ❌ no consumer reads them (`docbank_reads.py`, live config) | ✅ removed from 2b2 (50gn) | — | — | — | — |
-| 2b | OCR for pages without text (`7f4d6e10e`), `local-text-upgrade` eval | Fork | ❌ scans go to local Docling (`docbank_extractor.py`) | — | — | — | — | — |
+| 2b | OCR for pages without text (`7f4d6e10e`), `local-text-upgrade` eval | Remove (OCR); Fork (eval) | ❌ scans go to local Docling (`docbank_extractor.py`); upstream #1958 covers scanned pages | ✅ OCR removed in the `943f9f1e` sync | — | — | — | — |
 | 4 | `[intake] api_only`, `GET /api/v1/restrictions` (#2, #10, #26) | PR | ✅ live vault config, `docbank_document_store.py` | ⏳ squash fixup, protocol 145 (pxgy) | ⏳ pxgy | — | ❌ | ❌ |
 | 4 | `[mcp] tools` (#26) | PR | ✅ live vault sets `tools = []`: no docbank MCP tools reach agent context | ⏳ with the row above | ⏳ pxgy | — | ❌ | ❌ |
 | 4 | Unknown MCP tool name fails startup (#26) | Fork | ❌ never runs with an empty list | — | — | — | — | — |
@@ -355,7 +356,10 @@ inside the private folder, so a copy taken out of the vault is readable. Once
 the library releases a private write, bump it and the file becomes `0600`. The
 `runtime-perms` eval is removed with the code it measured.
 
-**Per-page text-or-OCR for PDFs (#5, #19).** A PDF with a text layer on some
+**Per-page text-or-OCR for PDFs (#5, #19). Removed from the fork in the
+`943f9f1e` sync:** upstream #1958 reads scanned PDF pages with the image
+reader, and no fork caller set `PDFOCR`. The note is kept for history.
+A PDF with a text layer on some
 pages and scans on others either lost the scanned pages or failed the whole
 document when one OCR call failed. Each page now uses its embedded text when
 readable and falls back to local OCR otherwise, retries a failing page, and

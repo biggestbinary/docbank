@@ -946,7 +946,7 @@ func (files *filesystemIngest) addOne(
 		}
 	}
 	files.pending = append(files.pending, file)
-	if len(files.pending) < 32 {
+	if len(files.pending) < localBatchSize {
 		return nil
 	}
 	return files.flush(ctx, rep, progress)
@@ -1213,7 +1213,7 @@ func (ing *Ingester) prepareLocalFileWith(
 			sourcePath, ErrSourceChanged)
 	}
 
-	head := make([]byte, 512)
+	head := make([]byte, MIMESniffBytes(sourcePath))
 	n, err := io.ReadFull(f, head)
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 		if hint := placeholderReadHint(err); hint != "" {

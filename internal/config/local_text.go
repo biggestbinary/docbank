@@ -35,6 +35,7 @@ type LocalTextSelection struct {
 }
 
 type LocalTextServer struct {
+	APIKeyFile string `json:"api_key_file,omitempty"`
 	Server     string `json:"server"`
 	Model      string `json:"model"`
 	Dimensions int    `json:"dimensions"`
@@ -63,7 +64,7 @@ func (c Config) WithLocalText(model string) (Config, error) {
 	var rendition RenditionProfileConfig
 	if c.LocalTextRendition != nil {
 		rendition = *c.LocalTextRendition
-	} else if rendition, err = localTextCompositeRendition(c.OfficePDF != nil, false, false); err != nil {
+	} else if rendition, err = localTextCompositeRendition(c.OfficePDF != nil, localtext.Current); err != nil {
 		return c, err
 	}
 	h := localTextFingerprint
@@ -124,9 +125,8 @@ func localTextRendition(adapter string, descriptor document.RenditionDescriptor,
 	}
 }
 
-func localTextCompositeRendition(office, beforeNativeOffice, beforeHyperlinkDrop bool) (RenditionProfileConfig, error) {
-	descriptor, err := localtext.Descriptor(localtext.Profile{OfficeEnabled: office,
-		BeforeNativeOffice: beforeNativeOffice, BeforeHyperlinkDrop: beforeHyperlinkDrop})
+func localTextCompositeRendition(office bool, release localtext.Release) (RenditionProfileConfig, error) {
+	descriptor, err := localtext.Descriptor(localtext.Profile{OfficeEnabled: office, Earlier: release})
 	if err != nil {
 		return RenditionProfileConfig{}, err
 	}
@@ -142,9 +142,8 @@ var earlierLocalTextOffice = OfficePDFConfig{LibreOffice: filepath.Join(os.TempD
 // EarlierLocalTextConfigs returns copies of the config under which the
 // built-in local-text profile held a different rendition identity: the
 // plain-text-only reader every earlier release shipped, the composite reader
-// with [office_pdf] switched, and the composite from before DOCX, XLSX and PPTX
-// had a native reader, and the first native release that refused every external
-// relationship, each with and without [office_pdf]. Consent binds to the
+// with [office_pdf] switched, and, with and without [office_pdf], each earlier
+// composite in localtext.Releases. Consent binds to the
 // exact profile fingerprint, so the daemon reads each earlier identity's consent and carries
 // it forward instead of silently dropping an upgraded vault's approval.
 func (c Config) EarlierLocalTextConfigs() ([]Config, error) {
@@ -162,11 +161,10 @@ func (c Config) EarlierLocalTextConfigs() ([]Config, error) {
 	}
 	configs := []Config{legacy, toggled}
 	// Each earlier composite held one identity for each [office_pdf] setting,
-	// whichever one the operator has now: the converter-only release, then the
-	// first native Office release that refused every external relationship.
-	for _, beforeHyperlinkDrop := range []bool{false, true} {
+	// whichever one the operator has now.
+	for _, release := range localtext.Releases {
 		for _, withOffice := range []bool{true, false} {
-			rendition, err := localTextCompositeRendition(withOffice, !beforeHyperlinkDrop, beforeHyperlinkDrop)
+			rendition, err := localTextCompositeRendition(withOffice, release)
 			if err != nil {
 				return nil, err
 			}

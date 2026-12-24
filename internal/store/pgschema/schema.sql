@@ -726,6 +726,7 @@ CREATE TABLE {{schema}}.package_import_jobs (
     job_json BYTEA NOT NULL,
     created_at TEXT COLLATE "C" NOT NULL,
     updated_at TEXT COLLATE "C" NOT NULL,
+    failure_code TEXT COLLATE "C" NOT NULL DEFAULT '',
     UNIQUE(owner, operation_id),
     UNIQUE(package_id)
 );
@@ -945,6 +946,7 @@ CREATE TABLE {{schema}}.watch_sources (
     node_id    BIGINT NOT NULL UNIQUE,
     blob_hash  TEXT COLLATE "C" NOT NULL,
     size       BIGINT NOT NULL,
+    pending_version_id TEXT COLLATE "C",
     PRIMARY KEY (watch_name, source_ref)
 );
 
@@ -1174,6 +1176,8 @@ CREATE TABLE {{schema}}.embedding_generation_inputs (
     PRIMARY KEY (generation_id, input_id),
     UNIQUE (generation_id, input_order)
 );
+
+CREATE INDEX embedding_generation_inputs_checksum ON {{schema}}.embedding_generation_inputs(rendered_checksum, input_order, generation_id);
 
 CREATE TABLE {{schema}}.embedding_explicit_requests (
     generation_id TEXT COLLATE "C" NOT NULL,

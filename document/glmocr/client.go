@@ -3,7 +3,9 @@ package glmocr
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -11,14 +13,15 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
 	"go.kenn.io/docbank/document"
-	"go.kenn.io/docbank/document/internal/providerutil"
 	"go.kenn.io/docbank/document/ocr"
 	"go.kenn.io/docbank/document/providerhttp"
 )
@@ -30,9 +33,6 @@ const (
 	MaxTimeout           = 30 * time.Minute
 	MaxRetries           = 10
 	MaxRetryDelay        = time.Minute
-	// SingleAttempt is the ClientConfig.MaxRetries value that makes every
-	// Process call one request. Use it when the caller owns the retry budget.
-	SingleAttempt = -1
 )
 
 var acceptedMediaTypes = map[string]string{
@@ -49,9 +49,7 @@ func SupportedMediaTypes() []string {
 
 // ClientConfig contains bounded transport settings outside policy identity.
 type ClientConfig struct {
-	Timeout time.Duration
-	// MaxRetries is how many times one Process call retries a transient
-	// failure. Zero selects DefaultMaxRetries and SingleAttempt disables retries.
+	Timeout       time.Duration
 	MaxRetries    int
 	MaxRetryDelay time.Duration
 	HTTPClient    *http.Client
@@ -68,11 +66,9 @@ type transport struct {
 	http          *http.Client
 	maxRetries    int
 	maxRetryDelay time.Duration
-	// enforcedLoopback is true when newTransport built the loopback-only transport.
-	enforcedLoopback bool
 }
 
-var _ ocr.LocalProcessor = (*Client)(nil)
+var _ ocr.Processor = (*Client)(nil)
 
 // NewClient validates transport settings without making a request.
 func NewClient(policy Policy, config ClientConfig) (*Client, error) {
@@ -87,32 +83,55 @@ func NewClient(policy Policy, config ClientConfig) (*Client, error) {
 }
 
 func newTransport(endpointURL string, config ClientConfig) (transport, error) {
-	if !providerutil.Bounded(&config.Timeout, DefaultTimeout, MaxTimeout) {
+	if config.Timeout == 0 {
+		config.Timeout = DefaultTimeout
+	}
+	if config.Timeout < 0 || config.Timeout > MaxTimeout {
 		return transport{}, errors.New("GLM-OCR timeout is outside package bounds")
 	}
-	if config.MaxRetries == SingleAttempt {
-		config.MaxRetries = 0
-	} else if config.MaxRetries < 0 || !providerutil.Bounded(&config.MaxRetries, DefaultMaxRetries, MaxRetries) {
+	if config.MaxRetries < 0 || config.MaxRetries > MaxRetries {
 		return transport{}, errors.New("GLM-OCR max retries is outside package bounds")
 	}
-	if !providerutil.Bounded(&config.MaxRetryDelay, DefaultMaxRetryDelay, MaxRetryDelay) {
+	if config.MaxRetries == 0 {
+		config.MaxRetries = DefaultMaxRetries
+	}
+	if config.MaxRetryDelay == 0 {
+		config.MaxRetryDelay = DefaultMaxRetryDelay
+	}
+	if config.MaxRetryDelay < 0 || config.MaxRetryDelay > MaxRetryDelay {
 		return transport{}, errors.New("GLM-OCR retry delay is outside package bounds")
 	}
 	httpClient := config.HTTPClient
-	enforcedLoopback := httpClient == nil
 	if httpClient == nil {
-		loopback, err := providerhttp.NewLoopbackClient(endpointURL, config.Timeout)
+		endpoint, err := url.Parse(endpointURL)
 		if err != nil {
-			return transport{}, fmt.Errorf("GLM-OCR egress: %w", err)
+			return transport{}, fmt.Errorf("parse GLM-OCR endpoint for egress: %w", err)
 		}
-		httpClient = loopback
+		port, err := strconv.ParseUint(endpoint.Port(), 10, 16)
+		if err != nil || port == 0 {
+			return transport{}, errors.New("GLM-OCR endpoint has an invalid egress port")
+		}
+		egress, err := providerhttp.NewTransport(providerhttp.EgressPolicy{
+			Scheme: endpoint.Scheme, Host: endpoint.Hostname(), Port: uint16(port),
+			AllowedCIDRs: []netip.Prefix{
+				netip.MustParsePrefix("127.0.0.0/8"),
+				netip.MustParsePrefix("::1/128"),
+			},
+			ProxyMode: providerhttp.ProxyDisabled,
+		}, nil)
+		if err != nil {
+			return transport{}, fmt.Errorf("create GLM-OCR egress transport: %w", err)
+		}
+		httpClient = &http.Client{
+			Timeout: config.Timeout, Transport: egress, CheckRedirect: providerhttp.RefuseRedirects,
+		}
 	} else {
 		httpClient = providerhttp.IsolateClient(httpClient)
 		if httpClient.Timeout <= 0 || httpClient.Timeout > config.Timeout {
 			httpClient.Timeout = config.Timeout
 		}
 	}
-	return transport{http: httpClient, maxRetries: config.MaxRetries, maxRetryDelay: config.MaxRetryDelay, enforcedLoopback: enforcedLoopback}, nil
+	return transport{http: httpClient, maxRetries: config.MaxRetries, maxRetryDelay: config.MaxRetryDelay}, nil
 }
 
 // Identity returns the pinned local provider/model identity.
@@ -121,22 +140,6 @@ func (c *Client) Identity() ocr.Identity {
 		return ocr.Identity{}
 	}
 	return c.policy.identity
-}
-
-// LocalOnly reports whether every request provably stays on the loopback host.
-// NewPolicy rejects any other endpoint, and the default transport dials only
-// loopback addresses without a proxy. A client built with a caller-supplied
-// HTTPClient is not local-only, because that transport can proxy or dial
-// elsewhere.
-func (c *Client) LocalOnly() bool { return c != nil && c.enforcedLoopback }
-
-// PolicyFingerprint returns the stable digest of endpoint, artifacts, bounds
-// and normalization.
-func (c *Client) PolicyFingerprint() string {
-	if c == nil {
-		return ""
-	}
-	return c.policy.fingerprint
 }
 
 // Process verifies a bounded source, calls the structured document endpoint,
@@ -241,7 +244,8 @@ func readSource(ctx context.Context, source ocr.Source, maxBytes int64, accepted
 	if int64(len(content)) != source.Size {
 		return nil, &ocr.ProviderError{Kind: ocr.ErrorInvalidInput, Cause: errors.New("GLM-OCR source size mismatch")}
 	}
-	if providerutil.SHA256Hex(content) != source.SHA256 {
+	digest := sha256.Sum256(content)
+	if hex.EncodeToString(digest[:]) != source.SHA256 {
 		return nil, &ocr.ProviderError{Kind: ocr.ErrorInvalidInput, Cause: errors.New("GLM-OCR source hash mismatch")}
 	}
 	if detected := detectMediaType(content); detected != source.MediaType {

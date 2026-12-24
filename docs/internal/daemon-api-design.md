@@ -634,8 +634,9 @@ authority.
 The original must exist before a caption or transcript artifact can be
 retained. A caption uses `application/x-subrip` and the built-in
 `supplied-captions` profile. The local `document/mediatranscript` parser keeps
-cue timing and styling tags, checks every cue against the measured recording
-duration, and records supplied provenance. The existing
+cue timing and styling tags. The profile cuts cue ends to the measured recording
+duration, rejects the file if any cue starts at or after that duration, and
+records supplied provenance. The existing
 `supplied-transcript` profile remains unchanged. Captions retained before this
 profile exists need an explicit retry. A transcript reaches a rendition only
 after the caller reviews a processing plan, grants consent, and requests an
@@ -748,3 +749,5 @@ Ownership and claim failures return HTTP 409 with distinct problem codes:
 `POST /api/v1/backup/forget` accepts exact `snapshot_ids`, `dry_run`, `allow_empty`, and `force_unlock`. Empty selections return 422; last-snapshot and retained-parent conflicts return 409. Unknown selected snapshot IDs return 404; filesystem I/O failures remain server errors. `POST /api/v1/backup/prune` accepts `dry_run` and `force_unlock`. Both accept the existing repository selection, require the master API credential, and reject browser mutations. Explicit repository paths remain loopback-only. Both routes exempt maintenance from the ordinary request timeout and retain caller cancellation.
 
 Cleanup responses report planned and completed work. Error envelopes retain `backup_forget` or `backup_prune` reports, including partial progress. The daemon client preserves these reports for text and JSON CLI output before returning the original error. Protocol 87 carries these summaries and operations. Protocol 97 carries installation-bound ownership checks and fingerprinted claim operations. Protocol 98 carries runtime backup schedule and Hidden unlock lifetime settings. Fresh-home recovery uses a temporary daemon home and restores into a separate target, then starts the restored vault as described in the [backup guide](../usage/backup.md#recover-on-a-fresh-installation).
+
+Rendition resolution filters media versions by caller visibility before keyset paging with `after_node_id`. Hidden and absent versions look the same. Reads of revoked media are refused.

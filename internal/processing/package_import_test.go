@@ -14,16 +14,21 @@ import (
 	"mime"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/docbank/internal/blob"
 	"go.kenn.io/docbank/internal/canonical"
 	"go.kenn.io/docbank/internal/loadfile"
 	"go.kenn.io/docbank/internal/store"
+	"go.kenn.io/kit/pack"
+	"go.kenn.io/kit/packstore"
 	"golang.org/x/image/tiff"
 )
 
@@ -71,6 +76,16 @@ func newPackageImportTestEnvOptions(t *testing.T, count int, acceptPartial, with
 func buildPackageImportFixture(t *testing.T, openCatalog openPackageImportCatalog, count int, acceptPartial, withPages, indexText bool,
 	nativeName string, nativeContent []byte, families ...loadfile.Family) *packageImportTestEnv {
 	t.Helper()
+	pages := 0
+	if withPages {
+		pages = 2
+	}
+	return buildPackageImportPages(t, openCatalog, count, acceptPartial, pages, indexText, nativeName, nativeContent, families...)
+}
+
+func buildPackageImportPages(t *testing.T, openCatalog openPackageImportCatalog, count int, acceptPartial bool, firstPages int, indexText bool,
+	nativeName string, nativeContent []byte, families ...loadfile.Family) *packageImportTestEnv {
+	t.Helper()
 	ctx := t.Context()
 	catalog, blobs := packageImportStorage(t, openCatalog)
 
@@ -86,6 +101,8 @@ func buildPackageImportFixture(t *testing.T, openCatalog openPackageImportCatalo
 		content := []byte("Synthetic native document " + letter + "\n")
 		if index == 0 && nativeName != "" {
 			name, content = nativeName, nativeContent
+		} else if nativeName == "" && nativeContent != nil {
+			content = nativeContent // every record shares these bytes
 		}
 		contents[index] = content
 		require.NoError(t, os.WriteFile(filepath.Join(root, "VOL001", name), content, 0o600))
@@ -103,8 +120,8 @@ func buildPackageImportFixture(t *testing.T, openCatalog openPackageImportCatalo
 			recordFiles = append(recordFiles, textRef)
 		}
 		labelNumber := index + 1
-		if withPages && index > 0 {
-			labelNumber++
+		if firstPages > 0 && index > 0 {
+			labelNumber += firstPages - 1
 		}
 		label := fmt.Sprintf("EXT00000%d", labelNumber)
 		records = append(records, loadfile.Record{RowID: "row-" + letter, DocID: "DOC-" + letter,
@@ -115,10 +132,10 @@ func buildPackageImportFixture(t *testing.T, openCatalog openPackageImportCatalo
 		if index < len(families) {
 			records[index].Family = families[index]
 		}
-		if withPages {
+		if firstPages > 0 {
 			pageCount := 1
 			if index == 0 {
-				pageCount = 2
+				pageCount = firstPages
 			} else {
 				records[index].Family.ParentDocID = "DOC-A"
 			}
@@ -132,7 +149,7 @@ func buildPackageImportFixture(t *testing.T, openCatalog openPackageImportCatalo
 					Declared: pageName, SHA256: packageImportTestHash(pageBytes), Size: int64(len(pageBytes)), Status: "available"})
 				labelNumber := index + page
 				if index > 0 {
-					labelNumber++
+					labelNumber += firstPages - 1
 				}
 				imageKey := fmt.Sprintf("EXT00000%d", labelNumber)
 				images = append(images, loadfile.ImageRef{ImageKey: imageKey,
@@ -282,6 +299,36 @@ func TestPackageRecordLabelsKeepReceivedAndAssignedProvenanceSeparate(t *testing
 	require.Equal(t, "CASE000002", assigned[1].Label)
 }
 
+func TestPackageImportWorkerReclaimsInterruptedImportOnStartup(t *testing.T) {
+	t.Parallel()
+	checkPackageImportWorkerReclaimsInterruptedImportOnStartup(t, sqlitePackageImportCatalog)
+}
+
+func checkPackageImportWorkerReclaimsInterruptedImportOnStartup(t *testing.T, openCatalog openPackageImportCatalog) {
+	t.Helper()
+	env := buildPackageImportFixture(t, openCatalog, 1, false, false, false, "", nil)
+	cfg := env.config()
+	_, err := env.Catalog.ClaimPackageImportJob(t.Context(), cfg.Owner, 5*time.Minute)
+	require.NoError(t, err)
+
+	// Stop at the first empty poll, before the worker can sleep or the lease expires.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cfg.Mutate = func(_ context.Context, fn func() error) error {
+		err := fn()
+		if errors.Is(err, store.ErrNotFound) {
+			cancel()
+		}
+		return err
+	}
+	worker, err := NewPackageImportWorker(cfg)
+	require.NoError(t, err)
+	require.ErrorIs(t, worker.Run(ctx), context.Canceled)
+	pkg, err := env.Catalog.Package(t.Context(), env.PackageID)
+	require.NoError(t, err)
+	require.Equal(t, "complete", pkg.State)
+}
+
 func TestPackageImportWorkerResumesAfterCommittedRecord(t *testing.T) {
 	t.Parallel()
 	checkPackageImportWorkerResumesAfterCommittedRecord(t, sqlitePackageImportCatalog)
@@ -324,6 +371,65 @@ func checkPackageImportWorkerResumesAfterCommittedRecord(t *testing.T, openCatal
 	require.NoError(t, err)
 	require.Equal(t, "complete", pkg.State)
 	require.Equal(t, 2, pkg.MemberCount)
+}
+
+func TestPackageImportResumeAfterMoveImportsOneCopy(t *testing.T) {
+	t.Parallel()
+	env := newPackageImportTestEnv(t, 2, false)
+	ctx := t.Context()
+	firstKey, err := store.PackageRecordKey("VOL001/DATA.DAT", 1, "DOC-A")
+	require.NoError(t, err)
+	secondKey, err := store.PackageRecordKey("VOL001/DATA.DAT", 2, "DOC-B")
+	require.NoError(t, err)
+	secondPath := "/" + env.PackageID + "/" + store.PackageOccurrenceID(env.PackageID, secondKey) + "-00-native.txt"
+	injected := errors.New("synthetic interruption after first receipt")
+	var interrupted atomic.Bool
+	config := env.config()
+	config.Mutate = func(ctx context.Context, fn func() error) error {
+		if _, headErr := env.Catalog.PackageImportHead(ctx, env.PackageID, firstKey); headErr == nil && interrupted.CompareAndSwap(false, true) {
+			return injected
+		}
+		return fn()
+	}
+	worker, err := NewPackageImportWorker(config)
+	require.NoError(t, err)
+	_, err = worker.ProcessOnce(ctx)
+	require.ErrorIs(t, err, injected)
+	// The user can move only what the vault already shows.
+	if _, _, err = env.Catalog.MovePath(ctx, secondPath, "/saved.txt"); err != nil {
+		require.ErrorIs(t, err, store.ErrNotFound)
+	}
+
+	resumed, err := NewPackageImportWorker(env.config())
+	require.NoError(t, err)
+	_, err = resumed.ProcessOnce(ctx)
+	require.NoError(t, err)
+	_, savedErr := env.Catalog.NodeByPath(ctx, "/saved.txt")
+	_, importedErr := env.Catalog.NodeByPath(ctx, secondPath)
+	require.NotEqual(t, savedErr == nil, importedErr == nil, "resume imported a second copy")
+}
+
+func TestPackageImportSavesAgainBytesRemovedBeforePublication(t *testing.T) {
+	t.Parallel()
+	env := newPackageImportTestEnv(t, 2, false)
+	second := packageImportTestHash(env.Contents[1])
+	var removed atomic.Bool
+	config := env.config()
+	config.Mutate = func(ctx context.Context, fn func() error) error {
+		err := fn()
+		if found, _ := env.Blobs.HasLoose(second, int64(len(env.Contents[1]))); found && removed.CompareAndSwap(false, true) {
+			return errors.Join(err, env.Blobs.Remove(second))
+		}
+		return err
+	}
+	worker, err := NewPackageImportWorker(config)
+	require.NoError(t, err)
+	_, err = worker.ProcessOnce(t.Context())
+	require.NoError(t, err)
+	require.True(t, removed.Load())
+	stored, err := env.Blobs.Exists(t.Context(), second)
+	require.NoError(t, err)
+	require.True(t, stored)
 }
 
 func TestPackageImportWorkerPersistsSuppliedTextGenerationInReceipt(t *testing.T) {
@@ -461,12 +567,84 @@ func TestPackageImportWorkerStrictModeRejectsDriftedRootBeforePublishing(t *test
 	pkg, err := env.Catalog.Package(t.Context(), env.PackageID)
 	require.NoError(t, err)
 	require.Equal(t, "failed", pkg.State)
+	job, err := env.Catalog.PackageImportJob(t.Context(), env.Owner, env.OperationID)
+	require.NoError(t, err)
+	require.Equal(t, "source_changed", job.FailureCode)
 	firstKey, err := store.PackageRecordKey("VOL001/DATA.DAT", 1, "DOC-A")
 	require.NoError(t, err)
 	_, err = env.Catalog.PackageImportHead(t.Context(), env.PackageID, firstKey)
 	require.ErrorIs(t, err, store.ErrNotFound)
 	_, err = env.Catalog.NodeByPath(t.Context(), "/"+env.PackageID)
 	require.ErrorIs(t, err, store.ErrNotFound)
+}
+
+func TestPackageImportWorkerReportsUnavailableRoot(t *testing.T) {
+	t.Parallel()
+	env := newPackageImportTestEnv(t, 2, false)
+	require.NoError(t, os.Rename(env.Root, env.Root+"-moved"))
+	worker, err := NewPackageImportWorker(env.config())
+	require.NoError(t, err)
+	_, err = worker.ProcessOnce(t.Context())
+	require.ErrorIs(t, err, loadfile.ErrUnsafeReference)
+	job, err := env.Catalog.PackageImportJob(t.Context(), env.Owner, env.OperationID)
+	require.NoError(t, err)
+	require.Equal(t, "failed", job.State)
+	require.Equal(t, store.PackageImportSourceChanged, job.FailureCode)
+}
+
+func TestPackageImportWorkerFileDisappearsDuringStaging(t *testing.T) {
+	t.Parallel()
+	env := newPackageImportTestEnv(t, 2, false)
+
+	var removed atomic.Bool
+	config := env.config()
+	config.Mutate = func(ctx context.Context, fn func() error) error {
+		if _, headErr := env.Catalog.NodeByPath(ctx, "/"+env.PackageID); headErr == nil && removed.CompareAndSwap(false, true) {
+			if removeErr := os.Remove(filepath.Join(env.Root, "VOL001", "B.txt")); removeErr != nil {
+				return removeErr
+			}
+		}
+		return fn()
+	}
+	worker, err := NewPackageImportWorker(config)
+	require.NoError(t, err)
+	_, err = worker.ProcessOnce(t.Context())
+	require.ErrorIs(t, err, store.ErrPackageConflict)
+	require.True(t, removed.Load())
+	job, err := env.Catalog.PackageImportJob(t.Context(), env.Owner, env.OperationID)
+	require.NoError(t, err)
+	require.Equal(t, "failed", job.State)
+	require.Equal(t, store.PackageImportSourceChanged, job.FailureCode)
+}
+
+func TestPackageImportWorkerResizedDuringStagingIsSourceChanged(t *testing.T) {
+	t.Parallel()
+	env := newPackageImportTestEnv(t, 2, false)
+
+	var resized atomic.Bool
+	config := env.config()
+	config.Mutate = func(ctx context.Context, fn func() error) error {
+		if _, headErr := env.Catalog.NodeByPath(ctx, "/"+env.PackageID); headErr == nil && resized.CompareAndSwap(false, true) {
+			file := filepath.Join(env.Root, "VOL001", "B.txt")
+			content, readErr := os.ReadFile(file)
+			if readErr != nil {
+				return readErr
+			}
+			if writeErr := os.WriteFile(file, append(content, "extra"...), 0o600); writeErr != nil {
+				return writeErr
+			}
+		}
+		return fn()
+	}
+	worker, err := NewPackageImportWorker(config)
+	require.NoError(t, err)
+	_, err = worker.ProcessOnce(t.Context())
+	require.ErrorIs(t, err, loadfile.ErrMalformedInput)
+	require.True(t, resized.Load())
+	job, err := env.Catalog.PackageImportJob(t.Context(), env.Owner, env.OperationID)
+	require.NoError(t, err)
+	require.Equal(t, "failed", job.State)
+	require.Equal(t, store.PackageImportSourceChanged, job.FailureCode)
 }
 
 func TestPackageImportWorkerFailsChangedAdmittedBytes(t *testing.T) {
@@ -496,11 +674,27 @@ func TestPackageImportWorkerFailsChangedAdmittedBytes(t *testing.T) {
 			job, err := env.Catalog.PackageImportJob(t.Context(), env.Owner, env.OperationID)
 			require.NoError(t, err)
 			require.Equal(t, "failed", job.State)
+			require.Equal(t, "source_changed", job.FailureCode)
 			more, err := worker.ProcessOnce(t.Context())
 			require.NoError(t, err)
 			require.False(t, more)
 		})
 	}
+}
+
+func TestPackageImportWorkerDetectsChangedBytesInPartialMode(t *testing.T) {
+	t.Parallel()
+	// Partial mode skips the up-front native file check.
+	env := newPackageImportTestEnv(t, 1, true)
+	require.NoError(t, os.WriteFile(filepath.Join(env.Root, "VOL001", "A.txt"), []byte("changed"), 0o600))
+	worker, err := NewPackageImportWorker(env.config())
+	require.NoError(t, err)
+	_, err = worker.ProcessOnce(t.Context())
+	require.ErrorIs(t, err, store.ErrPackageConflict)
+	job, err := env.Catalog.PackageImportJob(t.Context(), env.Owner, env.OperationID)
+	require.NoError(t, err)
+	require.Equal(t, "failed", job.State)
+	require.Equal(t, "source_changed", job.FailureCode)
 }
 
 func TestPackageImportWorkerTreatsInvalidDestinationsAsTerminal(t *testing.T) {
@@ -698,7 +892,7 @@ func TestFrozenPackageFieldsPreservePerFieldDisclosure(t *testing.T) {
 	require.True(t, frozen[1].Sensitive, "the confirmed mapping overrides a normally public field")
 }
 
-func TestPackageInputVerificationRejectsSameSizeMetadataReplacement(t *testing.T) {
+func TestPackageInputVerificationRejectsChangedOrRemovedLoadFile(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(root, "VOL001"), 0o700))
@@ -710,6 +904,147 @@ func TestPackageInputVerificationRejectsSameSizeMetadataReplacement(t *testing.T
 	require.NoError(t, os.WriteFile(file, []byte("tampered"), 0o600))
 	ref := loadfile.FileRef{Role: "raw_load_file", Volume: "VOL001", RelPath: "DATA.DAT",
 		SHA256: packageImportTestHash([]byte("original")), Size: 8, Status: "available"}
-	err = verifyPackageInputFile(t.Context(), resolver, loadfile.Volume{Name: "VOL001", DeclaredRoot: "VOL001"}, ref)
-	require.ErrorIs(t, err, store.ErrPackageConflict)
+	volume := loadfile.Volume{Name: "VOL001", DeclaredRoot: "VOL001"}
+	err = verifyPackageInputFile(t.Context(), resolver, volume, ref)
+	require.ErrorIs(t, err, errPackageSourceChanged)
+	require.NoError(t, os.Remove(file))
+	err = verifyPackageInputFile(t.Context(), resolver, volume, ref)
+	require.ErrorIs(t, err, errPackageSourceChanged)
+}
+
+func TestPackageImportOverlapsWritesBeforeCatalog(t *testing.T) { //nolint:paralleltest // Replaces the process-wide pack.SyncDir.
+	synctest.Test(t, func(t *testing.T) {
+		env := newPackageImportTestEnv(t, 3, false)
+		worker, err := NewPackageImportWorker(env.config())
+		require.NoError(t, err)
+		syncDir := pack.SyncDir
+		defer func() { pack.SyncDir = syncDir }()
+		release := make(chan struct{}, 2)
+		var active atomic.Int32
+		pack.SyncDir = func(dir string) error {
+			if filepath.Base(dir) == "blobs" {
+				active.Add(1)
+				<-release
+				active.Add(-1)
+			}
+			return syncDir(dir)
+		}
+		done := make(chan error, 1)
+		go func() { _, err := worker.ProcessOnce(t.Context()); done <- err }()
+		synctest.Wait()
+		assert.EqualValues(t, 3, active.Load())
+		release <- struct{}{}
+		release <- struct{}{}
+		synctest.Wait()
+		assert.EqualValues(t, 1, active.Load())
+		unblock := sync.OnceFunc(func() { close(release) })
+		defer unblock()
+		for i := range 3 {
+			key, err := store.PackageRecordKey("VOL001/DATA.DAT", i+1, fmt.Sprintf("DOC-%c", 'A'+i))
+			require.NoError(t, err)
+			_, err = env.Catalog.NodeByPath(t.Context(), "/"+env.PackageID+"/"+store.PackageOccurrenceID(env.PackageID, key)+"-00-native.txt")
+			require.ErrorIs(t, err, store.ErrNotFound)
+		}
+		unblock()
+		require.NoError(t, <-done)
+		pkg := mustPackage(t, env)
+		members, err := env.Catalog.SnapshotMembers(t.Context(), pkg.SnapshotID, 0, 10)
+		require.NoError(t, err)
+		require.Len(t, members, 3)
+		for i, m := range members {
+			require.Equal(t, packageImportTestHash(env.Contents[i]), m.BlobSHA256)
+			key, err := store.PackageRecordKey("VOL001/DATA.DAT", i+1, fmt.Sprintf("DOC-%c", 'A'+i))
+			require.NoError(t, err)
+			head, err := env.Catalog.PackageImportHead(t.Context(), env.PackageID, key)
+			require.NoError(t, err)
+			require.Equal(t, m.ContentVersionID, head.ContentVersionID)
+		}
+	})
+}
+
+func TestPackageImportPagesAcrossGroups(t *testing.T) {
+	t.Parallel()
+	env := buildPackageImportPages(t, sqlitePackageImportCatalog, 2, false, 33, false, "", nil)
+	worker, err := NewPackageImportWorker(env.config())
+	require.NoError(t, err)
+	_, err = worker.ProcessOnce(t.Context())
+	require.NoError(t, err)
+	pkg := mustPackage(t, env)
+	members, err := env.Catalog.SnapshotMembers(t.Context(), pkg.SnapshotID, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, members, 2)
+	for i, m := range members {
+		require.Equal(t, packageImportTestHash(env.Contents[i]), m.BlobSHA256)
+		pages := 0
+		for _, rep := range m.Representations {
+			if rep.Role != "page_image" {
+				continue
+			}
+			pages++
+			require.Equal(t, pages, rep.PageNumber)
+			data, err := os.ReadFile(filepath.Join(env.Root, "VOL001", fmt.Sprintf("%c-%d.tif", 'A'+i, pages)))
+			require.NoError(t, err)
+			require.Equal(t, packageImportTestHash(data), rep.BlobSHA256)
+		}
+		require.Equal(t, []int{33, 1}[i], pages)
+	}
+}
+
+func TestPackageImportSharesCreatedWriteAcrossDuplicates(t *testing.T) {
+	t.Parallel()
+	for _, rejected := range []bool{false, true} {
+		t.Run(fmt.Sprintf("publisher_rejected=%t", rejected), func(t *testing.T) {
+			t.Parallel()
+			content := []byte("Synthetic native document A\n")
+			var env *packageImportTestEnv
+			if rejected {
+				// B holds A's bytes, so its write succeeds before its hash check fails.
+				env = newPackageImportTestEnv(t, 2, true)
+				require.NoError(t, os.WriteFile(filepath.Join(env.Root, "VOL001", "B.txt"), content, 0o600))
+			} else {
+				env = buildPackageImportFixture(t, sqlitePackageImportCatalog, 2, false, false, false, "", content)
+			}
+			ctx := t.Context()
+			// Pack an existing copy, then lose its pack location.
+			written, err := env.Blobs.WriteDetailedContext(ctx, bytes.NewReader(content))
+			require.NoError(t, err)
+			require.True(t, written.Created)
+			files := []stagedPackageFile{{written: written}, {written: written}}
+			files[0].written.Created = false
+			if rejected {
+				files[1].err = errPackageSourceChanged
+			}
+			shareCreatedWrites(files)
+			require.Equal(t, written, files[0].written)
+			if rejected {
+				require.ErrorIs(t, files[1].err, errPackageSourceChanged)
+			}
+
+			run, err := env.Catalog.BeginIngest(ctx, "manual", "synthetic packed document")
+			require.NoError(t, err)
+			root, err := env.Catalog.NodeByPath(ctx, "/")
+			require.NoError(t, err)
+			_, err = env.Catalog.IngestFileExact(ctx, run, root.ID, "packed.txt", written.Hash, written.Size,
+				"text/plain", "packed.txt", "", packageImportTestPhysical(t, written))
+			require.NoError(t, err)
+			_, err = env.Blobs.Maintainer().Pack(ctx, packstore.PackOptions{})
+			require.NoError(t, err)
+			require.NoError(t, store.NewPackCatalog(env.Catalog).DeleteIndexEntry(ctx, packstore.Hash(written.Hash)))
+			_, err = env.Catalog.PhysicalContent(ctx, written.Hash)
+			require.ErrorIs(t, err, store.ErrPhysicalAuthorityMissing)
+			worker, err := NewPackageImportWorker(env.config())
+			require.NoError(t, err)
+
+			_, err = worker.ProcessOnce(ctx)
+			if rejected {
+				require.ErrorIs(t, err, errPackageSourceChanged)
+			} else {
+				require.NoError(t, err)
+			}
+			key, err := store.PackageRecordKey("VOL001/DATA.DAT", 1, "DOC-A")
+			require.NoError(t, err)
+			_, err = env.Catalog.PackageImportHead(ctx, env.PackageID, key)
+			require.NoError(t, err)
+		})
+	}
 }

@@ -41,7 +41,6 @@ import (
 
 	"go.kenn.io/docbank/document/ocr"
 	"go.kenn.io/docbank/document/renderpdf"
-	"go.kenn.io/docbank/internal/pdfproduction"
 	"go.kenn.io/docbank/scripts/fork-evals/internal/evalkit"
 )
 
@@ -163,13 +162,9 @@ func convertWith(ctx context.Context, runtime *renderpdf.Runtime, data []byte, e
 		return Conversion{Error: firstLine(err.Error())}
 	}
 	pages := converted.Receipt().Pages
-	var text strings.Builder
-	for index := range pages {
-		page, err := pdfproduction.ReadPDFTextPage(ctx, converted.PDF(), index, 500, 4_000_000)
-		if err != nil {
-			return Conversion{Pages: pages, Error: firstLine(err.Error())}
-		}
-		text.WriteString(page.Text)
+	text, err := convertedText(ctx, converted.PDF(), pages)
+	if err != nil {
+		return Conversion{Pages: pages, Error: firstLine(err.Error())}
 	}
-	return Conversion{Pages: pages, TextHash: evalkit.SHA256Hex([]byte(text.String()))}
+	return Conversion{Pages: pages, TextHash: evalkit.SHA256Hex([]byte(text))}
 }

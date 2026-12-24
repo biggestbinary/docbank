@@ -13,7 +13,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kit/search/sqlquery"
 
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/internal/store/pgschema"
@@ -153,8 +152,7 @@ func checkVectorIndexUpdatesPublishedGenerationInPlace(t *testing.T, open func(*
 	published := publishVectorIndexForTest(t, d.s, d.space, now, vectorIndexPublish{})
 	require.Equal(t, 2, published.RowCount)
 
-	node, err := d.s.CreateFile(t.Context(), d.s.RootID(), "added.pdf", hashVectorIndexTest("added"), 20, "application/pdf")
-	require.NoError(t, err)
+	node := mustFile(t, d.s, d.s.RootID(), "added.pdf", hashVectorIndexTest("added"), 20, "application/pdf")
 	added := embeddingSetFixture(t.Context(), d.s, node.CurrentVersionID, d.first.ProcessingProfileFingerprint, d.first.InputKind, d.first.BindingID, "")
 	require.NoError(t, d.s.StageEmbeddingSet(t.Context(), added))
 	require.NoError(t, d.s.PublishEmbeddingHead(t.Context(), EmbeddingHeadRecord{
@@ -196,8 +194,7 @@ func checkVectorIndexUpdatesPublishedGenerationInPlace(t *testing.T, open func(*
 	assert.Equal(t, added.VectorSet.ID, neighbors[0].SetID, "the saved set is searchable")
 	require.NoError(t, d.s.ReleaseVectorIndexGeneration(t.Context(), lease.ID, lease.FencingToken, now))
 
-	_, _, err = d.s.Trash(t.Context(), node.ID, UnconditionalRev)
-	require.NoError(t, err)
+	mustTrash(t, d.s, node.ID, UnconditionalRev)
 	source, err = d.s.CaptureVectorIndexSource(t.Context(), d.space)
 	require.NoError(t, err)
 	claim, claimed, err = d.s.ClaimVectorIndexBuild(t.Context(), d.space, source.ManifestChecksum, "incremental", now, time.Hour)
@@ -375,8 +372,7 @@ func TestVectorIndexViewRanksEachMetric(t *testing.T) {
 			if tc.metric != document.VectorMetricCosine {
 				f = imageFixtureWithMetric(t, f, tc.metric)
 			}
-			run, err := f.s.BeginIngest(t.Context(), "cli", "synthetic metric ranking")
-			require.NoError(t, err)
+			run := mustIngestRun(t, f.s, "cli", "synthetic metric ranking")
 			index := newCursorIndexFixture(f)
 			for i, values := range corpus {
 				// Hours apart, so no two photos stack.
@@ -544,10 +540,8 @@ func TestVectorIndexSQLiteResolvesCutoffTiesPastKNNLimit(t *testing.T) {
 	// Create two files with genuine VectorSetV1 payloads where setLow.ID < setHigh.ID
 	// lexicographically, and give setHigh 4,096 identical rows while setLow has 1 row.
 	s, _, profile, _ := seedEmbeddingCatalog(t, s)
-	nodeHigh, err := s.CreateFile(ctx, s.RootID(), "high.pdf", hashVectorIndexTest("tie-high"), 20, "application/pdf")
-	require.NoError(t, err)
-	nodeLow, err := s.CreateFile(ctx, s.RootID(), "low.pdf", hashVectorIndexTest("tie-low"), 20, "application/pdf")
-	require.NoError(t, err)
+	nodeHigh := mustFile(t, s, s.RootID(), "high.pdf", hashVectorIndexTest("tie-high"), 20, "application/pdf")
+	nodeLow := mustFile(t, s, s.RootID(), "low.pdf", hashVectorIndexTest("tie-low"), 20, "application/pdf")
 	var profileV1 document.ProcessingProfileV1
 	require.NoError(t, json.Unmarshal(profile.CanonicalProfile, &profileV1))
 	_, fingerprints, err := document.CanonicalProfile(profileV1)
@@ -733,8 +727,7 @@ func checkVectorIndexConcurrencyAndIsolation(t *testing.T, open func(*testing.T)
 	ctx := t.Context()
 	now := time.Now().UTC()
 	d := newVectorIndexDocuments(t, open, 2)
-	extraNode, err := d.s.CreateFile(ctx, d.s.RootID(), "ephemeral.pdf", hashVectorIndexTest("ephemeral"), 20, "application/pdf")
-	require.NoError(t, err)
+	extraNode := mustFile(t, d.s, d.s.RootID(), "ephemeral.pdf", hashVectorIndexTest("ephemeral"), 20, "application/pdf")
 	extra := embeddingSetFixture(ctx, d.s, extraNode.CurrentVersionID, d.first.ProcessingProfileFingerprint, d.first.InputKind, d.first.BindingID, "")
 	require.NoError(t, d.s.StageEmbeddingSet(ctx, extra))
 	require.NoError(t, d.s.PublishEmbeddingHead(ctx, EmbeddingHeadRecord{
@@ -750,8 +743,7 @@ func checkVectorIndexConcurrencyAndIsolation(t *testing.T, open func(*testing.T)
 	publishVectorIndexForTest(t, d.s, d.space, now, vectorIndexPublish{Vectors: baseVectors})
 
 	// 1. Fenced worker cannot remove rows after a replacement worker takes over.
-	_, _, err = d.s.Trash(ctx, extraNode.ID, UnconditionalRev)
-	require.NoError(t, err)
+	mustTrash(t, d.s, extraNode.ID, UnconditionalRev)
 	trashedSource, err := d.s.CaptureVectorIndexSource(ctx, d.space)
 	require.NoError(t, err)
 	oldClaim, claimed, err := d.s.ClaimVectorIndexBuild(ctx, d.space, trashedSource.ManifestChecksum, "old-worker", now, time.Hour)
@@ -808,8 +800,7 @@ func checkVectorIndexConcurrencyAndIsolation(t *testing.T, open func(*testing.T)
 	var maxKeyBefore int64
 	require.NoError(t, d.s.db.QueryRowContext(ctx, `SELECT MAX(set_key) FROM vector_index_sets`).Scan(&maxKeyBefore))
 
-	_, _, err = d.s.Trash(ctx, extraNode.ID, UnconditionalRev)
-	require.NoError(t, err)
+	mustTrash(t, d.s, extraNode.ID, UnconditionalRev)
 	afterTrash := publishVectorIndexForTest(t, d.s, d.space, now.Add(3*time.Second), vectorIndexPublish{Vectors: baseVectors})
 	require.Equal(t, 2, afterTrash.RowCount)
 	// Scoped search on the leased view must classify the concurrent removal as stale_index, not missing-row HTTP 500.
@@ -999,8 +990,7 @@ func TestVectorIndexReclaimRetainsPartialProgressUntilMembershipChanges(t *testi
 	require.NoError(t, d.s.db.QueryRowContext(ctx, `SELECT n.id FROM nodes n
 		JOIN embedding_sets e ON e.content_version_id=n.current_version_id
 		WHERE e.vector_set_id=$1`, missing.VectorSetID).Scan(&missingNodeID))
-	_, _, err = d.s.Trash(ctx, missingNodeID, UnconditionalRev)
-	require.NoError(t, err)
+	mustTrash(t, d.s, missingNodeID, UnconditionalRev)
 	removed, err = d.s.ReclaimVectorIndexGenerations(ctx, now.Add(5*time.Second))
 	require.NoError(t, err)
 	assert.Equal(t, 1, removed, "obsolete partial generation must be reclaimed once membership changes")
@@ -1064,12 +1054,10 @@ func checkVectorIndexSearchRowsAndSimilarRowsExactPostgres(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	setup, owner, login := newTemplateDatabase(t)
-	// Cap HNSW iterative scan to a single tuple and disable seqscan/sort on
-	// this test's isolated database (never altering the shared template role)
-	// and index 80 rows (comfortably past Kit's ef_search=40 initial scan) so
-	// both the negative control and the public SearchRows/SearchSimilarRows
-	// calls run under the same planner settings where an HNSW-backed scan
-	// cannot reach rank 80.
+	// Keep approximate scans constrained while exact row searches must score
+	// all 80 rows, beyond the initial HNSW search size of 40. The scan limit
+	// does not guarantee any particular row is absent: pgvector can still
+	// return candidates it discovered before reaching the limit.
 	var dbName string
 	require.NoError(t, setup.QueryRowContext(ctx, `SELECT current_database()`).Scan(&dbName))
 	quotedDB := pgx.Identifier{dbName}.Sanitize()
@@ -1096,40 +1084,14 @@ func checkVectorIndexSearchRowsAndSimilarRowsExactPostgres(t *testing.T) {
 	_, err = view.Search(ctx, vectorIndexQuery(1, 0), 0)
 	require.ErrorContains(t, err, "must be at least 1")
 
-	// Negative control: under the database's enable_seqscan=off,
-	// enable_sort=off, and hnsw.max_scan_tuples=1 settings, an HNSW-driven
-	// predicate query misses the farthest row (rank 80, beyond Kit's
-	// ef_search=40 initial scan), proving this fixture genuinely distinguishes
-	// exact chunk scoring from bounded HNSW iterative scans.
-	var farthestSetKey int64
-	require.NoError(t, d.s.db.QueryRowContext(ctx, `SELECT set_key FROM vector_index_sets WHERE generation_id=$1 AND vector_set_id=$2`,
-		gen.ID, d.rows[len(d.rows)-1].SetID).Scan(&farthestSetKey))
-	var approxHits int
-	require.NoError(t, d.s.withReadTx(ctx, func(tx *sql.Tx) error {
-		var maxScanTuples, enableSeqscan, enableSort string
-		if err := tx.QueryRowContext(ctx, `SELECT current_setting('hnsw.max_scan_tuples'), current_setting('enable_seqscan'), current_setting('enable_sort')`).Scan(&maxScanTuples, &enableSeqscan, &enableSort); err != nil {
-			return err
-		}
-		require.Equal(t, "1", maxScanTuples)
-		require.Equal(t, "off", enableSeqscan)
-		require.Equal(t, "off", enableSort)
-		h, qErr := view.backend.pg.QueryGenerationWithPredicateTx(ctx, tx, gen.ID, vectorIndexQuery(1, 0), 1,
-			sqlquery.Predicate{
-				SQL:  "d.set_key + 0 = ?",
-				Args: []any{farthestSetKey},
-			})
-		if qErr != nil {
-			return fmt.Errorf("negative control query: %w", qErr)
-		}
-		approxHits = len(h)
-		return nil
-	}))
-	assert.Zero(t, approxHits, "negative control: bounded HNSW iterative scan must miss the farthest row under hnsw.max_scan_tuples=1")
+	// A whole-generation search with one result selects the nearest row.
+	// Scoping to the farthest row must instead score that row directly,
+	// rather than filtering a limited whole-generation result afterward.
+	nearest, err := view.Search(ctx, vectorIndexQuery(1, 0), 1)
+	require.NoError(t, err)
+	require.Len(t, nearest, 1)
+	assert.Equal(t, d.rows[0], nearest[0].RowIdentity)
 
-	// Matching the negative control's single-row candidate set (where an
-	// HNSW-backed query would keep ef_search=40 and miss rank 80), both
-	// SearchRows and SearchSimilarRows must return the farthest row with its
-	// exact half-precision cosine score.
 	farthest := d.rows[len(d.rows)-1]
 	farthestAngle := float64(len(d.rows)-1) * (math.Pi / float64(len(d.rows)))
 	wantFarthestScore := math.Cos(farthestAngle)
@@ -1148,11 +1110,21 @@ func checkVectorIndexSearchRowsAndSimilarRowsExactPostgres(t *testing.T) {
 	hits, err := view.SearchRows(ctx, vectorIndexQuery(1, 0), d.rows)
 	require.NoError(t, err)
 	require.Len(t, hits, len(d.rows), "SearchRows must score every selected row regardless of hnsw.max_scan_tuples")
-	assert.Equal(t, d.rows[0], hits[0].RowIdentity)
+	for i, hit := range hits {
+		assert.Equal(t, d.rows[i], hit.RowIdentity)
+		wantScore := math.Cos(float64(i) * math.Pi / float64(len(d.rows)))
+		assert.InDelta(t, wantScore, hit.Score, 1e-2)
+	}
 
 	similar, err := view.SearchSimilarRows(ctx, d.rows[:2], d.rows[2:])
 	require.NoError(t, err)
 	require.Len(t, similar, len(d.rows)-2, "SearchSimilarRows must score every candidate row exactly")
+	// Of the two source rows, row 1 is closer to every candidate on the arc.
+	for i, hit := range similar {
+		assert.Equal(t, d.rows[i+2], hit.RowIdentity)
+		wantScore := math.Cos(float64(i+1) * math.Pi / float64(len(d.rows)))
+		assert.InDelta(t, wantScore, hit.Score, 1e-2)
+	}
 }
 
 // checkVectorIndexOrphanKitReclaimPostgres verifies that PostgreSQL's
@@ -1248,8 +1220,7 @@ func checkVectorIndexHalfvecOverflowPostgres(t *testing.T) {
 	require.NoError(t, d.s.db.QueryRowContext(ctx, `SELECT cv.node_id FROM embedding_sets es
 		JOIN content_versions cv ON cv.version_id=es.content_version_id
 		WHERE es.vector_set_id=$1`, d.rows[0].SetID).Scan(&firstNodeID))
-	_, _, err = d.s.Trash(ctx, firstNodeID, UnconditionalRev)
-	require.NoError(t, err)
+	mustTrash(t, d.s, firstNodeID, UnconditionalRev)
 	pending, err = d.s.VectorIndexPublicationPending(ctx, d.space)
 	require.NoError(t, err)
 	assert.True(t, pending, "authoritative membership change must re-enable publication")
@@ -1442,8 +1413,7 @@ func checkVectorIndexIncrementalUpdateReplacesMissingStorage(t *testing.T, newSt
 	require.NoError(t, d.s.db.QueryRowContext(ctx, `SELECT cv.node_id FROM embedding_sets es
 		JOIN content_versions cv ON cv.version_id=es.content_version_id
 		WHERE es.vector_set_id=$1`, d.rows[1].SetID).Scan(&node1))
-	_, _, err := d.s.Trash(ctx, node1, UnconditionalRev)
-	require.NoError(t, err)
+	mustTrash(t, d.s, node1, UnconditionalRev)
 
 	vecA := vectorIndexQuery(1, 0)
 	vecB := vectorIndexQuery(0, 1)
@@ -1458,18 +1428,18 @@ func checkVectorIndexIncrementalUpdateReplacesMissingStorage(t *testing.T, newSt
 		var kitGenID int64
 		require.NoError(t, d.s.db.QueryRowContext(ctx, `SELECT id FROM vector_store_generations WHERE gen_key=$1`, g1.ID).Scan(&kitGenID))
 		chunksTable := pgx.Identifier{pgschema.VectorSchema(d.s.postgresSchema), fmt.Sprintf("vector_store_chunks_g%d", kitGenID)}.Sanitize()
-		_, err = d.s.writeDB.ExecContext(ctx, `DROP TABLE `+chunksTable)
+		_, err := d.s.writeDB.ExecContext(ctx, `DROP TABLE `+chunksTable)
 		require.NoError(t, err)
 	} else {
 		var ordinal int64
 		require.NoError(t, d.s.db.QueryRowContext(ctx, `SELECT ordinal FROM vector_store_generations WHERE gen_key=$1`, g1.ID).Scan(&ordinal))
-		_, err = d.s.writeDB.ExecContext(ctx, fmt.Sprintf(`DROP TABLE vector_store_v%d`, ordinal))
+		_, err := d.s.writeDB.ExecContext(ctx, fmt.Sprintf(`DROP TABLE vector_store_v%d`, ordinal))
 		require.NoError(t, err)
 	}
 
 	// Restore document 1 so membership grows from {A} to {A, B}, then run a
 	// routine incremental update (rebuild=false).
-	_, _, err = d.s.Restore(ctx, node1, UnconditionalRev)
+	_, _, err := d.s.Restore(ctx, node1, UnconditionalRev)
 	require.NoError(t, err)
 	source, err := d.s.CaptureVectorIndexSource(ctx, d.space)
 	require.NoError(t, err)

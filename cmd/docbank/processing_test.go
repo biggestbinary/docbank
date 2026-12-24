@@ -52,15 +52,13 @@ func TestProcessingCLIWatchEmbeddingConsent(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	})
-	out, err := runCLI(t, "processing", "plan", "id:42", "--profile", "asr")
-	require.NoError(t, err)
+	out := mustCLI(t, "processing", "plan", "id:42", "--profile", "asr")
 	require.Contains(t, out, watchFingerprint)
 	require.Contains(t, out, "Published transcripts from routed watches")
 	args := []string{"processing", "consent-watch-embeddings", "id:42", "--profile", "asr", "--plan-fingerprint", watchFingerprint}
-	_, err = runCLI(t, args...)
+	_, err := runCLI(t, args...)
 	require.ErrorContains(t, err, "--consent is required")
-	out, err = runCLI(t, append(args, "--consent")...)
-	require.NoError(t, err)
+	out = mustCLI(t, append(args, "--consent")...)
 	require.Contains(t, out, "Automatic watch text-chunk embedding consent granted for asr")
 }
 
@@ -381,4 +379,14 @@ func TestWriteProcessingPlanReportsIneligibleSource(t *testing.T) {
 			require.Regexp(t, `(?m)^ineligible:\s+unbounded_media_family$`, out.String())
 		})
 	}
+}
+
+func TestProcessingStatusShowsEmbeddingReuse(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&out)
+	require.NoError(t, writeProcessingStatus(cmd, api.ProcessingStatus{ReusedRows: 4, ProviderCalls: 2}))
+	assert.Regexp(t, `embedding inputs reused:\s+4\b`, out.String())
+	assert.Regexp(t, `provider calls:\s+2\b`, out.String())
 }

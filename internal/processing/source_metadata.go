@@ -22,6 +22,7 @@ import (
 
 	"go.kenn.io/docbank/document"
 	documentmedia "go.kenn.io/docbank/document/media"
+	"go.kenn.io/docbank/internal/blob"
 	"go.kenn.io/docbank/internal/emailmime"
 	"go.kenn.io/docbank/internal/store"
 )
@@ -55,7 +56,7 @@ const (
 // vault then re-extracts every original, so the bump must be deliberate. The
 // shared email decoder recipe contributes its own identity to the fingerprint.
 const sourceMetadataExtractorDescriptor = "docbank-source-metadata:pdfcpu-info+xmp+pages," +
-	"ooxml-core+custom,emailmime,ical,visual-container+jpeg-tiff-raf-cr3-exif+mp4-created,media-id3+authored-xmp:v23"
+	"ooxml-core+custom,emailmime,ical,visual-container+jpeg-tiff-raf-cr3-exif+mp4-created,media-id3+authored-xmp:v26"
 
 var (
 	// SourceMetadataImplementationID identifies the parsers qualified by fixtures,
@@ -80,10 +81,10 @@ var (
 	}
 )
 
-// Revision 5 changes email search only; the metadata decoder remains at revision 4.
+// Revisions 5 and 6 change search and body display, not the headers used for metadata.
 func sourceMetadataEmailRecipe() document.EmailRecipeV1 {
 	recipe := emailmime.Recipe()
-	if recipe.ImplementationRevision == 5 {
+	if recipe.ImplementationRevision == 5 || recipe.ImplementationRevision == 6 {
 		recipe.ImplementationRevision = 4
 	}
 	return recipe
@@ -186,11 +187,11 @@ func sourceMetadataForTarget(
 		return document.SourceMetadataV1{}, sourceContentUnavailable(errors.Join(
 			fmt.Errorf("size changed: catalog=%d opened=%d", target.Size, size), reader.Close()))
 	}
-	if err := verifySeekableSource(ctx, reader, target.SourceSHA256, size); err != nil {
+	if err := blob.VerifySeekableSource(ctx, reader, target.SourceSHA256, size); err != nil {
 		return document.SourceMetadataV1{}, sourceContentUnavailable(errors.Join(
 			fmt.Errorf("verifying seekable content: %w", err), reader.Close()))
 	}
-	metadata, extractErr := extractLargeSourceMetadata(ctx, &seekReaderAt{seeker: reader}, size, spoolParent)
+	metadata, extractErr := extractLargeSourceMetadata(ctx, &blob.SeekReaderAt{Seeker: reader}, size, spoolParent)
 	return metadata, errors.Join(extractErr, reader.Close())
 }
 
@@ -201,52 +202,6 @@ func sourceContentUnavailable(err error) error {
 func emptySourceMetadata() document.SourceMetadataV1 {
 	return document.SourceMetadataV1{ContractVersion: document.SourceMetadataContractV1,
 		Fields: []document.SourceMetadataFieldV1{}, Warnings: []document.SourceMetadataWarningV1{}}
-}
-
-func verifySeekableSource(ctx context.Context, reader io.ReadSeeker, expectedSHA256 string, expectedSize int64) error {
-	if _, err := reader.Seek(0, io.SeekStart); err != nil {
-		return fmt.Errorf("seeking to start: %w", err)
-	}
-	hasher := sha256.New()
-	buffer := make([]byte, 128<<10)
-	var read int64
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		n, err := reader.Read(buffer)
-		if n > 0 {
-			read += int64(n)
-			_, _ = hasher.Write(buffer[:n])
-		}
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			return io.ErrNoProgress
-		}
-	}
-	if read != expectedSize {
-		return fmt.Errorf("length changed: catalog=%d read=%d", expectedSize, read)
-	}
-	if actual := hex.EncodeToString(hasher.Sum(nil)); actual != expectedSHA256 {
-		return fmt.Errorf("SHA-256 changed: expected=%s actual=%s", expectedSHA256, actual)
-	}
-	return nil
-}
-
-type seekReaderAt struct {
-	seeker io.ReadSeeker
-}
-
-func (r *seekReaderAt) ReadAt(target []byte, offset int64) (int, error) {
-	if _, err := r.seeker.Seek(offset, io.SeekStart); err != nil {
-		return 0, err
-	}
-	return io.ReadFull(r.seeker, target)
 }
 
 func extractLargeSourceMetadata(ctx context.Context, reader io.ReaderAt, size int64, spoolParent string) (document.SourceMetadataV1, error) {
@@ -458,16 +413,16 @@ func extractCR3SourceMetadata(reader io.ReaderAt, size int64) (document.SourceMe
 	widthSource, heightSource := "ImageWidth", "ImageLength"
 
 	if cmt2, found := directories["CMT2"]; found {
-		exifReader, exif, valid := sourceMetadataTIFFRoot(cmt2)
+		exifReader, exif, valid := sourceMetadataTIFFRootEntries(cmt2)
 		if !valid || len(exif) == 0 {
 			collector.warn("unparseable_metadata", "image.exif", "CMT2", "CR3 EXIF metadata is malformed")
 		} else {
 			collector.extractExifDetails(exifReader, exif)
-			if exifWidth, found := exifUnsigned(exifReader, exif[0xa002]); found && exifWidth > 0 {
+			if exifWidth, found := exifUnsigned(exifReader, exif[0xa002].value); found && exifWidth > 0 {
 				width, widthFound = exifWidth, true
 				widthSource = "PixelXDimension"
 			}
-			if exifHeight, found := exifUnsigned(exifReader, exif[0xa003]); found && exifHeight > 0 {
+			if exifHeight, found := exifUnsigned(exifReader, exif[0xa003].value); found && exifHeight > 0 {
 				height, heightFound = exifHeight, true
 				heightSource = "PixelYDimension"
 			}
@@ -516,8 +471,8 @@ func sourceMetadataTIFFRootEntries(data []byte) (exifReader, map[uint16]exifEntr
 	if rootOffset < 8 {
 		return exifReader{}, nil, false
 	}
-	entries, valid := reader.typedEntries(rootOffset)
-	return reader, entries, valid
+	entries, _ := reader.typedEntries(rootOffset)
+	return reader, entries, true
 }
 
 func readCR3MetadataDirectories(
@@ -834,9 +789,14 @@ func ExtractSourceMetadata(ctx context.Context, spoolParent string, data []byte)
 		if err != nil {
 			return document.SourceMetadataV1{}, err
 		}
-		if !recognized {
-			result.Warnings = append(result.Warnings, sourceWarning("unsupported_format", "container", "signature", "no supported embedded metadata container was recognized"))
+		if recognized {
+			break
 		}
+		if documentmedia.HasPDFHeader(data) {
+			collector.extractPDF(ctx, data)
+			break
+		}
+		result.Warnings = append(result.Warnings, sourceWarning("unsupported_format", "container", "signature", "no supported embedded metadata container was recognized"))
 	}
 	return canonicalSourceMetadataResult(result), nil
 }
@@ -1033,21 +993,15 @@ func (c *metadataCollector) boolean(key, namespace, source string, value bool) {
 }
 func (c *metadataCollector) timestamp(key, namespace, source, raw string) {
 	raw = strings.TrimSpace(raw)
-	if c.seen[key] || raw == "" {
+	if raw == "" || !c.timestampAllowed(key, namespace, source, raw) {
 		return
 	}
-	if !c.fieldLabelsAllowed(key, namespace, source) {
-		return
+	value := raw
+	if prefix, ok := strings.CutSuffix(raw, "Z00'00'"); ok && namespace == "pdf.info" {
+		value = prefix + "Z"
 	}
-	if len(c.record.Fields) >= document.MaxSourceMetadataFields {
-		c.warn("field_limit", namespace, source, "additional embedded fields were omitted")
-		return
-	}
-	if len(raw) > document.MaxSourceMetadataValueBytes {
-		c.warn("value_too_large", namespace, source, "embedded timestamp was omitted")
-		return
-	}
-	stamp, ok := parseSourceTimestamp(raw)
+	stamp, ok := parseSourceTimestamp(value)
+	stamp.Raw = raw
 	if !ok {
 		c.warn("unparseable_timestamp", namespace, source, "embedded timestamp was not coerced")
 		return
@@ -1055,13 +1009,29 @@ func (c *metadataCollector) timestamp(key, namespace, source, raw string) {
 	c.addTimestamp(key, namespace, source, stamp)
 }
 
-func (c *metadataCollector) addTimestamp(key, namespace, source string, stamp document.SourceMetadataTimestampV1) {
+func (c *metadataCollector) timestampAllowed(key, namespace, source, raw string) bool {
+	if c.seen[key] || !c.fieldLabelsAllowed(key, namespace, source) {
+		return false
+	}
+	if len(c.record.Fields) >= document.MaxSourceMetadataFields {
+		c.warn("field_limit", namespace, source, "additional embedded fields were omitted")
+		return false
+	}
+	if len(raw) > document.MaxSourceMetadataValueBytes {
+		c.warn("value_too_large", namespace, source, "embedded timestamp was omitted")
+		return false
+	}
+	return true
+}
+
+func (c *metadataCollector) addTimestamp(key, namespace, source string, stamp document.SourceMetadataTimestampV1) bool {
 	if !c.reserveValueBytes(len(stamp.Raw)+len(stamp.Normalized)+len(stamp.Offset), namespace, source) {
-		return
+		return false
 	}
 	c.seen[key] = true
 	c.record.Fields = append(c.record.Fields, document.SourceMetadataFieldV1{Key: key, Namespace: namespace, SourceField: source,
 		Value: document.SourceMetadataValueV1{Kind: document.SourceMetadataTimestamp, Timestamp: &stamp}})
+	return true
 }
 func (c *metadataCollector) warn(code, namespace, source, detail string) {
 	if len(c.record.Warnings) >= document.MaxSourceMetadataWarnings {
@@ -1614,6 +1584,7 @@ func (c *metadataCollector) extractCalendar(data []byte) {
 		name    string
 		ordinal int
 	}
+	datesOmitted := false
 	var stack []calendarComponent
 	component := 0
 	for _, line := range lines {
@@ -1679,12 +1650,20 @@ func (c *metadataCollector) extractCalendar(data []byte) {
 				key += "end"
 			}
 			if hasNamedTimezone {
-				c.string(key+".raw", "calendar", name, value, false)
+				key += ".raw"
+				c.string(key, "calendar", name, value, false)
 				c.warn("unsupported_timezone", "calendar", name, "named calendar timezone prevented timestamp normalization")
 			} else {
 				c.timestamp(key, "calendar", name, value)
 			}
+			if !c.seen[key] && len(c.record.Fields) >= document.MaxSourceMetadataFields {
+				datesOmitted = true
+			}
 		}
+	}
+	if datesOmitted {
+		c.record.Warnings = c.record.Warnings[:min(len(c.record.Warnings), document.MaxSourceMetadataWarnings-1)]
+		c.warn("calendar_dates_omitted", "calendar", "VEVENT", "additional calendar dates exceeded the metadata field limit")
 	}
 }
 
@@ -1697,15 +1676,16 @@ func (c *metadataCollector) extractID3(data []byte) {
 		return
 	}
 	tagEnd := 10 + tagSize
+	frames := make(map[string]string)
 	for offset := 10; offset+10 <= tagEnd; {
 		id := string(data[offset : offset+4])
 		if strings.Trim(id, "\x00") == "" {
-			return
+			break
 		}
 		if strings.IndexFunc(id, func(value rune) bool {
 			return (value < 'A' || value > 'Z') && (value < '0' || value > '9')
 		}) >= 0 {
-			return
+			break
 		}
 		size := int(binary.BigEndian.Uint32(data[offset+4 : offset+8]))
 		if data[3] == 4 {
@@ -1714,7 +1694,7 @@ func (c *metadataCollector) extractID3(data []byte) {
 		unsupportedFlags := data[offset+9]
 		offset += 10
 		if size < 1 || size > tagEnd-offset {
-			return
+			break
 		}
 		payload := data[offset : offset+size]
 		offset += size
@@ -1724,8 +1704,43 @@ func (c *metadataCollector) extractID3(data []byte) {
 		value, ok := decodeID3Text(data[3], payload)
 		if ok {
 			c.addID3Frame(id, value)
+			frames[id] = value
 		}
 	}
+	if data[3] == 3 && frames["TYER"] != "" {
+		c.id3RecordingDate(frames["TYER"], frames["TDAT"], frames["TIME"])
+	}
+}
+
+func (c *metadataCollector) id3RecordingDate(year, date, clock string) {
+	const source = "TYER"
+	if !c.timestampAllowed("created", "media.id3", source, year) {
+		return
+	}
+	if _, err := time.Parse("2006", year); err != nil {
+		c.warn("unparseable_timestamp", "media.id3", source, "embedded timestamp was not coerced")
+		return
+	}
+	stamp := document.SourceMetadataTimestampV1{Raw: year, Normalized: year, Precision: document.SourceMetadataPrecisionYear, Timezone: document.SourceMetadataTimezoneOmitted}
+	if date != "" {
+		day, err := time.Parse("20060201", year+date)
+		if err != nil {
+			c.warn("unparseable_timestamp", "media.id3", "TDAT", "embedded timestamp was not coerced")
+		} else {
+			stamp.Raw, stamp.Normalized = stamp.Raw+" "+date, day.Format(time.DateOnly)
+			stamp.Precision = document.SourceMetadataPrecisionDate
+		}
+	}
+	if clock != "" && stamp.Precision == document.SourceMetadataPrecisionDate {
+		parsed, err := time.Parse("1504", clock)
+		if err != nil {
+			c.warn("unparseable_timestamp", "media.id3", "TIME", "embedded timestamp was not coerced")
+		} else {
+			stamp.Raw, stamp.Normalized = stamp.Raw+" "+clock, stamp.Normalized+parsed.Format("T15:04")
+			stamp.Precision = document.SourceMetadataPrecisionMinute
+		}
+	}
+	c.addTimestamp("created", "media.id3", source, stamp)
 }
 
 func decodeID3Text(version byte, payload []byte) (string, bool) {
@@ -2003,7 +2018,7 @@ func (r exifReader) readTypedEntries(offset uint32, export bool, tags ...uint16)
 		}
 		result[tag] = exifEntry{kind: kind}
 		size := uint64(items) * width
-		if export && size > 1<<20 {
+		if size > 1<<20 {
 			result[tag] = exifEntry{kind: kind, oversized: true}
 			continue
 		}
@@ -2023,6 +2038,13 @@ func (r exifReader) readTypedEntries(offset uint32, export bool, tags ...uint16)
 	}
 	return result, true
 }
+func exifASCIITag(entry exifEntry) string {
+	if entry.kind != 2 {
+		return ""
+	}
+	return exifASCII(entry.value)
+}
+
 func exifASCII(value []byte) string {
 	return strings.TrimSpace(strings.TrimRight(string(value), "\x00"))
 }
@@ -2070,7 +2092,8 @@ func (c *metadataCollector) extractExifTIFF(data []byte) {
 	isoFound := false
 	if raw := root[0x8769]; len(raw) >= 4 {
 		offset := reader.order.Uint32(raw)
-		isoFound = c.extractExifDetails(reader, reader.entries(offset))
+		details, _ := reader.typedEntries(offset)
+		isoFound = c.extractExifDetails(reader, details)
 	}
 	if !isoFound && reader.format == "rw2" {
 		if iso, found := exifUnsigned(reader, root[0x0017]); found && iso > 0 {
@@ -2108,9 +2131,75 @@ func (c *metadataCollector) extractExifRoot(reader exifReader, root map[uint16][
 	}
 }
 
-func (c *metadataCollector) extractExifDetails(reader exifReader, exif map[uint16][]byte) bool {
-	if stamp := exifASCII(exif[0x9003]); stamp != "" {
-		c.timestamp("created", "image.exif", "DateTimeOriginal", stamp)
+func (c *metadataCollector) extractExifCapture(exif map[uint16]exifEntry) {
+	const key, ns, source = "created", "image.exif", "DateTimeOriginal"
+	raw := exifASCII(exif[0x9003].value)
+	if raw != "" && c.timestampAllowed(key, ns, source, raw) {
+		stamp, ok := parseSourceTimestamp(raw)
+		if !ok {
+			c.warn("unparseable_timestamp", ns, source, "embedded timestamp was not coerced")
+		} else {
+			fraction := exifASCIITag(exif[0x9291])
+			if exif[0x9291].oversized || (fraction == "" && exif[0x9291].kind != 0 && exif[0x9291].kind != 2) {
+				fraction = "x"
+			}
+			validFraction := fraction != "" && strings.IndexFunc(fraction, func(r rune) bool { return r < '0' || r > '9' }) < 0
+			if validFraction {
+				candidate := stamp
+				candidate.Normalized = insertTimestampFraction(stamp, fraction[:min(len(fraction), 9)])
+				candidate.Precision = document.SourceMetadataPrecisionFraction
+				if document.ValidateSourceMetadataTimestamp(candidate) != nil {
+					validFraction = false
+				} else {
+					stamp = candidate
+				}
+			}
+			if fraction != "" && !validFraction {
+				c.warn("unparseable_metadata", ns, "SubSecTimeOriginal", "EXIF subsecond value was omitted")
+			}
+			offset := exifASCIITag(exif[0x9011])
+			if exif[0x9011].oversized || (offset == "" && exif[0x9011].kind != 0 && exif[0x9011].kind != 2) {
+				offset = "x"
+			}
+			validOffset := false
+			if offset != "" && offset != ":" {
+				candidate := stamp
+				candidate.Normalized += offset
+				candidate.Offset = offset
+				candidate.Timezone = document.SourceMetadataTimezoneOffset
+				if offset == "-00:00" || document.ValidateSourceMetadataTimestamp(candidate) != nil {
+					c.warn("unparseable_metadata", ns, "OffsetTimeOriginal", "EXIF offset was omitted")
+				} else {
+					stamp = candidate
+					validOffset = true
+				}
+			}
+			if c.addTimestamp(key, ns, source, stamp) {
+				if validFraction {
+					c.string("image.exif.subsec_time_original", ns, "SubSecTimeOriginal", fraction, false)
+				}
+				if validOffset {
+					c.string("image.exif.offset_time_original", ns, "OffsetTimeOriginal", offset, false)
+				}
+			}
+		}
+	}
+}
+
+// insertTimestampFraction places digits after the seconds, ahead of any zone.
+func insertTimestampFraction(stamp document.SourceMetadataTimestampV1, digits string) string {
+	zone := stamp.Offset
+	if stamp.Timezone == document.SourceMetadataTimezoneUTC {
+		zone = "Z"
+	}
+	return strings.TrimSuffix(stamp.Normalized, zone) + "." + digits + zone
+}
+
+func (c *metadataCollector) extractExifDetails(reader exifReader, typed map[uint16]exifEntry) bool {
+	c.extractExifCapture(typed)
+	exif := make(map[uint16][]byte, len(typed))
+	for tag, entry := range typed {
+		exif[tag] = entry.value
 	}
 	isoFound := false
 	if iso, found := exifUnsigned(reader, exif[0x8827]); found && iso > 0 {

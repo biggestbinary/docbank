@@ -183,8 +183,8 @@ func TestProviderPageReadFailureClasses(t *testing.T) {
 			t.Parallel()
 			runner := &recordingRunner{identity: testRunnerIdentity, output: flatODF(FlatTextKind, "<p/>"), pdf: testPDFBytesPages(2)}
 			provider := newTestProvider(t, runner)
-			provider.readPage = func(context.Context, []byte, int, int64, int) (pdfproduction.PDFTextPage, error) {
-				return pdfproduction.PDFTextPage{}, test.err
+			provider.readPages = func(context.Context, []byte, int, int64, int, func(pdfproduction.PDFTextPage) (int, error)) error {
+				return test.err
 			}
 			_, err := renderOffice(t, provider, providerFixture(t, "synthetic.doc"), "a.doc", "word", "application/msword")
 			var providerError *document.RenditionProviderError
@@ -199,8 +199,9 @@ func TestProviderRejectsPageCountDisagreement(t *testing.T) {
 	t.Parallel()
 	runner := &recordingRunner{identity: testRunnerIdentity, output: flatODF(FlatTextKind, "<p/>"), pdf: testPDFBytesPages(2)}
 	provider := newTestProvider(t, runner)
-	provider.readPage = func(context.Context, []byte, int, int64, int) (pdfproduction.PDFTextPage, error) {
-		return pdfproduction.PDFTextPage{Pages: 3, Characters: 6, Text: "sample"}, nil
+	provider.readPages = func(_ context.Context, _ []byte, _ int, _ int64, _ int, visit func(pdfproduction.PDFTextPage) (int, error)) error {
+		_, err := visit(pdfproduction.PDFTextPage{Pages: 3, Characters: 6, Text: "sample"})
+		return err
 	}
 	_, err := renderOffice(t, provider, providerFixture(t, "synthetic.doc"), "a.doc", "word", "application/msword")
 	var providerError *document.RenditionProviderError

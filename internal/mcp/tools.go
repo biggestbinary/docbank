@@ -133,10 +133,11 @@ var readToolDefinitions = []toolDefinition{
 	{name: "get_document", title: "Get document", description: "Read metadata for one exact current document identity.", schemas: getDocumentSchemas},
 	{name: "list_document_versions", title: "List document versions", description: "Page through immutable content versions for one stable document node.", schemas: listDocumentVersionsSchemas},
 	{name: "find_documents_by_hash", title: "Find documents by hash", description: "Find live current documents by SHA-256 and optional exact size.", schemas: findDocumentsByHashSchemas},
+	{name: "resolve_rendition", title: "Find existing Markdown", description: "Find existing Markdown by profile and node_id plus content_version_id, or sha256 plus size. Continue hash pages with after_node_id. Map a ready reference's vault_uid and rendition_attachment_id to read_rendition_text's vault_id and attachment_id. Never starts processing.", schemas: resolveRenditionSchemas},
 	{name: "read_rendition_text", title: "Read rendition text", description: "Read a bounded Unicode window from an active sanitized Markdown rendition.", schemas: readRenditionTextSchemas},
 	{name: "get_processing_plan", title: "Get processing plan", description: "Preview the exact provider disclosure and consent state for one document version.", schemas: getProcessingPlanSchemas},
-	{name: "get_processing_status", title: "Get processing status", description: "Read the current state of one stable processing job.", schemas: getProcessingStatusSchemas},
-	{name: "get_processing_coverage", title: "Get processing coverage", description: "Read rendition and embedding coverage for an exact source fence. Narrow the source fence to inspect more PDF pages when coverage is partial.", schemas: getProcessingCoverageSchemas},
+	{name: "get_processing_status", title: "Get processing status", description: "Read job status.", schemas: getProcessingStatusSchemas},
+	{name: "get_processing_coverage", title: "Get processing coverage", description: "Read rendition and embedding coverage. Narrow the source fence for more PDF pages when coverage is partial.", schemas: getProcessingCoverageSchemas},
 	{name: "get_package_import", title: "Get package import", description: "Read durable progress for one load-file import operation.", schemas: getPackageImportSchemas},
 	{name: "get_package_preflight", title: "Get package preflight", description: "Read one exact retained load-file package preflight.", schemas: getPackagePreflightSchemas},
 	{name: "list_package_preflight_diagnostics", title: "List package preflight diagnostics", description: "Page through bounded diagnostics for one retained package preflight.", schemas: listPackagePreflightDiagnosticsSchemas},
@@ -149,7 +150,7 @@ var readToolDefinitions = []toolDefinition{
 	{name: "get_package", title: "Get package", description: "Read one load-file package and its retained source authority.", schemas: getPackageSchemas},
 	{name: "list_package_members", title: "List package members", description: "Page through one package's immutable document occurrences.", schemas: listPackageMembersSchemas},
 	{name: "get_package_record", title: "Get package record", description: "Read one immutable sender row by its package-scoped record key.", schemas: getPackageRecordSchemas},
-	{name: "lookup_bates_label", title: "Look up Bates label", description: "Find every bounded package-scoped match for an exact received or assigned label.", schemas: lookupBatesLabelSchemas},
+	{name: "lookup_bates_label", title: "Look up Bates label", description: "Find bounded matches for an exact label. A match may have no package.", schemas: lookupBatesLabelSchemas},
 	{name: "list_bates_namespaces", title: "List Bates namespaces", description: "Page through bounded Bates label namespaces.", schemas: listBatesNamespacesSchemas},
 	{name: "preview_bates_stamp", title: "Preview Bates stamp", description: "Preview tentative Bates labels for one sealed snapshot without reserving or stamping anything.", schemas: previewBatesStampSchemas},
 	{name: "get_bates_allocation", title: "Get Bates allocation", description: "Read one exact Bates allocation.", schemas: getBatesAllocationSchemas},
@@ -561,6 +562,10 @@ type searchProfileError struct{ code, message string }
 func (e *searchProfileError) Error() string { return e.message }
 
 func domainToolError(err error) (*sdkmcp.CallToolResult, bool) {
+	facts, ok := toolProblemFacts(err)
+	if ok && facts.BatesRefusal != "" {
+		return toolErrorResultWithLimit(toolErrorOutput{Code: facts.Code, Message: facts.BatesRefusal}, maxToolResponseBytes/4)
+	}
 	if errors.Is(err, store.ErrUnsupportedDevelopmentSchema) {
 		return toolErrorResult(toolErrorOutput{Code: "daemon_unavailable", Message: err.Error()})
 	}
@@ -579,7 +584,7 @@ func domainToolError(err error) (*sdkmcp.CallToolResult, bool) {
 	if guidance, ok := errors.AsType[*searchProfileError](err); ok {
 		return toolErrorResult(toolErrorOutput{Code: guidance.code, Message: guidance.message})
 	}
-	code, observed := stableDomainError(err)
+	code, observed := stableDomainErrorWithFacts(err, facts, ok)
 	return domainToolErrorResult(code, observed)
 }
 
@@ -619,6 +624,11 @@ func toolProblemFacts(err error) (daemonconn.ProblemFacts, bool) {
 }
 
 func stableDomainError(err error) (string, int) {
+	facts, ok := toolProblemFacts(err)
+	return stableDomainErrorWithFacts(err, facts, ok)
+}
+
+func stableDomainErrorWithFacts(err error, facts daemonconn.ProblemFacts, ok bool) (string, int) {
 	if err == nil {
 		return "", 0
 	}
@@ -710,7 +720,6 @@ func stableDomainError(err error) (string, int) {
 	case errors.Is(err, store.ErrInvalidBatesSelector):
 		return "invalid_bates_selector", 0
 	}
-	facts, ok := toolProblemFacts(err)
 	if !ok {
 		return "", 0
 	}
@@ -725,7 +734,7 @@ func stableDomainError(err error) (string, int) {
 		"invalid_text_citation", "citation_unavailable", "citation_limit", "invalid_citation_range",
 		"citation_timeout", "citation_canceled", "citation_integrity", "citation_failed":
 		return facts.Code, 0
-	case "invalid_report_request", "invalid_query", "invalid_profile", "invalid_report_scope",
+	case "invalid_report_request", "invalid_query", "unknown_query_reference", "invalid_profile", "invalid_report_scope",
 		"report_selection_changed", "invalid_report_choice", "stale_evidence", "incomplete_coverage",
 		"incomplete_date_coverage", "date_review_required", "report_unavailable", "report_capacity",
 		"report_limit", "report_timeout", "report_retained":
@@ -752,8 +761,8 @@ func stableDomainError(err error) (string, int) {
 		return "cursor_expired", 0
 	case "invalid_document_cursor":
 		return "invalid_document_cursor", 0
-	case "invalid_rendition_window":
-		return "invalid_rendition_window", 0
+	case "invalid_rendition_window", "invalid_resolution":
+		return facts.Code, 0
 	case "invalid_rendition_encoding":
 		return "invalid_rendition_encoding", 0
 	case "bates_reservation_conflict", "bates_page_count_mismatch", "bates_overflow", "bates_page_limit",
@@ -777,6 +786,8 @@ func domainErrorMessage(code string) string {
 		return message
 	}
 	switch code {
+	case "invalid_resolution":
+		return "Supply a node and version or a SHA-256 and byte size."
 	case "redaction_busy":
 		return "Another full PDF check is running in this MCP process; retry when it finishes."
 	case "redaction_review_changed":
@@ -871,7 +882,7 @@ func domainErrorMessage(code string) string {
 		return "The report summary, stream, or packet evidence disagreed; no file was published."
 	case "report_local_io":
 		return "A local file operation failed before publication; check the operator log."
-	case "invalid_report_request", "invalid_query", "invalid_profile", "invalid_report_scope":
+	case "invalid_report_request", "invalid_query", "unknown_query_reference", "invalid_profile", "invalid_report_scope":
 		return "Correct the report request, query, profile, or scope."
 	case "report_selection_changed":
 		return "The selected documents changed; refresh and explicitly reselect current versions."
@@ -964,7 +975,7 @@ func domainErrorMessage(code string) string {
 	case "bates_source_too_large":
 		return "A source PDF in this snapshot is too large to stamp; seal a snapshot without it."
 	case "bates_source_unstampable":
-		return "A source PDF cannot be Bates-stamped (for example it is tagged, has annotations, or is already watermarked); fix the source and seal a new snapshot."
+		return "A PDF in this package cannot be Bates-stamped (for example it has annotations, accessibility tags, or an existing watermark or stamp); replace it in the package files and import the package again under a new package name."
 	case "bates_label_collision":
 		return "A label in this range is already allocated by another namespace; preview a later start_at."
 	case "invalid_bates_request":

@@ -97,5 +97,5 @@ func TestLocalTextNomicFingerprint(t *testing.T) {
 	require.NoError(t, err)
 	_, fingerprints, err := document.CanonicalProfile(profile.Document)
 	require.NoError(t, err)
-	require.Equal(t, "c63e9b9f86776305f38c838c0e0dbdf6304203fb4f4e58da0860d2a6b71fc1a2", fingerprints.Profile)
+	require.Equal(t, "540578e49802fdf5059907d31099674a7bdc3c5a7133751e53aa45ce3a669210", fingerprints.Profile)
 }

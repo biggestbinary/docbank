@@ -2,7 +2,7 @@
 // built-in local-text profile.
 //
 // It routes each admitted source to the local reader for its format: plain
-// text, email, web archives, EPUB, PDF (embedded text, optional local OCR) and,
+// text, email, web archives, EPUB, PDF (embedded text) and,
 // DOCX, XLSX and PPTX through the native Office reader and, when the sandboxed
 // LibreOffice converter is configured, the legacy Office, OpenDocument, RTF and
 // Visio formats. Every reader runs on this host and none opens a network
@@ -76,17 +76,34 @@ type Profile struct {
 	// OfficeEnabled declares the Office formats in the descriptor without a
 	// runtime, so configuration can compute the same identity the daemon runs.
 	OfficeEnabled bool
-	// PDFOCR, when set, reads pages that lack a text layer with local OCR.
-	PDFOCR *pdftext.OCRProfile
-	// BeforeNativeOffice reproduces the identity this package had before it
-	// read DOCX, XLSX and PPTX itself, when the converter read them. It exists
-	// only so the daemon can find the consent an earlier release recorded.
-	BeforeNativeOffice bool
-	// BeforeHyperlinkDrop reproduces the identity of the first release that
-	// read DOCX, XLSX and PPTX itself and refused every external relationship.
-	// It exists only so the daemon can find the consent that release recorded.
-	BeforeHyperlinkDrop bool
+	// Earlier reproduces an identity an earlier release shipped. It exists only
+	// so the daemon can find the consent that release recorded.
+	Earlier Release
 }
+
+// Release names a shipped composite identity.
+type Release int
+
+const (
+	// Current is the identity this package ships.
+	Current Release = iota
+	// BeforeNativeOffice is the identity before this package read DOCX, XLSX
+	// and PPTX itself, when the converter read them.
+	BeforeNativeOffice
+	// BeforeHyperlinkDrop is the first release that read DOCX, XLSX and PPTX
+	// itself and refused every external relationship.
+	BeforeHyperlinkDrop
+	// BeforeEPUBv4 is the hyperlink-dropping release with the epub/v3 reader,
+	// before upstream changed EPUB text to epub/v4.
+	BeforeEPUBv4
+)
+
+// Releases lists every earlier identity, oldest first.
+var Releases = []Release{BeforeNativeOffice, BeforeHyperlinkDrop, BeforeEPUBv4}
+
+// epubV3Fingerprint is the EPUB reader descriptor every earlier release
+// composed. Earlier identities pin it so they keep the value they shipped with.
+const epubV3Fingerprint = "caf374a537adf70597fcad44533d35d5d837ba816e5f11082006a9531b5980dd"
 
 // DefaultOfficeProfile is the limit pair the composite expects from Office.
 func DefaultOfficeProfile() renderpdf.ProviderProfile {
@@ -162,11 +179,11 @@ func buildReaders(profile Profile) ([]reader, error) {
 		return nil, err
 	}
 	native, err := ooxml.New(ooxml.Profile{MaxDocumentBytes: ooxmlMaxBytes, MaxUnits: ooxmlMaxUnits,
-		BeforeHyperlinkDrop: profile.BeforeHyperlinkDrop && !profile.BeforeNativeOffice})
+		BeforeHyperlinkDrop: profile.Earlier == BeforeHyperlinkDrop})
 	if err != nil {
 		return nil, err
 	}
-	pdf, err := pdftext.New(pdftext.Profile{MaxDocumentBytes: pdfMaxBytes, MaxPages: pdfMaxPages, OCR: profile.PDFOCR})
+	pdf, err := pdftext.New(pdftext.Profile{MaxDocumentBytes: pdfMaxBytes, MaxPages: pdfMaxPages})
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +195,7 @@ func buildReaders(profile Profile) ([]reader, error) {
 	converter := func(p document.RenditionProvider) document.RenditionProvider {
 		return withoutNative{p}
 	}
-	if profile.BeforeNativeOffice {
+	if profile.Earlier == BeforeNativeOffice {
 		readers = slices.DeleteFunc(readers, func(r reader) bool { return r.name == "ooxml" })
 		converter = func(p document.RenditionProvider) document.RenditionProvider { return p }
 	}
@@ -204,18 +221,24 @@ func buildReaders(profile Profile) ([]reader, error) {
 
 func compose(readers []reader, profile Profile) (document.RenditionDescriptor, error) {
 	version := policyVersion
-	switch {
-	case profile.BeforeNativeOffice:
+	switch profile.Earlier {
+	case BeforeNativeOffice:
 		version = policyVersionBeforeNativeOffice
-	case profile.BeforeHyperlinkDrop:
+	case BeforeHyperlinkDrop:
 		version = policyVersionBeforeHyperlinkDrop
+	case Current, BeforeEPUBv4:
+		// BeforeEPUBv4 kept the current version; only its EPUB reader differs.
 	}
 	var formats []document.RenditionFormatCapability
 	var parts []string
 	for _, r := range readers {
 		descriptor := r.provider.Descriptor()
 		formats = append(formats, descriptor.SupportedFormats...)
-		parts = append(parts, r.name+"="+descriptor.Fingerprint)
+		fingerprint := descriptor.Fingerprint
+		if r.name == "epub" && profile.Earlier != Current {
+			fingerprint = epubV3Fingerprint
+		}
+		parts = append(parts, r.name+"="+fingerprint)
 	}
 	slices.Sort(parts)
 	return document.NewRenditionDescriptor(document.RenditionDescriptor{

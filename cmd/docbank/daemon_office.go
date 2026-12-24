@@ -75,15 +75,12 @@ func startOfficeRuntimeProbe(office *renderpdf.Runtime, supervisor *jobs.Supervi
 func configureLocalTextRendition(cfg config.Config, configured config.RenditionProfileConfig, runtime *renderpdf.Runtime) (document.RenditionProvider, error) {
 	profile := localtext.Profile{}
 	// A candidate built only to read an earlier release's consent binds that
-	// release's identity, which read DOCX, XLSX and PPTX through the converter.
-	if before, err := localtext.Descriptor(localtext.Profile{OfficeEnabled: cfg.OfficePDF != nil, BeforeNativeOffice: true}); err == nil &&
-		configured.DescriptorFingerprint == before.Fingerprint {
-		profile.BeforeNativeOffice = true
-	}
-	// Likewise for the first native release, which refused every external link.
-	if before, err := localtext.Descriptor(localtext.Profile{OfficeEnabled: cfg.OfficePDF != nil, BeforeHyperlinkDrop: true}); err == nil &&
-		configured.DescriptorFingerprint == before.Fingerprint {
-		profile.BeforeHyperlinkDrop = true
+	// release's identity.
+	for _, release := range localtext.Releases {
+		if before, err := localtext.Descriptor(localtext.Profile{OfficeEnabled: cfg.OfficePDF != nil, Earlier: release}); err == nil &&
+			configured.DescriptorFingerprint == before.Fingerprint {
+			profile.Earlier = release
+		}
 	}
 	if cfg.OfficePDF != nil {
 		office, err := renderpdf.NewProvider(runtime, localtext.DefaultOfficeProfile())

@@ -343,9 +343,9 @@ func TestEarlierOfficeIdentitiesStayDistinct(t *testing.T) {
 	for _, office := range []bool{false, true} {
 		current, err := Descriptor(Profile{OfficeEnabled: office})
 		require.NoError(t, err)
-		nativeFirst, err := Descriptor(Profile{OfficeEnabled: office, BeforeHyperlinkDrop: true})
+		nativeFirst, err := Descriptor(Profile{OfficeEnabled: office, Earlier: BeforeHyperlinkDrop})
 		require.NoError(t, err)
-		converter, err := Descriptor(Profile{OfficeEnabled: office, BeforeNativeOffice: true})
+		converter, err := Descriptor(Profile{OfficeEnabled: office, Earlier: BeforeNativeOffice})
 		require.NoError(t, err)
 		assert.NotEqual(t, current.Fingerprint, nativeFirst.Fingerprint, "reading hyperlinks changes the identity")
 		assert.NotEqual(t, nativeFirst.Fingerprint, converter.Fingerprint)

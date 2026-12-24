@@ -228,12 +228,13 @@ type metadataProvenance struct {
 }
 
 type metadataWatchSource struct {
-	Type      string `json:"type"`
-	WatchName string `json:"watch_name" db:"watch_name,bytes"`
-	SourceRef string `json:"source_ref" db:"source_ref,bytes"`
-	NodeID    int64  `json:"node_id" db:"node_id"`
-	BlobHash  string `json:"blob_hash" db:"blob_hash"`
-	Size      int64  `json:"size" db:"size"`
+	Type             string  `json:"type"`
+	WatchName        string  `json:"watch_name" db:"watch_name,bytes"`
+	SourceRef        string  `json:"source_ref" db:"source_ref,bytes"`
+	NodeID           int64   `json:"node_id" db:"node_id"`
+	BlobHash         string  `json:"blob_hash" db:"blob_hash"`
+	Size             int64   `json:"size" db:"size"`
+	PendingVersionID *string `json:"pending_version_id,omitempty" db:"pending_version_id"`
 }
 
 type metadataPushSource struct {
@@ -589,7 +590,7 @@ func exportMetadataSnapshotWithVaultIdentity(
 		if err := exportPackageMetadata(ctx, tx, write, layout.postgres); err != nil {
 			return err
 		}
-		if err := exportPackageImportMetadata(ctx, tx, write); err != nil {
+		if err := exportPackageImportMetadata(ctx, tx, write, layout.schemaVersion); err != nil {
 			return err
 		}
 	}
@@ -601,7 +602,7 @@ func exportMetadataSnapshotWithVaultIdentity(
 			return err
 		}
 	}
-	if err := exportWatchSources(ctx, tx, write); err != nil {
+	if err := exportWatchSources(ctx, tx, write, layout.schemaVersion); err != nil {
 		return err
 	}
 	if layout.hasPushSources() {
@@ -949,8 +950,12 @@ func exportProvenance(ctx context.Context, tx metadataQuerier, write metadataWri
 	return provenanceMetadata.export(ctx, tx, write)
 }
 
-func exportWatchSources(ctx context.Context, tx metadataQuerier, write metadataWrite) error {
-	return watchSourceMetadata.export(ctx, tx, write)
+func exportWatchSources(ctx context.Context, tx metadataQuerier, write metadataWrite, schemaVersion int) error {
+	table := *watchSourceMetadata
+	if schemaVersion < 53 {
+		table.table = "(SELECT *, NULL AS pending_version_id FROM watch_sources)"
+	}
+	return table.export(ctx, tx, write)
 }
 
 func exportPushSources(ctx context.Context, tx metadataQuerier, write metadataWrite) error {
@@ -1066,6 +1071,13 @@ func (s *Store) importMetadata(ctx context.Context, r io.Reader, beforeCommit fu
 			`UPDATE vault_metadata SET vault_uid = $1 WHERE singleton = 1`, header.VaultID,
 		); err != nil {
 			return fmt.Errorf("restoring vault identity: %w", err)
+		}
+		ids, err := stalePhotoDisplays(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if err := s.refreshPhotoDisplaysTx(ctx, tx, ids, false); err != nil {
+			return err
 		}
 		if err := s.validateMetadataState(ctx, tx, header.NodeSequence); err != nil {
 			return err
@@ -1792,7 +1804,7 @@ func validateMetadataStateWithVaultIdentity(
 		if err := validatePackageMetadataState(ctx, tx, vaultID, layout.postgres); err != nil {
 			return err
 		}
-		if err := validatePackageImportMetadataState(ctx, tx); err != nil {
+		if err := validatePackageImportMetadataState(ctx, tx, layout.schemaVersion); err != nil {
 			return err
 		}
 	}

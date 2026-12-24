@@ -204,7 +204,7 @@ func configureRenditionProviders(cfg config.Config, office *renderpdf.Runtime) (
 			provider, err = epub.New(epub.Profile{MaxDocumentBytes: configured.MaxDocumentBytes, MaxUnits: int64(configured.MaxUnits)})
 		case mhtmlRenditionAdapter:
 			provider, err = mhtml.New(mhtml.Profile{MaxDocumentBytes: configured.MaxDocumentBytes, MaxUnits: int64(configured.MaxUnits)})
-		case vision.AdapterContract, vision.UnderstandingAdapterContract:
+		case vision.AdapterContract, vision.UnderstandingAdapterContract, document.PDFPagesAdapterContract:
 			provider, disclosures[name], err = configureVision(cfg, name, registered)
 		case config.DoclingASRAdapterContract, config.DoclingASRM4AAdapterContract, config.DoclingASRVideoAdapterContract, config.DoclingASRQuickTimeAdapterContract, config.DoclingDocumentAdapterContract, config.MistralOCRAdapterContract, document.WorkerDocumentAdapter, document.WorkerASRAdapter:
 			provider, disclosures[name], err = configureExternalRendition(cfg, name, registered)
@@ -217,14 +217,12 @@ func configureRenditionProviders(cfg config.Config, office *renderpdf.Runtime) (
 		if provider == nil {
 			continue
 		}
-		if configured.AdapterContract == pdftext.AdapterContract || configured.AdapterContract == localtext.AdapterContract {
+		if configured.AdapterContract == pdftext.AdapterContract || configured.AdapterContract == localtext.AdapterContract || configured.AdapterContract == document.PDFPagesAdapterContract {
 			provider = &pdfTextPasswordsProvider{RenditionProvider: provider, passwordFile: cfg.Media.PDFPasswordsFile}
 		}
 		if slices.Contains(localRenditionAdapters, configured.AdapterContract) {
-			descriptor := provider.Descriptor()
-			if descriptor.ID != configured.DescriptorID || descriptor.Fingerprint != configured.DescriptorFingerprint ||
-				string(descriptor.TrustBoundary) != configured.TrustBoundary {
-				return nil, nil, fmt.Errorf("configuring rendition runtime %q: descriptor differs from portable binding", name)
+			if err := validateRenditionBinding(configured, provider.Descriptor()); err != nil {
+				return nil, nil, fmt.Errorf("configuring rendition runtime %q: %w", name, err)
 			}
 		}
 		providers[name] = provider
@@ -232,10 +230,29 @@ func configureRenditionProviders(cfg config.Config, office *renderpdf.Runtime) (
 	return providers, disclosures, nil
 }
 
+func validateRenditionBinding(configured config.RenditionProfileConfig, descriptor document.RenditionDescriptor) error {
+	for _, binding := range []struct{ field, configured, expected string }{
+		{"descriptor_id", configured.DescriptorID, descriptor.ID},
+		{"descriptor_fingerprint", configured.DescriptorFingerprint, descriptor.Fingerprint},
+		{"trust_boundary", configured.TrustBoundary, string(descriptor.TrustBoundary)},
+	} {
+		if binding.configured != binding.expected {
+			return fmt.Errorf("descriptor differs from portable binding; expected %s = %q", binding.field, binding.expected)
+		}
+	}
+	return nil
+}
+
 func renditionProviderClient(cfg config.Config, egress config.ProviderEgressConfig) (environmentCredentialSecrets, *http.Client, error) {
 	secrets := environmentCredentialSecrets{variables: make(map[string]string)}
 	for name, binding := range cfg.CredentialBindings {
 		secrets.variables[name] = binding.EnvironmentVariable
+		if binding.File != "" {
+			if secrets.files == nil {
+				secrets.files = make(map[string]string)
+			}
+			secrets.files[name] = binding.File
+		}
 	}
 	transport, err := providerhttp.NewTransport(providerEgressPolicy(egress), nil)
 	return secrets, &http.Client{Transport: transport}, err
@@ -258,14 +275,8 @@ func configureExternalRendition(cfg config.Config, name string,
 		return nil, disclosure, err
 	}
 	descriptor := adapter.descriptor
-	for _, binding := range []struct{ field, configured, expected string }{
-		{"descriptor_id", configured.DescriptorID, descriptor.ID},
-		{"descriptor_fingerprint", configured.DescriptorFingerprint, descriptor.Fingerprint},
-		{"trust_boundary", configured.TrustBoundary, string(descriptor.TrustBoundary)},
-	} {
-		if binding.configured != binding.expected {
-			return nil, disclosure, fmt.Errorf("descriptor differs from portable binding; expected %s = %q", binding.field, binding.expected)
-		}
+	if err := validateRenditionBinding(configured, descriptor); err != nil {
+		return nil, disclosure, err
 	}
 	if configured.DisclosureFingerprint != adapter.disclosureFingerprint {
 		return nil, disclosure, errors.New("disclosure fingerprint does not bind the runtime endpoint")

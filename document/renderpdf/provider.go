@@ -35,7 +35,7 @@ type Provider struct {
 	runtime    *Runtime
 	maxBytes   int64
 	maxPages   int64
-	readPage   func(context.Context, []byte, int, int64, int) (pdfproduction.PDFTextPage, error)
+	readPages  pdfpage.ReadFunc
 }
 
 // ProviderProfile fixes the byte and page limits in the provider identity.
@@ -89,7 +89,7 @@ func NewProvider(runtime *Runtime, profile ProviderProfile) (*Provider, error) {
 		return nil, err
 	}
 	return &Provider{descriptor: descriptor, runtime: runtime, maxBytes: profile.MaxDocumentBytes,
-		maxPages: profile.MaxPages, readPage: pdfproduction.ReadPDFTextPage}, nil
+		maxPages: profile.MaxPages, readPages: pdfproduction.ReadPDFTextPages}, nil
 }
 
 // Descriptor returns a defensive copy of the provider identity.
@@ -184,18 +184,18 @@ func (p *Provider) extract(
 	remaining := budget
 	var units []document.SourceEvidenceUnitV1
 	var omissions []document.SourceEvidenceOmissionV1
-	reader := pdfpage.Reader{Provider: renderProvider, Read: p.readPage, Subject: "converted PDF", OutputLimitMessage: "converted text exceeds output limit", Pages: pages, MaxPages: p.maxPages}
-	for index := range int(pages) {
-		page, err := reader.ReadPage(ctx, operation, pdf, index, &remaining)
-		if err != nil {
-			return document.SourceEvidenceV1{}, 0, err
-		}
+	reader := pdfpage.Reader{Provider: renderProvider, Read: p.readPages, Subject: "converted PDF", OutputLimitMessage: "converted text exceeds output limit", Pages: pages, MaxPages: p.maxPages}
+	err := reader.ReadPages(ctx, operation, pdf, &remaining, func(_ int, page pdfpage.Page) error {
 		if page.Omission != "" {
 			omissions = append(omissions, document.SourceEvidenceOmissionV1{
 				Kind: document.EvidenceOmissionUnit, Reason: page.Omission, Locator: &page.Locator})
-			continue
+		} else {
+			units = append(units, document.SourceEvidenceUnitV1{Order: len(units), Text: page.Text, Locator: page.Locator})
 		}
-		units = append(units, document.SourceEvidenceUnitV1{Order: len(units), Text: page.Text, Locator: page.Locator})
+		return nil
+	})
+	if err != nil {
+		return document.SourceEvidenceV1{}, 0, err
 	}
 	if len(units) == 0 {
 		return document.SourceEvidenceV1{}, 0, renderProvider.Classified(

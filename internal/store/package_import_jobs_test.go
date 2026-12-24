@@ -63,8 +63,7 @@ func checkAdmitPackageImportPublishesIngestPackageAndJobAtomically(t *testing.T,
 	t.Parallel()
 	s := newStore(t)
 	request := validPackageRequest(t, s)
-	run, err := s.BeginIngest(t.Context(), "package:loadfile", "synthetic-package")
-	require.NoError(t, err)
+	run := mustIngestRun(t, s, "package:loadfile", "synthetic-package")
 	request.SnapshotID = ""
 	request.Direction = packageDirectionReceived
 	request.State = "importing"
@@ -118,8 +117,7 @@ func checkAdmitPackageImportPublishesIngestPackageAndJobAtomically(t *testing.T,
 	_, err = s.AdmitPackageImport(t.Context(), run, request, competing)
 	require.ErrorIs(t, err, ErrPackageConflict)
 
-	retryRun, err := s.BeginIngest(t.Context(), "package:loadfile", "synthetic-package")
-	require.NoError(t, err)
+	retryRun := mustIngestRun(t, s, "package:loadfile", "synthetic-package")
 	retryPackage := request
 	retryPackage.PackageID, err = newUUIDv4()
 	require.NoError(t, err)
@@ -165,7 +163,7 @@ func checkPackageImportJobCancelFencesStaleFinalization(t *testing.T, newStore f
 	require.NoError(t, err)
 	require.Equal(t, "cancelled", cancelled.State)
 	_, err = s.FinishPackageImportJob(t.Context(), claimed.ID, claimed.Epoch, claimed.Token,
-		"failed", "", nil)
+		"failed", "", "", nil)
 	require.ErrorIs(t, err, ErrPackageConflict)
 	pkg, err := s.Package(t.Context(), request.PackageID)
 	require.NoError(t, err)
@@ -181,19 +179,18 @@ func checkPackageImportLeaseReclaimInvalidatesEarlierToken(t *testing.T, newStor
 	require.NoError(t, err)
 	first, err := s.ClaimPackageImportJob(t.Context(), "worker-one", time.Minute)
 	require.NoError(t, err)
-	_, err = s.db.ExecContext(t.Context(), `UPDATE package_import_jobs SET lease_expires_at=$1 WHERE id=$2`,
+	mustExec(t, s.db, `UPDATE package_import_jobs SET lease_expires_at=$1 WHERE id=$2`,
 		"2000-01-01T00:00:00Z", first.ID)
-	require.NoError(t, err)
 	second, err := s.ClaimPackageImportJob(t.Context(), "worker-two", time.Minute)
 	require.NoError(t, err)
 	require.Equal(t, first.ID, second.ID)
 	require.Greater(t, second.Epoch, first.Epoch)
 	require.NotEqual(t, first.Token, second.Token)
 	_, err = s.FinishPackageImportJob(t.Context(), first.ID, first.Epoch, first.Token,
-		"failed", "", nil)
+		"failed", "", "", nil)
 	require.ErrorIs(t, err, ErrPackageConflict)
 	finished, err := s.FinishPackageImportJob(t.Context(), second.ID, second.Epoch, second.Token,
-		"failed", "", nil)
+		"failed", "", "", nil)
 	require.NoError(t, err)
 	require.Equal(t, "failed", finished.State)
 }
@@ -372,7 +369,7 @@ func checkPackageImportFinishRejectsUnrelatedSnapshot(t *testing.T, newStore fun
 	members, err := s.SnapshotMembers(t.Context(), unrelated, 0, 10)
 	require.NoError(t, err)
 	_, err = s.FinishPackageImportJob(t.Context(), claimed.ID, claimed.Epoch, claimed.Token,
-		"complete", unrelated, streamSnapshotMembers(t, members...))
+		"complete", "", unrelated, streamSnapshotMembers(t, members...))
 	require.ErrorIs(t, err, ErrPackageConflict)
 	pkg, err := s.Package(t.Context(), request.PackageID)
 	require.NoError(t, err)
@@ -421,21 +418,105 @@ func checkPackageImportFinishPublishesOnlyMatchingReceiptSnapshot(t *testing.T, 
 	wrongOccurrence.OccurrenceID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	wrongOccurrence.FamilyID = wrongOccurrence.OccurrenceID
 	_, err = s.FinishPackageImportJob(t.Context(), claimed.ID, claimed.Epoch, claimed.Token,
-		"complete", snapshotID, streamSnapshotMembers(t, wrongOccurrence))
+		"complete", "", snapshotID, streamSnapshotMembers(t, wrongOccurrence))
 	require.ErrorIs(t, err, ErrPackageConflict)
 	_, err = s.CollectionSnapshot(t.Context(), snapshotID)
 	require.ErrorIs(t, err, ErrNotFound, "receipt mismatch must roll back the sealed snapshot")
 	members, err := s.SnapshotMembers(t.Context(), snapshotID, 0, 10)
 	require.NoError(t, err)
 	require.Empty(t, members)
+	_, err = s.FinishPackageImportJob(t.Context(), claimed.ID, claimed.Epoch, claimed.Token,
+		"complete", PackageImportSourceChanged, snapshotID, streamSnapshotMembers(t, member))
+	require.ErrorIs(t, err, ErrPackageConflict)
 	finished, err := s.FinishPackageImportJob(t.Context(), claimed.ID, claimed.Epoch, claimed.Token,
-		"complete", snapshotID, streamSnapshotMembers(t, member))
+		"complete", "", snapshotID, streamSnapshotMembers(t, member))
 	require.NoError(t, err)
 	require.Equal(t, "complete", finished.State)
 	pkg, err = s.Package(t.Context(), pkg.PackageID)
 	require.NoError(t, err)
 	require.Equal(t, snapshotID, pkg.SnapshotID)
 	require.Equal(t, "complete", pkg.State)
+
+	// A separate job exercises failed finalization and admission replay.
+	failedStore := newStore(t)
+	run, packageRequest, request = seededPackageImportJob(t, failedStore)
+	_, err = failedStore.AdmitPackageImport(t.Context(), run, packageRequest, request)
+	require.NoError(t, err)
+	job, err := failedStore.ClaimPackageImportJob(t.Context(), "worker", time.Minute)
+	require.NoError(t, err)
+	_, err = failedStore.FinishPackageImportJob(t.Context(), job.ID, job.Epoch, job.Token, "failed", "unknown", "", nil)
+	require.ErrorIs(t, err, ErrPackageConflict)
+	failed, err := failedStore.FinishPackageImportJob(t.Context(), job.ID, job.Epoch, job.Token, "failed", PackageImportSourceChanged, "", nil)
+	require.NoError(t, err)
+	got, err := failedStore.PackageImportJob(t.Context(), request.Owner, request.OperationID)
+	require.NoError(t, err)
+	require.Equal(t, failed, got)
+	require.Equal(t, "source_changed", got.FailureCode)
+	require.Equal(t, request.JobJSON, got.JobJSON)
+	retry := request
+	retry.ID, err = newUUIDv4()
+	require.NoError(t, err)
+	replay, err := failedStore.AdmitPackageImport(t.Context(), run, packageRequest, retry)
+	require.NoError(t, err)
+	require.Equal(t, failed, replay)
+}
+
+func TestPackageImportFailureSurvivesReopenAndMetadataRestore(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	run, pkg, request := seededPackageImportJob(t, s)
+	_, err := s.AdmitPackageImport(t.Context(), run, pkg, request)
+	require.NoError(t, err)
+	job, err := s.ClaimPackageImportJob(t.Context(), "worker", time.Minute)
+	require.NoError(t, err)
+	_, err = s.FinishPackageImportJob(t.Context(), job.ID, job.Epoch, job.Token, "failed", PackageImportSourceChanged, "", nil)
+	require.NoError(t, err)
+	require.NoError(t, s.Close())
+	reopened, err := Open(t.Context(), s.path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	var exported bytes.Buffer
+	require.NoError(t, reopened.ExportMetadata(t.Context(), &exported))
+	restored := newTestStore(t)
+	require.NoError(t, restored.ImportMetadata(t.Context(), &exported))
+	for _, catalog := range []*Store{reopened, restored} {
+		got, err := catalog.PackageImportJob(t.Context(), request.Owner, request.OperationID)
+		require.NoError(t, err)
+		require.Equal(t, "source_changed", got.FailureCode)
+		require.Equal(t, request.JobJSON, got.JobJSON)
+	}
+}
+
+func TestPackageImportRejectsInvalidStoredFailureCode(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	run, pkg, request := seededPackageImportJob(t, s)
+	_, err := s.AdmitPackageImport(t.Context(), run, pkg, request)
+	require.NoError(t, err)
+	for _, tc := range []struct{ state, code string }{{"queued", PackageImportSourceChanged}, {"failed", "unknown"}} {
+		mustExec(t, s.db, `UPDATE package_import_jobs SET state=$1,failure_code=$2`, tc.state, tc.code)
+		_, err = s.PackageImportJob(t.Context(), request.Owner, request.OperationID)
+		require.ErrorIs(t, err, ErrPackageConflict)
+	}
+}
+
+func TestPackageImportMetadataRejectsInvalidFailure(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	_, _, request := seededPackageImportJob(t, s)
+	tx, err := s.db.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	for _, tc := range []struct{ state, code string }{{"queued", "source_changed"}, {"failed", "unknown"}} {
+		job := packageImportJobRow{PackageImportJobRequest: request, State: tc.state, CreatedAt: nowRFC3339(), UpdatedAt: nowRFC3339()}
+		job.FailureCode = tc.code
+		data, checksum, err := snapshotRowBytes(job)
+		require.NoError(t, err)
+		err = importPackageImportMetadata(t.Context(), tx, metadataPackageImportRow{
+			Type: metadataPackageImportJobType, CanonicalJSON: data, Checksum: checksum,
+		}, false)
+		require.ErrorIs(t, err, ErrPackageConflict)
+	}
 }
 
 func TestPackageImportJobSurvivesMetadataRestoreWithoutLease(t *testing.T) {
@@ -448,10 +529,8 @@ func TestPackageImportJobSurvivesMetadataRestoreWithoutLease(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, packageJobRunning, claimed.State)
 
-	var exported bytes.Buffer
-	require.NoError(t, s.ExportMetadata(t.Context(), &exported))
-	restored := newTestStore(t)
-	require.NoError(t, restored.ImportMetadata(t.Context(), bytes.NewReader(exported.Bytes())))
+	exported := exportMetadata(t, s)
+	restored := restoreMetadata(t, exported)
 
 	job, err := restored.PackageImportJob(t.Context(), request.Owner, request.OperationID)
 	require.NoError(t, err)
@@ -491,16 +570,13 @@ func checkPackageImportDiscardRepairsOrRetainsPhotoAssets(t *testing.T, newStore
 			image, err := s.IngestFileExact(t.Context(), run, s.RootID(), "synthetic.jpg",
 				fakeHash("pkg-photo"), 1, "image/jpeg", "synthetic.jpg", "")
 			require.NoError(t, err)
-			tag, err := s.CreateTag(t.Context(), "imported")
-			require.NoError(t, err)
+			tag := mustTag(t, s, "imported")
 			for _, id := range []int64{original.ID, image.ID, s.RootID()} {
-				_, err = s.AssignTag(t.Context(), tag.ID, id, UnconditionalRev)
-				require.NoError(t, err)
+				mustAssignTag(t, s, tag.ID, id, UnconditionalRev)
 			}
 			_, before, err := s.VaultChanges(t.Context(), "", 500)
 			require.NoError(t, err)
-			asset, err := s.PhotoAssetForNode(t.Context(), image.ID)
-			require.NoError(t, err)
+			asset := mustAssetOf(t, s, image.ID)
 			if outcome == "checkout-pinned" {
 				_, _, _, err = s.CreatePhotoCheckout(t.Context(), PhotoCheckoutSelection{AssetIDs: []string{asset.ID}}, "checkout", "", 0)
 				require.NoError(t, err)
@@ -513,7 +589,7 @@ func checkPackageImportDiscardRepairsOrRetainsPhotoAssets(t *testing.T, newStore
 			} else {
 				claimed, claimErr := s.ClaimPackageImportJob(t.Context(), "photo-worker", time.Minute)
 				require.NoError(t, claimErr)
-				_, err = s.FinishPackageImportJob(t.Context(), claimed.ID, claimed.Epoch, claimed.Token, "failed", "", nil)
+				_, err = s.FinishPackageImportJob(t.Context(), claimed.ID, claimed.Epoch, claimed.Token, "failed", "", "", nil)
 			}
 			require.NoError(t, err)
 			assertTagAssignmentCounts(t, s)
@@ -531,12 +607,10 @@ func checkPackageImportDiscardRepairsOrRetainsPhotoAssets(t *testing.T, newStore
 			var purges int
 			require.NoError(t, s.db.QueryRowContext(t.Context(),
 				`SELECT COUNT(*) FROM photo_change_receipts WHERE asset_id=$1 AND operation='purge'`, asset.ID).Scan(&purges))
-			repaired, err := s.PhotoAssetByID(t.Context(), asset.ID)
-			require.NoError(t, err)
+			repaired := mustAsset(t, s, asset.ID)
 			if outcome == "checkout-pinned" {
 				require.Equal(t, asset, repaired)
-				_, err := s.NodeByID(t.Context(), image.ID)
-				require.NoError(t, err)
+				mustNode(t, s, image.ID)
 				require.Zero(t, purges)
 				return
 			}

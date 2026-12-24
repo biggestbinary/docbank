@@ -156,8 +156,7 @@ func TestHelpCapturePreservesInheritedOutput(t *testing.T) {
 }
 
 func TestRootHelpGolden(t *testing.T) {
-	out, err := runCLI(t, "--help")
-	require.NoError(t, err)
+	out := mustCLI(t, "--help")
 	const path = "testdata/help/root.golden"
 	if *updateHelpGolden {
 		require.NoError(t, os.MkdirAll("testdata/help", 0o755))

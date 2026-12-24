@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"encoding/json/v2"
+	"strings"
 	"testing"
 	"time"
 
@@ -74,31 +75,53 @@ func testLegacyProfileReuse(t *testing.T, s *Store, modelInput *document.ModelIn
 	require.NoError(t, s.StageEmbeddingSet(t.Context(), retained))
 	binding := workerProfileEmbeddingBinding(t, profile, "chunk")
 	consent := ProviderOperationAuthorizationRequest{Principal: "operator:producer-reuse", Scope: "embedding:producer-reuse", ProfileFingerprint: profile.Fingerprint, DisclosureFingerprint: binding.DisclosureFingerprint, InputClasses: []string{string(binding.InputKind)}, RetainedArtifactClasses: []string{"embedding_vector_set"}}
-	_, err = s.GrantConsent(t.Context(), ProcessingConsentGrantRequest{Principal: consent.Principal, Scope: consent.Scope, ProfileFingerprint: consent.ProfileFingerprint, DisclosureFingerprint: consent.DisclosureFingerprint, InputClasses: consent.InputClasses, RetainedArtifactClasses: consent.RetainedArtifactClasses})
+	grantConsentFor(t, s, consent)
+	job := mustEnqueueEmbedding(t, s, EmbeddingJobRequest{ContentVersionID: version, Profile: profile, BindingID: binding.Name, Descriptor: descriptor, VectorSpaceID: testSHA256([]byte("new-space")), InputGeneration: retained.InputGeneration, Authorization: consent})
+	mustExec(t, s.db, `UPDATE embedding_jobs SET receipt_json=$1 WHERE job_id=$2`, "{malformed", job.ID)
+	status, err := s.EmbeddingJobByID(t.Context(), job.ID)
 	require.NoError(t, err)
-	job, err := s.EnqueueEmbeddingJob(t.Context(), EmbeddingJobRequest{ContentVersionID: version, Profile: profile, BindingID: binding.Name, Descriptor: descriptor, VectorSpaceID: testSHA256([]byte("new-space")), InputGeneration: retained.InputGeneration, Authorization: consent})
-	require.NoError(t, err)
+	require.Zero(t, status.ProviderCalls)
+	mustExec(t, s.db, `UPDATE embedding_jobs SET receipt_json=NULL WHERE job_id=$1`, job.ID)
 	_, work, claimed, err := s.ClaimEmbeddingWork(t.Context(), job.ID, "worker:producer-reuse", time.Now(), time.Minute, []string{descriptor.Fingerprint})
 	require.NoError(t, err)
 	require.True(t, claimed)
-	found, err := s.FindReusableEmbeddingSet(t.Context(), work, "", "")
+	found, err := s.FindReusableEmbeddingSet(t.Context(), work, "", "", false)
 	require.NoError(t, err)
 	require.Equal(t, retained.ID, found.ID)
+	other := work
+	other.ContentVersionID = "another-version"
+	other.InputGeneration.Inputs = append([]EmbeddingInputReference(nil), work.InputGeneration.Inputs...)
+	other.InputGeneration.Inputs[0].ID = "another-input"
+	found, err = s.FindReusableEmbeddingSet(t.Context(), other, "", "", false)
+	require.NoError(t, err)
+	require.Equal(t, retained.ID, found.ID)
+	_, err = s.FindReusableEmbeddingSet(t.Context(), other, "", "", true)
+	require.ErrorIs(t, err, ErrNotFound)
+	other.VaultID = "00000000-0000-4000-8000-000000000001"
+	_, err = s.FindReusableEmbeddingSet(t.Context(), other, "", "", false)
+	require.ErrorIs(t, err, ErrNotFound)
+	other.VaultID = work.VaultID
+	other.InputGeneration.Inputs[0].RenderedChecksum = testSHA256([]byte("different"))
+	_, err = s.FindReusableEmbeddingSet(t.Context(), other, "", "", false)
+	require.ErrorIs(t, err, ErrNotFound)
 	moved := work
 	moved.Descriptor.PolicyFingerprint = testSHA256([]byte("moved-endpoint-policy"))
 	moved.Descriptor, err = document.NewEmbeddingDescriptor(moved.Descriptor)
 	require.NoError(t, err)
-	found, err = s.FindReusableEmbeddingSet(t.Context(), moved, "", "")
+	found, err = s.FindReusableEmbeddingSet(t.Context(), moved, "", "", false)
 	if reusedAfterPolicyChange {
 		require.NoError(t, err)
 		require.Equal(t, retained.ID, found.ID)
 	} else {
 		require.ErrorIs(t, err, ErrNotFound)
 	}
+	moved.ContentVersionID = "another-version"
+	_, err = s.FindReusableEmbeddingSet(t.Context(), moved, "", "", false)
+	require.ErrorIs(t, err, ErrNotFound)
 	work.Descriptor.ModelRevision = "other-revision"
 	work.Descriptor, err = document.NewEmbeddingDescriptor(work.Descriptor)
 	require.NoError(t, err)
-	_, err = s.FindReusableEmbeddingSet(t.Context(), work, "", "")
+	_, err = s.FindReusableEmbeddingSet(t.Context(), work, "", "", false)
 	require.ErrorIs(t, err, ErrNotFound)
 }
 
@@ -124,15 +147,13 @@ func checkAutomaticVideoEmbeddingReconciliation(t *testing.T, open func(*testing
 	require.NoError(t, err)
 	add := func(name string, size int64, mime string) Node {
 		t.Helper()
-		node, err := s.CreateFile(ctx, s.RootID(), name, testSHA256([]byte(name)), size, mime)
-		require.NoError(t, err)
+		node := mustFile(t, s, s.RootID(), name, testSHA256([]byte(name)), size, mime)
 		return node
 	}
 	first := add("first.mp4", 100, "video/mp4")
 	second := add("second.mp4", 100, "video/mp4; codecs=avc1")
 	excluded := add("excluded.mp4", 100, "video/mp4")
-	asset, err := s.PhotoAssetForNode(ctx, excluded.ID)
-	require.NoError(t, err)
+	asset := mustAssetOf(t, s, excluded.ID)
 	_, err = s.SetPhotoAssetExcluded(ctx, asset.ID, asset.Revision, true)
 	require.NoError(t, err)
 	oversized := add("oversized.mp4", binding.MaxInputBytes+1, "video/mp4")
@@ -204,8 +225,7 @@ func checkAutomaticVideoEmbeddingReconciliation(t *testing.T, open func(*testing
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.True(t, work.Automatic())
-	asset, err = s.PhotoAssetForNode(ctx, first.ID)
-	require.NoError(t, err)
+	asset = mustAssetOf(t, s, first.ID)
 	asset, err = s.SetPhotoAssetExcluded(ctx, asset.ID, asset.Revision, true)
 	require.NoError(t, err)
 	_, fence, err := s.BeginEmbeddingProviderEgress(ctx, claim, work, nil, time.Now())
@@ -259,8 +279,7 @@ func checkAutomaticVideoEmbeddingReconciliation(t *testing.T, open func(*testing
 	require.NoError(t, err)
 	require.True(t, ok)
 	grant(binding.DisclosureFingerprint, string(binding.InputKind), nil)
-	secondVersion, err := s.ContentVersionByID(ctx, second.CurrentVersionID)
-	require.NoError(t, err)
+	secondVersion := mustVersion(t, s, second.CurrentVersionID)
 	secondGen := DirectEmbeddingGeneration(secondVersion, profile.Fingerprint, fingerprints.EmbeddingInput[binding.Name], binding)
 	secondGen.AdmissionOrigin = EmbeddingAdmissionOriginExplicit
 	manualJob, err := s.EnqueueEmbeddingJob(ctx, EmbeddingJobRequest{
@@ -285,4 +304,48 @@ func checkAutomaticVideoEmbeddingReconciliation(t *testing.T, open func(*testing
 	_, _, ok, err = s.ClaimEmbeddingWork(ctx, manualJob.ID, "manual-worker", checkAt, time.Minute, request.DescriptorFingerprints)
 	require.NoError(t, err)
 	require.True(t, ok, "explicit job becomes claimable once the automatic lease ends")
+}
+
+func TestEmbeddingReusableInputs(t *testing.T) {
+	t.Parallel()
+	a := []EmbeddingInputReference{{ID: "a", RenderedChecksum: "first"}, {ID: "b", RenderedChecksum: "second"}}
+	b := []EmbeddingInputReference{{ID: "c", RenderedChecksum: "first"}, {ID: "d", RenderedChecksum: "second"}}
+	require.True(t, reusableEmbeddingInputs(a, b, false))
+	require.False(t, reusableEmbeddingInputs(a, b, true))
+	b[0], b[1] = b[1], b[0]
+	require.False(t, reusableEmbeddingInputs(a, b, false))
+}
+
+func TestEmbeddingReusableCandidateIndex(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t)
+	rows, err := s.db.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+reusableEmbeddingCandidatesSQL, "checksum", "vault", "binding", "kind", "", "fingerprint", 0, "checksum", 1, "original_file", "")
+	require.NoError(t, err)
+	defer func() { require.NoError(t, rows.Close()) }()
+	var details []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		require.NoError(t, rows.Scan(&id, &parent, &unused, &detail))
+		details = append(details, detail)
+	}
+	require.NoError(t, rows.Err())
+	require.Contains(t, strings.Join(details, "\n"), "embedding_generation_inputs_checksum")
+}
+
+func TestEmbeddingReusableOriginalMediaType(t *testing.T) {
+	t.Parallel()
+	s, versionID, profile, _ := newEmbeddingCatalogFixture(t)
+	record := embeddingSetFixture(t.Context(), s, versionID, profile.Fingerprint, document.EmbeddingInputOriginalFile, "optional", "")
+	require.NoError(t, s.StageEmbeddingSet(t.Context(), record))
+	version := mustVersion(t, s, versionID)
+	work := EmbeddingJobWork{VaultID: s.VaultID(), ContentVersionID: "another-version", Binding: workerOptionalEmbeddingBinding(t, profile), Descriptor: record.VectorSpace.Descriptor, VectorSpaceID: record.VectorSpace.ID, EmbeddingInputFingerprint: record.EmbeddingInputFingerprint, InputGeneration: record.InputGeneration, SourceMediaType: version.MimeType}
+	work.InputGeneration.Inputs = append([]EmbeddingInputReference(nil), work.InputGeneration.Inputs...)
+	work.InputGeneration.Inputs[0].ID = "another-version"
+	found, err := s.FindReusableEmbeddingSet(t.Context(), work, "", "", false)
+	require.NoError(t, err)
+	require.Equal(t, record.ID, found.ID)
+	work.SourceMediaType = "application/x-different"
+	_, err = s.FindReusableEmbeddingSet(t.Context(), work, "", "", false)
+	require.ErrorIs(t, err, ErrNotFound)
 }

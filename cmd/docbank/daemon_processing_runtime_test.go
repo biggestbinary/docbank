@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json/v2"
 	"os"
 	"path/filepath"
 	"slices"
@@ -621,10 +620,8 @@ func TestDaemonLocalDocumentAndPlaintextProcessing(t *testing.T) {
 			t.Cleanup(func() { require.NoError(t, daemon.Close()) })
 			path := filepath.Join(t.TempDir(), test.filename)
 			require.NoError(t, os.WriteFile(path, source, 0o600))
-			_, err := runCLI(t, "add", path, "--dest", "/docs")
-			require.NoError(t, err)
-			node, err := daemon.API().ResolvePath(t.Context(), &apiclient.ResolvePathRequestOptions{Query: &apiclient.ResolvePathQuery{Path: "/docs/" + test.filename}})
-			require.NoError(t, err)
+			mustCLI(t, "add", path, "--dest", "/docs")
+			node := resolveNode(t, daemon, "/docs/"+test.filename)
 			selector := api.ProcessingSelector{NodeID: node.ID, ContentVersionID: node.CurrentVersionID, Profile: profileName}
 			plan, err := daemon.API().PlanDocumentProcessing(t.Context(), &apiclient.PlanDocumentProcessingRequestOptions{Body: &api.ProcessingPlanRequest{Selector: selector}})
 			require.NoError(t, err)
@@ -707,10 +704,7 @@ func TestDaemonStartsConfiguredRenditionWorker(t *testing.T) {
 	runtime := waitForDaemon(t, root)
 	c := daemonconn.New("http://"+runtime.Address, cfg.Server.APIKey)
 	t.Cleanup(func() { require.NoError(t, c.Close()) })
-	out, err := runCLI(t, "formats", "--json")
-	require.NoError(t, err)
-	var coverage api.FormatCoverageResponse
-	require.NoError(t, json.Unmarshal([]byte(out), &coverage))
+	coverage := cliJSON[api.FormatCoverageResponse](t, "formats", "--json")
 	// The daemon also registers PDF text and two supplied media providers.
 	assert.Len(t, coverage.GeneratedBy.BoundProviders, 4)
 	assert.Contains(t, coverage.GeneratedBy.BoundProviders, provider.Descriptor().Fingerprint)

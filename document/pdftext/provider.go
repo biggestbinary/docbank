@@ -3,14 +3,12 @@ package pdftext
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
-	"slices"
 	"strconv"
+	"strings"
 
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/document/internal/formatdetect"
-	"go.kenn.io/docbank/document/internal/pdfpage"
 	"go.kenn.io/docbank/document/internal/providerutil"
 	"go.kenn.io/docbank/internal/canonical"
 	"go.kenn.io/docbank/internal/pdfproduction"
@@ -22,18 +20,16 @@ const AdapterContract = "docbank-pdftext-rendition/v1"
 const provider = providerutil.Provider("pdftext")
 
 // Profile fixes the source byte and page limits in the provider identity.
-// OCR is optional; without it, pages that lack a text layer are omitted.
 type Profile struct {
 	MaxDocumentBytes int64
 	MaxPages         int64
-	OCR              *OCRProfile
 }
 
 // Provider extracts verified PDF text without a separate executable or network.
 type Provider struct {
 	descriptor document.RenditionDescriptor
 	profile    Profile
-	readPage   func(context.Context, []byte, int, int64, int) (pdfproduction.PDFTextPage, error)
+	readPages  func(context.Context, []byte, int, int64, int, func(pdfproduction.PDFTextPage) (int, error)) error
 }
 
 // New constructs a provider with immutable admission and extraction limits.
@@ -42,14 +38,6 @@ func New(profile Profile) (*Provider, error) {
 		return nil, errors.New("pdftext: invalid byte or page limit")
 	}
 	identity := pdfproduction.PDFTextPolicy + "\x00" + formatdetect.DetectionImplementationID + "\x00" + strconv.FormatInt(profile.MaxDocumentBytes, 10) + "\x00" + strconv.FormatInt(profile.MaxPages, 10)
-	if profile.OCR != nil {
-		normalized, err := profile.OCR.normalize()
-		if err != nil {
-			return nil, err
-		}
-		profile.OCR = &normalized
-		identity += "\x00" + normalized.identity()
-	}
 	descriptor, err := document.NewRenditionDescriptor(document.RenditionDescriptor{
 		ID: document.PDFTextProviderID, ContractVersion: document.RenditionProviderContractVersion,
 		PolicyFingerprint: providerutil.SHA256Hex([]byte(identity)), TrustBoundary: document.RenditionTrustLocalProcess,
@@ -59,7 +47,7 @@ func New(profile Profile) (*Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Provider{descriptor: descriptor, profile: profile, readPage: pdfproduction.ReadPDFTextPage}, nil
+	return &Provider{descriptor: descriptor, profile: profile, readPages: pdfproduction.ReadPDFTextPages}, nil
 }
 
 // Descriptor returns a defensive copy of the provider identity.
@@ -109,152 +97,69 @@ func (p *Provider) Render(ctx context.Context, upload document.AuthorizedUpload,
 	if pages > p.profile.MaxPages {
 		return document.RenditionResult{}, rejected("PDF exceeds page limit")
 	}
+	evidence := document.SourceEvidenceV1{ContractVersion: document.SourceEvidenceContractV1, Family: "pdf", UnitKind: document.EvidenceUnitPage, Completeness: document.EvidenceComplete}
 	remaining := authorization.MaxTotalResultBytes
-	entries, missing, err := p.readPages(ctx, operation, data, pages, &remaining)
-	if err != nil {
-		return document.RenditionResult{}, err
+	resultBudget := int64(authorization.MaxTotalResultBytes)
+	index := 0
+	visit := func(page pdfproduction.PDFTextPage) (int, error) {
+		if int64(page.Pages) != pages {
+			return 0, rejected("PDF page counts disagree")
+		}
+		locator := document.SourceEvidenceLocatorV1{Kind: document.EvidenceLocatorPage, IndexOrigin: document.EvidenceIndexOriginOne, Start: int64(index + 1), End: int64(index + 1)}
+		var observation any
+		reason := ""
+		if page.Characters == 0 {
+			reason = "no_text_layer"
+		} else if strings.TrimSpace(page.Text) == "" {
+			reason = "no_readable_text"
+		}
+		if reason != "" {
+			evidence.Completeness = document.EvidencePartial
+			evidence.Omissions = append(evidence.Omissions, document.SourceEvidenceOmissionV1{Kind: document.EvidenceOmissionUnit, Reason: reason, Locator: &locator})
+			observation = evidence.Omissions[len(evidence.Omissions)-1]
+		} else {
+			text := document.EscapeRenditionText(page.Text)
+			if len(text) > remaining {
+				return 0, rejected("PDF text exceeds output limit")
+			}
+			remaining -= len(text)
+			evidence.Units = append(evidence.Units, document.SourceEvidenceUnitV1{Order: len(evidence.Units), Text: text, Locator: locator})
+			observation = evidence.Units[len(evidence.Units)-1]
+		}
+		size, exceeded, err := canonical.BoundedSize(observation, resultBudget)
+		if err != nil || exceeded {
+			return 0, rejected("PDF evidence exceeds output limit")
+		}
+		resultBudget -= size
+		index++
+		return min(remaining, 4_000_000), nil
 	}
-	var stats recognition
-	if len(missing) > 0 && p.profile.OCR != nil {
-		if err = p.recognize(ctx, operation, data, missing, entries, &remaining, &stats); err != nil {
-			return document.RenditionResult{}, err
+	for index < int(pages) {
+		err := p.readPages(ctx, data, index, p.profile.MaxPages, min(remaining, 4_000_000), visit)
+		if err != nil {
+			if operationErr := operation.Check(); operationErr != nil {
+				return document.RenditionResult{}, operationErr
+			}
+			if refusal, ok := errors.AsType[*document.RenditionProviderError](err); ok {
+				return document.RenditionResult{}, refusal
+			}
+			code := document.RenditionErrorPolicyRejected
+			if _, ok := errors.AsType[*pdfproduction.RSSLimitError](err); ok || errors.Is(err, context.DeadlineExceeded) {
+				code = document.RenditionErrorCapacity
+			}
+			return document.RenditionResult{}, provider.Classified(code, "extract PDF text", err)
 		}
 	}
-	evidence, ocrPages, failedPages, err := buildPageEvidence(entries, int64(authorization.MaxTotalResultBytes))
-	if err != nil {
-		return document.RenditionResult{}, err
-	}
-	outputBytes := int64(authorization.MaxTotalResultBytes-remaining) + placeholderBytes(entries)
-	warnings := ocrWarnings(ocrPages, failedPages)
-	newReceipt := func(outputBytes int64) (document.RenditionReceipt, error) {
-		return providerutil.NewReceipt(provider, providerutil.Receipt{
-			Descriptor: p.descriptor, Authorization: authorization, SourceSHA256: metadata.SHA256, UploadSHA256: uploadSHA256,
-			OperationID: "pdftext-" + authorization.RenditionRequestFingerprint, StartedAt: started, CompletedAt: recordtime.Now().UTC(), Warnings: warnings,
-			Usage: document.RenditionUsage{Requests: 1 + stats.requests, Retries: stats.retries, InputBytes: int64(len(data)), OutputBytes: outputBytes, Units: pages},
-		})
-	}
-	receipt, err := newReceipt(outputBytes)
+	receipt, err := providerutil.NewReceipt(provider, providerutil.Receipt{Descriptor: p.descriptor, Authorization: authorization, SourceSHA256: metadata.SHA256, UploadSHA256: uploadSHA256,
+		OperationID: "pdftext-" + authorization.RenditionRequestFingerprint, StartedAt: started, CompletedAt: recordtime.Now().UTC(),
+		Usage: document.RenditionUsage{Requests: 1, InputBytes: int64(len(data)), OutputBytes: int64(authorization.MaxTotalResultBytes - remaining), Units: pages},
+	})
 	if err != nil {
 		return document.RenditionResult{}, err
 	}
 	result := document.RenditionResult{Evidence: evidence, Receipt: receipt}
-	if p.profile.OCR != nil && (ocrPages > 0 || failedPages > 0) && providerutil.AllowsStructured(authorization) {
-		result, err = p.attachProvenanceArtifact(result, entries, authorization, outputBytes, newReceipt)
-		if err != nil {
-			return document.RenditionResult{}, err
-		}
-	}
 	if err := operation.Check(); err != nil {
 		return document.RenditionResult{}, err
-	}
-	return result, nil
-}
-
-func (p *Provider) readPages(
-	ctx context.Context, operation *providerutil.Operation, data []byte, pages int64, remaining *int,
-) ([]pageEntry, []int, error) {
-	entries := make([]pageEntry, pages)
-	var missing []int
-	reader := pdfpage.Reader{
-		Provider: provider, Read: p.readPage, Subject: "PDF",
-		OutputLimitMessage: "PDF text exceeds output limit", Pages: pages, MaxPages: p.profile.MaxPages,
-	}
-	for index := range int(pages) {
-		page, err := reader.ReadPage(ctx, operation, data, index, remaining)
-		if err != nil {
-			return nil, nil, err
-		}
-		if page.Omission != "" {
-			entries[index] = pageEntry{state: stateMissing, reason: page.Omission}
-			missing = append(missing, index+1)
-			continue
-		}
-		entries[index] = pageEntry{text: page.Text}
-	}
-	return entries, missing, nil
-}
-
-// placeholderBytes is the text written for pages whose OCR failed; readPages
-// and recognize charge the other text to the remaining budget.
-func placeholderBytes(entries []pageEntry) int64 {
-	var total int64
-	for index, entry := range entries {
-		if entry.state == stateFailed {
-			total += int64(len(placeholder(index + 1)))
-		}
-	}
-	return total
-}
-
-func buildPageEvidence(entries []pageEntry, resultBudget int64) (document.SourceEvidenceV1, int, int, error) {
-	evidence := document.SourceEvidenceV1{
-		ContractVersion: document.SourceEvidenceContractV1, Family: "pdf",
-		UnitKind: document.EvidenceUnitPage, Completeness: document.EvidenceComplete,
-	}
-	var ocrPages, failedPages int
-	for index, entry := range entries {
-		locator := document.SourceEvidenceLocatorV1{
-			Kind: document.EvidenceLocatorPage, IndexOrigin: document.EvidenceIndexOriginOne,
-			Start: int64(index + 1), End: int64(index + 1),
-		}
-		var observation any
-		if entry.state == stateMissing {
-			evidence.Completeness = document.EvidencePartial
-			evidence.Omissions = append(evidence.Omissions, document.SourceEvidenceOmissionV1{
-				Kind: document.EvidenceOmissionUnit, Reason: entry.reason, Locator: &locator,
-			})
-			observation = evidence.Omissions[len(evidence.Omissions)-1]
-		} else {
-			unit := document.SourceEvidenceUnitV1{Order: len(evidence.Units), Text: entry.text, Locator: locator}
-			switch entry.state {
-			case stateOCR:
-				ocrPages++
-			case stateFailed:
-				failedPages++
-				unit.Text = placeholder(index + 1)
-				unit.Omissions = []document.SourceEvidenceOmissionV1{{Kind: document.EvidenceOmissionField, Field: "text", Reason: "ocr_failed"}}
-				evidence.Completeness = document.EvidencePartial
-			}
-			evidence.Units = append(evidence.Units, unit)
-			observation = unit
-		}
-		size, exceeded, err := canonical.BoundedSize(observation, resultBudget)
-		if err != nil || exceeded {
-			return document.SourceEvidenceV1{}, 0, 0, rejected("PDF evidence exceeds output limit")
-		}
-		resultBudget -= size
-	}
-	return evidence, ocrPages, failedPages, nil
-}
-
-func ocrWarnings(ocrPages, failedPages int) []string {
-	var warnings []string
-	if ocrPages > 0 {
-		warnings = append(warnings, WarningMachineOCR)
-	}
-	if failedPages > 0 {
-		warnings = append(warnings, WarningPartialOCRFailure, WarningDegradedProvenance)
-	}
-	return warnings
-}
-
-func (p *Provider) attachProvenanceArtifact(
-	result document.RenditionResult, entries []pageEntry, authorization document.RenditionAuthorization,
-	outputBytes int64, newReceipt func(int64) (document.RenditionReceipt, error),
-) (document.RenditionResult, error) {
-	artifact, reference, err := p.provenanceArtifact(entries)
-	if err != nil {
-		return document.RenditionResult{}, provider.Malformed("PDF text provenance cannot be encoded", err)
-	}
-	candidate := result
-	candidate.Evidence.Artifacts = append(slices.Clone(result.Evidence.Artifacts), reference)
-	candidate.Artifacts = []document.RenditionArtifact{artifact}
-	if candidate.Receipt, err = newReceipt(outputBytes + int64(len(artifact.Payload))); err != nil {
-		return document.RenditionResult{}, err
-	}
-	encoded, err := json.Marshal(candidate)
-	if err == nil && len(artifact.Payload) <= authorization.MaxArtifactBytes && len(encoded) <= authorization.MaxTotalResultBytes {
-		return candidate, nil
 	}
 	return result, nil
 }

@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kenn-io/kennembed/embedserver"
 	"go.kenn.io/kit/embedclient"
-	"go.kenn.io/kit/kennembed/embedserver"
 )
 
 const (

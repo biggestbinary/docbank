@@ -9,6 +9,17 @@ import { sessionEmpty } from '../api-transport';
 import { sessionResponse } from '../api-transport';
 import { sessionPhotoPreview } from '../api-transport';
 import { mediaFormData } from '../media-form-data';
+export interface ArchiveEntry {
+  ambiguous: boolean;
+  directory: boolean;
+  encrypted: boolean;
+  modified: string;
+  modified_is_local?: boolean;
+  path: string;
+  size: number;
+  unsupported: boolean;
+}
+
 export interface AssignTagPathRequest {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
@@ -3780,6 +3791,94 @@ export interface HighlightSetV1Schema {
   v?: HighlightSetV1SchemaV;
 }
 
+export interface ImageReaderApplyRequest {
+  /** A URL to the JSON Schema for this object. */
+  readonly $schema?: string;
+  consent: boolean;
+  /** @pattern ^[0-9a-f]{64}$ */
+  plan_fingerprint: string;
+}
+
+export interface ProcessingRuntimeDisclosure {
+  /**
+     * @minLength 1
+     * @maxLength 1024
+     */
+  deployment: string;
+  /**
+     * @minLength 1
+     * @maxLength 1024
+     */
+  endpoint: string;
+  /**
+     * @minLength 1
+     * @maxLength 1024
+     */
+  immediate_processor: string;
+  /** @maxItems 64 */
+  metadata_classes: string[];
+  /** @maxLength 1024 */
+  model?: string;
+  /** @maxLength 1024 */
+  model_revision?: string;
+  /** @maxItems 64 */
+  retained_artifact_roles: string[];
+  /**
+     * @minLength 1
+     * @maxLength 1024
+     */
+  ultimate_processor: string;
+  /** @maxLength 1024 */
+  vector_space?: string;
+}
+
+export interface ProcessingFlowHop {
+  capability: string;
+  disclose_filename: boolean;
+  filename?: string;
+  input_classes: string[];
+  provider_id: string;
+  runtime_disclosure: ProcessingRuntimeDisclosure;
+  trust_boundary: string;
+}
+
+export interface LocalTextProfilePlan {
+  fingerprint: string;
+  name: string;
+}
+
+export interface LocalTextTarget {
+  embedding_api_key_file?: string;
+  embedding_dimensions: number;
+  embedding_model: string;
+  embedding_server: string;
+  server: string;
+}
+
+export interface ImageReaderPlan {
+  /** A URL to the JSON Schema for this object. */
+  readonly $schema?: string;
+  download_bytes?: number;
+  enabled?: boolean;
+  fingerprint: string;
+  flow: ProcessingFlowHop[];
+  managed: boolean;
+  manager: string;
+  model: string;
+  models: string[];
+  profile: string;
+  profile_fingerprint: string;
+  profiles?: LocalTextProfilePlan[];
+  provider: string;
+  retained?: string[];
+  retained_classes: string[];
+  scope: string;
+  server: string;
+  target?: LocalTextTarget;
+  vault_uid: string;
+  vector_effect: string;
+}
+
 export type IngestEventType = typeof IngestEventType[keyof typeof IngestEventType];
 
 
@@ -4050,67 +4149,14 @@ export interface LocalTextApplyRequest {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
   consent: boolean;
+  /** @minLength 1 */
+  embedding_api_key_file?: string;
   embedding_dimensions?: number;
   embedding_model?: string;
   embedding_server?: string;
   /** @pattern ^[0-9a-f]{64}$ */
   plan_fingerprint: string;
   server: LocalTextApplyRequestServer;
-}
-
-export interface ProcessingRuntimeDisclosure {
-  /**
-     * @minLength 1
-     * @maxLength 1024
-     */
-  deployment: string;
-  /**
-     * @minLength 1
-     * @maxLength 1024
-     */
-  endpoint: string;
-  /**
-     * @minLength 1
-     * @maxLength 1024
-     */
-  immediate_processor: string;
-  /** @maxItems 64 */
-  metadata_classes: string[];
-  /** @maxLength 1024 */
-  model?: string;
-  /** @maxLength 1024 */
-  model_revision?: string;
-  /** @maxItems 64 */
-  retained_artifact_roles: string[];
-  /**
-     * @minLength 1
-     * @maxLength 1024
-     */
-  ultimate_processor: string;
-  /** @maxLength 1024 */
-  vector_space?: string;
-}
-
-export interface ProcessingFlowHop {
-  capability: string;
-  disclose_filename: boolean;
-  filename?: string;
-  input_classes: string[];
-  provider_id: string;
-  runtime_disclosure: ProcessingRuntimeDisclosure;
-  trust_boundary: string;
-}
-
-export interface LocalTextProfilePlan {
-  fingerprint: string;
-  name: string;
-}
-
-export interface LocalTextTarget {
-  embedding_dimensions: number;
-  embedding_model: string;
-  embedding_server: string;
-  server: string;
 }
 
 export interface LocalTextPlan {
@@ -4145,6 +4191,8 @@ export const LocalTextPlanRequestServer = {
 export interface LocalTextPlanRequest {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
+  /** @minLength 1 */
+  embedding_api_key_file?: string;
   embedding_dimensions?: number;
   embedding_model?: string;
   embedding_server?: string;
@@ -5177,6 +5225,16 @@ export interface PackageBrowseVolume {
   volume_name: string;
 }
 
+export interface PackageCommittedReceipt {
+  content_version_id: string;
+  load_file: string;
+  package_id: string;
+  /** @pattern ^[0-9a-f]{64}$ */
+  row_id: string;
+  /** @minimum 1 */
+  row_ordinal: number;
+}
+
 export interface PackageContainer {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
@@ -5301,6 +5359,8 @@ export interface PackageImportJob {
   readonly $schema?: string;
   committed: number;
   created_at: string;
+  failure_code?: string;
+  failure_hint?: string;
   gap_count: number;
   gaps?: string[];
   job_id: string;
@@ -5488,6 +5548,22 @@ export interface PackagePreflightRequest {
   source_kind: PackagePreflightRequestSourceKind;
   /** @minLength 1 */
   source_ref: string;
+}
+
+export interface PackageReceiptPage {
+  /** A URL to the JSON Schema for this object. */
+  readonly $schema?: string;
+  /** @maxLength 64 */
+  after_row_id?: string;
+  /** @maxItems 250 */
+  items: PackageCommittedReceipt[];
+  /**
+     * @minimum 1
+     * @maximum 250
+     */
+  limit: number;
+  /** @maxLength 64 */
+  next_after_row_id?: string;
 }
 
 export interface PackageRecord {
@@ -7990,6 +8066,13 @@ export interface ProcessingStatus {
   /** @pattern ^[0-9a-f]{64}$ */
   job_id: string;
   phase: string;
+  /**
+     * Embedding provider invocations (batches), not HTTP requests.
+     * @minimum 0
+     */
+  provider_calls: number;
+  /** @minimum 0 */
+  reused_rows: number;
   state: string;
 }
 
@@ -8463,6 +8546,59 @@ export interface RenameTagRequest {
   name: string;
 }
 
+export interface RenditionReference {
+  /** @pattern ^[0-9a-f]{64}$ */
+  build_id: string;
+  /** @pattern ^[0-9a-f]{64}$ */
+  content_sha256: string;
+  content_version_id: string;
+  /** @minimum 1 */
+  node_id: number;
+  /** @pattern ^[0-9a-f]{64}$ */
+  rendition_attachment_id: string;
+  /** @pattern ^[0-9a-f]{64}$ */
+  rendition_sha256: string;
+  vault_uid: string;
+}
+
+export type RenditionResolutionCompleteness = typeof RenditionResolutionCompleteness[keyof typeof RenditionResolutionCompleteness];
+
+
+export const RenditionResolutionCompleteness = {
+  complete: 'complete',
+  partial: 'partial',
+  degraded_provenance: 'degraded_provenance',
+} as const;
+
+export type RenditionResolutionState = typeof RenditionResolutionState[keyof typeof RenditionResolutionState];
+
+
+export const RenditionResolutionState = {
+  ready: 'ready',
+  processing: 'processing',
+  missing: 'missing',
+  stale: 'stale',
+} as const;
+
+export interface RenditionResolution {
+  completeness?: RenditionResolutionCompleteness;
+  content_sha256: string;
+  content_version_id: string;
+  node_id: number;
+  reference?: RenditionReference;
+  size: number;
+  state: RenditionResolutionState;
+  warnings?: string[];
+}
+
+export interface RenditionResolutionPage {
+  /** A URL to the JSON Schema for this object. */
+  readonly $schema?: string;
+  items: RenditionResolution[];
+  /** @nullable */
+  next_after_node_id?: number | null;
+}
+
 export interface RenditionSelectorRequest {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
@@ -8710,6 +8846,33 @@ export interface Request {
   terms: Term[];
   timezone: string;
   version: number;
+}
+
+export interface ResolveRenditionsRequest {
+  /** A URL to the JSON Schema for this object. */
+  readonly $schema?: string;
+  /** @minimum 0 */
+  after_node_id?: number;
+  content_version_id?: string;
+  /**
+     * @minimum 1
+     * @maximum 100
+     */
+  limit?: number;
+  /** @minimum 1 */
+  node_id?: number;
+  /**
+     * @minLength 1
+     * @maxLength 128
+     */
+  profile: string;
+  /** @pattern ^[0-9a-f]{64}$ */
+  sha256?: string;
+  /**
+     * @minimum 0
+     * @nullable
+     */
+  size?: number | null;
 }
 
 export interface ResolvedTextCitation {
@@ -9426,6 +9589,7 @@ export interface Summary {
   csv_sha256?: string;
   expires_at: string;
   id: string;
+  imports_only?: boolean;
   observed_at: string;
   parent_id?: string;
   row_coverage?: Coverage[];
@@ -10175,6 +10339,15 @@ export interface WorkspaceQueryPageRequest {
   cursor: string;
 }
 
+export interface ZIPEntryPage {
+  /** A URL to the JSON Schema for this object. */
+  readonly $schema?: string;
+  items: ArchiveEntry[];
+  limit: number;
+  offset: number;
+  total: number;
+}
+
 export type ChallengeDaemonParams = {
 nonce: string;
 };
@@ -10263,6 +10436,7 @@ export type PrepareWebDownloadBody = {
   size: number;
   vault_id?: string;
   version_id: string;
+  zip_entry?: string;
 };
 
 export type PrepareWebDownload200 = {
@@ -10871,6 +11045,18 @@ after_ordinal?: number;
 limit?: number;
 };
 
+export type ListPackageImportReceiptsParams = {
+/**
+ * @maxLength 64
+ */
+after_row_id?: string;
+/**
+ * @minimum 1
+ * @maximum 250
+ */
+limit?: number;
+};
+
 export type ListPackageTimelineInputsParams = {
 /**
  * @maxLength 64
@@ -10894,7 +11080,7 @@ export type UploadPackageChunkHeaders = {
 export type ListPackageLabelCandidatesParams = {
 /**
  * @minLength 1
- * @maxLength 256
+ * @maxLength 266
  */
 label: string;
 /**
@@ -11569,6 +11755,25 @@ export const GetVersionPeopleDisclosure = {
   safe: 'safe',
   full: 'full',
 } as const;
+
+export type ListZIPEntriesParams = {
+/**
+ * @minimum 1
+ * @maximum 1000
+ */
+limit?: number;
+/**
+ * @minimum 0
+ */
+offset?: number;
+};
+
+export type GetZIPEntryContentParams = {
+/**
+ * @minLength 1
+ */
+path: string;
+};
 
 export type Health200 = {
   status: string;
@@ -17136,6 +17341,39 @@ export const listPackageMembers = async (packageId: string,
 
 
 
+export const getListPackageImportReceiptsUrl = (packageId: string,
+    params?: ListPackageImportReceiptsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/packages/by-id/${encodeURIComponent(String(packageId))}/receipts?${stringifiedParams}` : `/api/v1/packages/by-id/${encodeURIComponent(String(packageId))}/receipts`
+}
+
+/**
+ * @summary List committed package import receipts
+ */
+export const listPackageImportReceipts = async (packageId: string,
+    params?: ListPackageImportReceiptsParams, options?: Parameters<typeof sessionJSON>[1]): Promise<PackageReceiptPage> => {
+
+  return sessionJSON<PackageReceiptPage>(getListPackageImportReceiptsUrl(packageId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
 export const getGetPackageRecordUrl = (packageId: string,
     rowId: string,) => {
 
@@ -17589,7 +17827,7 @@ export const getListPackageLabelCandidatesUrl = (params: ListPackageLabelCandida
 }
 
 /**
- * @summary Find every package-scoped candidate for an exact label
+ * @summary Find every candidate for an exact label, with or without a package
  */
 export const listPackageLabelCandidates = async (params: ListPackageLabelCandidatesParams, options?: Parameters<typeof sessionJSON>[1]): Promise<PackageLabelCandidatePage> => {
 
@@ -20836,6 +21074,130 @@ return sessionJSON<LocalTextPlan>(getApplyFacesUrl(),
 
 
 
+export const getPlanPDFReaderUrl = () => {
+
+
+
+
+  return `/api/v1/processing/image-reader/pdf/plans`
+}
+
+/**
+ * @summary Preview scanned PDF reading setup
+ */
+export const planPDFReader = async ( options?: Parameters<typeof sessionJSON>[1]): Promise<ImageReaderPlan> => {
+
+  return sessionJSON<ImageReaderPlan>(getPlanPDFReaderUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+export const getApplyPDFReaderUrl = () => {
+
+
+
+
+  return `/api/v1/processing/image-reader/pdf/setup`
+}
+
+/**
+ * @summary Enable scanned PDF reading
+ */
+export const applyPDFReader = async (imageReaderApplyRequest: ImageReaderApplyRequest, options?: Parameters<typeof sessionJSON>[1]): Promise<ImageReaderPlan> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return sessionJSON<ImageReaderPlan>(getApplyPDFReaderUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(imageReaderApplyRequest)
+  }
+);}
+
+
+
+export const getPlanImageReaderUrl = () => {
+
+
+
+
+  return `/api/v1/processing/image-reader/plans`
+}
+
+/**
+ * @summary Preview photo descriptions setup
+ */
+export const planImageReader = async ( options?: Parameters<typeof sessionJSON>[1]): Promise<ImageReaderPlan> => {
+
+  return sessionJSON<ImageReaderPlan>(getPlanImageReaderUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+export const getApplyImageReaderUrl = () => {
+
+
+
+
+  return `/api/v1/processing/image-reader/setup`
+}
+
+/**
+ * @summary Enable photo descriptions
+ */
+export const applyImageReader = async (imageReaderApplyRequest: ImageReaderApplyRequest, options?: Parameters<typeof sessionJSON>[1]): Promise<ImageReaderPlan> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return sessionJSON<ImageReaderPlan>(getApplyImageReaderUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(imageReaderApplyRequest)
+  }
+);}
+
+
+
 export const getStartDocumentProcessingUrl = () => {
 
 
@@ -21806,6 +22168,44 @@ return sessionJSON<RedactionReview>(getResolveNativePDFUrl(),
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
     body: JSON.stringify(redactionResolveRequest)
+  }
+);}
+
+
+
+export const getResolveRenditionsUrl = () => {
+
+
+
+
+  return `/api/v1/renditions/resolve`
+}
+
+/**
+ * @summary Find existing Markdown for an exact version or content hash and size
+ */
+export const resolveRenditions = async (resolveRenditionsRequest: ResolveRenditionsRequest, options?: Parameters<typeof sessionJSON>[1]): Promise<RenditionResolutionPage> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return sessionJSON<RenditionResolutionPage>(getResolveRenditionsUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(resolveRenditionsRequest)
   }
 );}
 
@@ -24459,6 +24859,72 @@ export const getVersionPeople = async (versionId: string,
     params?: GetVersionPeopleParams, options?: Parameters<typeof sessionJSON>[1]): Promise<VersionPeople> => {
 
   return sessionJSON<VersionPeople>(getGetVersionPeopleUrl(versionId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+export const getListZIPEntriesUrl = (versionId: string,
+    params?: ListZIPEntriesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/versions/${encodeURIComponent(String(versionId))}/zip-entries?${stringifiedParams}` : `/api/v1/versions/${encodeURIComponent(String(versionId))}/zip-entries`
+}
+
+/**
+ * @summary List sanitized ZIP entries in central directory order
+ */
+export const listZIPEntries = async (versionId: string,
+    params?: ListZIPEntriesParams, options?: Parameters<typeof sessionJSON>[1]): Promise<ZIPEntryPage> => {
+
+  return sessionJSON<ZIPEntryPage>(getListZIPEntriesUrl(versionId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+export const getGetZIPEntryContentUrl = (versionId: string,
+    params: GetZIPEntryContentParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/versions/${encodeURIComponent(String(versionId))}/zip-entries/content?${stringifiedParams}` : `/api/v1/versions/${encodeURIComponent(String(versionId))}/zip-entries/content`
+}
+
+/**
+ * @summary Stream one ZIP entry by its unique sanitized path
+ */
+export const getZIPEntryContent = (versionId: string,
+    params: GetZIPEntryContentParams, options?: Parameters<typeof sessionResponse>[1]) => {
+
+  return sessionResponse<Blob>(getGetZIPEntryContentUrl(versionId,params),
   {
     ...options,
     method: 'GET'
