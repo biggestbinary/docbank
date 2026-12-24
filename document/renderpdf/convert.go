@@ -24,6 +24,7 @@ const (
 	trustedFODTWarmupSHA256 = "ce828df33329c6e60317883a2c0f26a81a60f590497dee9b20625131acb25814"
 	trustedFODPWarmupSHA256 = "8a013927e44fddb11c48c3daca1ca00cf3863908182ed15cbcd39b886daf4635" //nolint:gosec // pinned trusted fixture digest
 	trustedFODSWarmupSHA256 = "3bdc0e38457f1a658fb6175e0e172c5c871f2044fece114feed6863aa37bc3f8"
+	trustedFODGWarmupSHA256 = "c2050791d7c155c42adcf918ad776afc72e89e129cc214abe4fbf486d68b1ce0"
 )
 
 type formatProfile struct {
@@ -45,6 +46,14 @@ var renderProfiles = [...]formatProfile{
 		normalizeMime: "OpenDocument Text Flat XML", pdfFilter: "writer_pdf_Export", sourceWarmup: FlatTextKind},
 	{ID: "rtf", kind: FlatTextKind, inputName: "source.rtf", outputName: "source.fodt",
 		normalizeMime: "OpenDocument Text Flat XML", pdfFilter: "writer_pdf_Export", sourceWarmup: FlatTextKind},
+	{ID: "docm", kind: FlatTextKind, inputName: "source.docm", outputName: "source.fodt",
+		normalizeMime: "OpenDocument Text Flat XML", pdfFilter: "writer_pdf_Export", sourceWarmup: FlatTextKind},
+	{ID: "odp", kind: FlatPresKind, inputName: "source.odp", outputName: "source.fodp",
+		normalizeMime: "OpenDocument Presentation Flat XML", pdfFilter: "impress_pdf_Export", sourceWarmup: FlatPresKind},
+	{ID: "vsd", kind: FlatDrawKind, inputName: "source.vsd", outputName: "source.fodg",
+		normalizeMime: "OpenDocument Drawing Flat XML", pdfFilter: "draw_pdf_Export", sourceWarmup: FlatDrawKind},
+	{ID: "vsdx", kind: FlatDrawKind, inputName: "source.vsdx", outputName: "source.fodg",
+		normalizeMime: "OpenDocument Drawing Flat XML", pdfFilter: "draw_pdf_Export", sourceWarmup: FlatDrawKind},
 	{ID: "ppt", kind: FlatPresKind, inputName: "source.ppt", outputName: "source.fodp",
 		normalizeMime: "OpenDocument Presentation Flat XML", pdfFilter: "impress_pdf_Export", sourceWarmup: FlatPresKind},
 	{ID: "xls", kind: FlatCalcKind, inputName: "source.xls", outputName: "source.fods",
@@ -267,6 +276,8 @@ func trustedWarmupFixture(key string) []byte {
 		return []byte(trustedFODPFixture)
 	case FlatCalcKind:
 		return []byte(trustedFODSFixture)
+	case FlatDrawKind:
+		return []byte(trustedFODGFixture)
 	default:
 		return nil
 	}
@@ -282,6 +293,8 @@ func trustedWarmupDigest(key string) string {
 		return trustedFODPWarmupSHA256
 	case FlatCalcKind:
 		return trustedFODSWarmupSHA256
+	case FlatDrawKind:
+		return trustedFODGWarmupSHA256
 	default:
 		return ""
 	}
@@ -292,6 +305,8 @@ const trustedFODTFixture = `<?xml version="1.0" encoding="UTF-8"?><office:docume
 const trustedFODPFixture = `<?xml version="1.0" encoding="UTF-8"?><office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.presentation"><office:body><office:presentation><draw:page draw:name="Slide 1"><draw:frame svg:x="1cm" svg:y="1cm" svg:width="10cm" svg:height="3cm"><draw:text-box><text:p>Docbank warm-up</text:p></draw:text-box></draw:frame></draw:page></office:presentation></office:body></office:document>`
 
 const trustedFODSFixture = `<?xml version="1.0" encoding="UTF-8"?><office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.spreadsheet"><office:body><office:spreadsheet><table:table table:name="Sheet 1"><table:table-row><table:table-cell office:value-type="string"><text:p>Docbank warm-up</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document>`
+
+const trustedFODGFixture = `<?xml version="1.0" encoding="UTF-8"?><office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.graphics"><office:body><office:drawing><draw:page draw:name="Page 1"><draw:frame svg:x="1cm" svg:y="1cm" svg:width="10cm" svg:height="3cm"><draw:text-box><text:p>Docbank warm-up</text:p></draw:text-box></draw:frame></draw:page></office:drawing></office:body></office:document>`
 
 func trustedDOCXFixture() []byte {
 	entries := []struct{ name, value string }{

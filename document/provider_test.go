@@ -1063,3 +1063,27 @@ func validRenditionResult(
 		},
 	}
 }
+
+func TestRenditionConversionRecordIsValidated(t *testing.T) {
+	t.Parallel()
+	hash := strings.Repeat("a", 64)
+	valid := func() *RenditionConversionV1 {
+		return &RenditionConversionV1{SourceFormat: "doc", ConverterVersion: "converter-v1", PolicyFingerprint: hash,
+			RuntimeIdentity: "sha256:" + hash, RunnerIdentity: "sha256:" + hash, NormalizedSHA256: hash, PDFSHA256: hash,
+			PDFBytes: 10, Pages: 1}
+	}
+	require.NoError(t, validateRenditionConversion(nil))
+	require.NoError(t, validateRenditionConversion(valid()))
+	for name, mutate := range map[string]func(*RenditionConversionV1){
+		"format":     func(c *RenditionConversionV1) { c.SourceFormat = "Doc Format" },
+		"digest":     func(c *RenditionConversionV1) { c.PDFSHA256 = "xyz" },
+		"runtime":    func(c *RenditionConversionV1) { c.RuntimeIdentity = hash },
+		"no pages":   func(c *RenditionConversionV1) { c.Pages = 0 },
+		"empty pdf":  func(c *RenditionConversionV1) { c.PDFBytes = 0 },
+		"no version": func(c *RenditionConversionV1) { c.ConverterVersion = "" },
+	} {
+		value := valid()
+		mutate(value)
+		require.Error(t, validateRenditionConversion(value), name)
+	}
+}

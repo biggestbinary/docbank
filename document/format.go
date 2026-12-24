@@ -10,8 +10,8 @@ import (
 // FormatMetadata describes a declared media type and filename extensions.
 // Provider marks entries that belong to the existing rendition format table;
 // query-only entries never authorize document processing. LocalOnly marks
-// provider formats that only a local provider handles; the hosted Mistral
-// capability probe never covers them.
+// provider formats that only the sandboxed local Office converter handles; the
+// hosted Mistral capability probe never covers them.
 type FormatMetadata struct {
 	ID          string   `json:"id"`
 	Family      string   `json:"family"`

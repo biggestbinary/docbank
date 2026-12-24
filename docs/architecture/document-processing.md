@@ -43,6 +43,9 @@ runtime. Configuration alone does not grant consent or enqueue work.
 and passes the existing byte and unit limits to its constructor. That provider
 owns the `epub.in-process-v1` descriptor and virtual-unit policy, and startup
 rejects any descriptor or trust-boundary drift. The same checks apply to
+`document/renderpdf` and `docbank-office-rendition/v1`, which also needs the
+`[office_pdf]` section and sets the `LocalOffice` inspection flag. The same
+checks apply to
 `document/pdftext` and `docbank-pdftext-rendition/v1`, with byte and page limits
 bound into the descriptor. Its sealed `PDFTextOnly` inspection policy admits
 opaque image streams and external references while keeping parser bounds, and

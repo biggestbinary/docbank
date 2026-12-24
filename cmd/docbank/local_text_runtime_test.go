@@ -1328,7 +1328,7 @@ func TestLocalTextStatusQueryConsent(t *testing.T) {
 		cfg := localTextSourceConfig(t, "http://127.0.0.1:12345", "synthetic", "prefix-free", "DOCBANK_TEST_STATUS_KEY")
 		bundle, err := configureEmbeddingRuntimeBundle(cfg)
 		require.NoError(t, err)
-		profiles, err := executableProcessingProfiles(cfg, bundle)
+		profiles, err := executableProcessingProfiles(cfg, bundle, nil)
 		require.NoError(t, err)
 		approved := newService(profiles)
 		setup := &processing.LocalTextSetup{Service: approved, Selected: "archive", Startup: func(context.Context, bool, string) error { return nil }}
@@ -1342,7 +1342,7 @@ func TestLocalTextStatusQueryConsent(t *testing.T) {
 		recipe := cfg.ProcessingProfiles["archive"]
 		recipe.Reranking = &ranking
 		cfg.ProcessingProfiles["archive"] = recipe
-		profiles, err = executableProcessingProfiles(cfg, bundle)
+		profiles, err = executableProcessingProfiles(cfg, bundle, nil)
 		require.NoError(t, err)
 		service := newService(profiles)
 		defer service.Stop()

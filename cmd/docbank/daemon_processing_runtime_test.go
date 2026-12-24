@@ -39,7 +39,7 @@ func TestExecutableProcessingProfilesRegistersPlaintextRendition(t *testing.T) {
 	cfg := plaintextProcessingConfig(descriptor.Fingerprint)
 	require.NoError(t, cfg.Validate())
 
-	profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+	profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 	require.NoError(t, err)
 	require.Contains(t, profiles, "private-text")
 	require.NotNil(t, profiles["private-text"].RenditionProvider)
@@ -62,7 +62,7 @@ func TestExecutableProcessingProfilesConstructsConfiguredRerankers(t *testing.T)
 	cfg.ProcessingProfiles["only-rerank"] = onlyRerank
 	require.NoError(t, cfg.Validate())
 
-	profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+	profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 	require.NoError(t, err)
 	zero, ok := profiles["zero"].RerankingProvider.(*zeroentropy.Client)
 	require.True(t, ok)
@@ -108,7 +108,7 @@ func TestExecutableProcessingProfilesRegistersDoclingASR(t *testing.T) {
 	cfg, descriptor := doclingASRProcessingConfig(t, "http://127.0.0.1:5001")
 	require.NoError(t, cfg.Validate())
 
-	profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+	profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 	require.NoError(t, err)
 	profile, ok := profiles["asr"]
 	require.True(t, ok)
@@ -130,7 +130,7 @@ func TestExecutableProcessingProfilesDoclingASRIdentityAndReuse(t *testing.T) {
 		cfg.RenditionProfiles["asr"] = profile
 		require.NoError(t, cfg.Validate())
 
-		_, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+		_, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 		require.ErrorContains(t, err, "descriptor differs from portable binding")
 	})
 
@@ -150,7 +150,7 @@ func TestExecutableProcessingProfilesDoclingASRIdentityAndReuse(t *testing.T) {
 		cfg.ProcessingProfiles["alternate"] = configured
 		require.NoError(t, cfg.Validate())
 
-		profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+		profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 		require.NoError(t, err)
 		assert.Same(t, profiles["asr"].RenditionProvider, profiles["alternate"].RenditionProvider)
 		assert.Equal(t, strings.Repeat("a", 64), profiles["alternate"].RenditionDisclosure.Deployment)
@@ -164,7 +164,7 @@ func TestExecutableProcessingProfilesDoclingASRIdentityAndReuse(t *testing.T) {
 		cfg.RenditionProfiles["asr"] = profile
 		require.NoError(t, cfg.Validate())
 
-		_, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+		_, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 		require.ErrorContains(t, err, "disclosure fingerprint does not bind the runtime endpoint")
 	})
 
@@ -177,7 +177,7 @@ func TestExecutableProcessingProfilesDoclingASRIdentityAndReuse(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, loaded.Validate())
 		cfg = loaded
-		providers, _, err := configureRenditionProviders(cfg)
+		providers, _, err := configureRenditionProviders(cfg, nil)
 		require.NoError(t, err)
 		provider, ok := providers["asr"].(*configuredRenditionProvider)
 		require.True(t, ok)
@@ -199,7 +199,7 @@ func TestExecutableProcessingProfilesDoclingASRIdentityAndReuse(t *testing.T) {
 		cfg, _ := doclingASRProcessingConfig(t, "http://127.0.0.1:5001")
 		cfg.CredentialBindings = nil
 
-		_, _, err := configureRenditionProviders(cfg)
+		_, _, err := configureRenditionProviders(cfg, nil)
 		require.ErrorContains(t, err, "credential binding is not configured")
 	})
 
@@ -218,7 +218,7 @@ func TestExecutableProcessingProfilesDoclingASRIdentityAndReuse(t *testing.T) {
 		cfg.ProcessingProfiles["alternate"] = configured
 		require.NoError(t, cfg.Validate())
 
-		_, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+		_, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 		require.ErrorContains(t, err, "conflicts with another profile's provider")
 	})
 }
@@ -228,7 +228,7 @@ func TestExecutableProcessingProfilesAllowsUnselectedDoclingASRRuntime(t *testin
 	cfg.ProcessingProfiles = map[string]config.ProcessingProfileConfig{}
 	require.NoError(t, cfg.Validate())
 
-	profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+	profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 	require.NoError(t, err)
 	assert.Empty(t, profiles)
 }
@@ -255,7 +255,7 @@ func TestDoclingASRRuntimeBounds(t *testing.T) {
 			test.set(&profile)
 			cfg.RenditionProfiles["asr"] = profile
 			require.NoError(t, cfg.Validate())
-			_, _, err := configureRenditionProviders(cfg)
+			_, _, err := configureRenditionProviders(cfg, nil)
 			require.ErrorContains(t, err, test.want)
 		})
 	}
@@ -267,7 +267,7 @@ func TestDoclingASRDescriptorIsIndependentOfProcessingLimits(t *testing.T) {
 	second.MaxDocumentChars--
 	cfg.ProcessingProfiles["second"] = second
 	require.NoError(t, cfg.Validate())
-	profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+	profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, descriptor, profiles["second"].RenditionProvider.Descriptor())
 	assert.Same(t, profiles["asr"].RenditionProvider, profiles["second"].RenditionProvider)
@@ -329,7 +329,7 @@ func TestExecutableProcessingProfilesRejectsDriftedPlaintextDescriptor(t *testin
 	cfg := plaintextProcessingConfig(strings.Repeat("0", 64))
 	require.NoError(t, cfg.Validate())
 
-	_, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+	_, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 	require.ErrorContains(t, err, "descriptor differs from portable binding")
 }
 
@@ -389,7 +389,7 @@ func TestExecutableProcessingProfilesRegistersPinnedRenditionChunkTokenizer(t *t
 		},
 	}
 
-	profiles, err := executableProcessingProfiles(cfg, bundle)
+	profiles, err := executableProcessingProfiles(cfg, bundle, nil)
 	require.NoError(t, err)
 	require.Contains(t, profiles, "private-text")
 	assert.Equal(t, unicodeRuneSpec,
@@ -541,7 +541,7 @@ func TestLocalDocumentRuntimeDescriptorAndLimits(t *testing.T) {
 				test.change(&profile)
 				cfg.RenditionProfiles[kind.name] = profile
 				require.NoError(t, cfg.Validate())
-				profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+				profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 				switch test.want {
 				case "skip":
 					require.NoError(t, err)
@@ -728,7 +728,7 @@ func TestExecutableProcessingProfilesRejectsVisionDisclosureThatDoesNotBindTheEn
 	binding := cfg.RenditionProfiles["vision"]
 	binding.DisclosureFingerprint = strings.Repeat("a", 64)
 	cfg.RenditionProfiles["vision"] = binding
-	_, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+	_, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 	require.ErrorContains(t, err, "vision disclosure fingerprint does not bind runtime endpoint")
 }
 
@@ -739,7 +739,7 @@ func TestExecutableProcessingProfilesRegistersDoclingM4A(t *testing.T) {
 	resolved, err := configuredDoclingASRProfile(binding)
 	require.NoError(t, err)
 	require.NoError(t, cfg.Validate())
-	profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+	profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 	require.NoError(t, err)
 	profile, ok := profiles["asr"]
 	require.True(t, ok)
@@ -750,7 +750,7 @@ func TestExecutableProcessingProfilesRegistersDoclingM4A(t *testing.T) {
 	require.Contains(t, descriptor.SupportedFormats, document.RenditionFormatCapability{MediaFamily: "audio", MediaType: "audio/mp4", InputKind: document.RenditionInputOriginalFile})
 	binding.DisclosureFingerprint = docling.ASRDisclosureFingerprint(resolved.Descriptor, binding.Runtime.Endpoint, binding.DeploymentFingerprint)
 	cfg.RenditionProfiles["asr"] = binding
-	_, err = executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+	_, err = executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 	require.ErrorContains(t, err, "disclosure fingerprint")
 }
 
@@ -758,7 +758,7 @@ func TestExecutableProcessingProfilesRegistersDoclingVideo(t *testing.T) {
 	cfg, old := doclingASRProcessingConfig(t, "http://127.0.0.1:5001")
 	enableDaemonASRVideo(t, &cfg)
 	require.NoError(t, cfg.Validate())
-	profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+	profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 	require.NoError(t, err)
 	profile, ok := profiles["asr"]
 	require.True(t, ok)
@@ -774,7 +774,7 @@ func TestExecutableProcessingProfilesRegistersDoclingVideo(t *testing.T) {
 		binding := cfg.RenditionProfiles["asr"]
 		binding.DisclosureFingerprint = wrong(descriptor, binding.Runtime.Endpoint, binding.DeploymentFingerprint)
 		cfg.RenditionProfiles["asr"] = binding
-		_, err = executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+		_, err = executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 		require.ErrorContains(t, err, "disclosure fingerprint")
 	}
 	invalid := cfg.RenditionProfiles["asr"]

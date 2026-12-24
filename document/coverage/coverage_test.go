@@ -56,8 +56,8 @@ func TestDefaultSourcesEnumeratesOnlyFixtureQualifiedDetection(t *testing.T) {
 		ids = append(ids, capability.CatalogID)
 	}
 	assert.ElementsMatch(t, []string{
-		"csv", "doc", "docx", "eml", "epub", "gif", "jpeg", "json", "jsonl", "mhtml",
-		"latex", "mp4", "pdf", "png", "webp", "xml", "yaml",
+		"csv", "doc", "docm", "docx", "eml", "epub", "gif", "jpeg", "json", "jsonl", "mhtml",
+		"latex", "mp4", "odp", "pdf", "png", "vsd", "vsdx", "webp", "xml", "yaml",
 	}, ids)
 	assert.NotContains(t, ids, "go", "MIME-selected source code has no independent byte recognition")
 	assert.NotContains(t, ids, "txt", "ambiguous plain text has no independent byte signature")

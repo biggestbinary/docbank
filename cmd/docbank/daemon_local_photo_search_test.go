@@ -37,7 +37,7 @@ func TestDaemonPhotoSetupAfterTextConsent(t *testing.T) {
 	writeDaemonEmbeddingConfig(t, root, cfg)
 	bundle, err := configureEmbeddingRuntimeBundle(cfg)
 	require.NoError(t, err)
-	profiles, err := executableProcessingProfiles(cfg, bundle)
+	profiles, err := executableProcessingProfiles(cfg, bundle, nil)
 	require.NoError(t, err)
 	profile := profiles["archive"].Profile
 	_, fingerprints, err := document.CanonicalProfile(profile)

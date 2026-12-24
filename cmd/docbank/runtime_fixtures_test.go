@@ -39,7 +39,7 @@ func runtimeProfiles(t *testing.T, cfg config.Config) map[string]processing.Prof
 	t.Helper()
 	bundle, err := configureEmbeddingRuntimeBundle(cfg)
 	require.NoError(t, err)
-	profiles, err := executableProcessingProfiles(cfg, bundle)
+	profiles, err := executableProcessingProfiles(cfg, bundle, nil)
 	require.NoError(t, err)
 	return profiles
 }

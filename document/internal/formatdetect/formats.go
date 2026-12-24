@@ -24,8 +24,8 @@ type CandidateFormat struct {
 
 var (
 	candidateFormats = providerCandidateFormats(false)
-	// detectableFormats adds the formats only a local provider handles. They
-	// are detectable but never part of a hosted probe.
+	// detectableFormats adds the formats only the local Office converter
+	// handles. They are detectable but never part of a hosted probe.
 	detectableFormats = providerCandidateFormats(true)
 )
 
@@ -53,13 +53,13 @@ func CandidateFormatByID(id string) (CandidateFormat, bool) {
 }
 
 // DetectableFormats returns a defensive copy of every format byte detection can
-// confirm, including local-only formats.
+// confirm, including local-only Office formats.
 func DetectableFormats() []CandidateFormat {
 	return slices.Clone(detectableFormats)
 }
 
 // DetectableFormatByID returns any detectable provider format, including
-// local-only formats that no hosted probe covers.
+// local-only Office formats that no hosted probe covers.
 func DetectableFormatByID(id string) (CandidateFormat, bool) {
 	return formatByID(detectableFormats, id)
 }

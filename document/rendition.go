@@ -8,8 +8,9 @@ import (
 // RenditionContractV1 identifies the durable, sanitized rendition contract.
 const RenditionContractV1 = "rendition/v1"
 
-// RenditionWarningConvertedFormat marks text read from a web archive saved
-// under a Word name.
+// RenditionWarningConvertedFormat marks text read after a format conversion: an
+// Office, OpenDocument, RTF or Visio file turned into a PDF, or a web archive
+// saved under a Word name.
 const RenditionWarningConvertedFormat = "converted_format"
 
 // PDFTextProviderID identifies the local PDF text extractor for safe crash recovery.

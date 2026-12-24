@@ -77,7 +77,7 @@ func TestBoundsConvertOwnsSourceAndWorkLimits(t *testing.T) {
 	limits := DefaultLimits()
 	limits.MaxSourceBytes = int64(len(original) - 1)
 	policy := testPolicyWithLimits(t, runner, limits)
-	_, err := Convert(t.Context(), testSource(t, original, docxMediaType), "docx", policy)
+	_, err := Convert(t.Context(), testSource(t, original), "docx", policy)
 	require.ErrorContains(t, err, "source exceeds")
 
 	runner = &recordingRunner{identity: testRunnerIdentity,
@@ -85,7 +85,7 @@ func TestBoundsConvertOwnsSourceAndWorkLimits(t *testing.T) {
 	limits = DefaultLimits()
 	limits.MaxWorkBytes = int64(len(original) - 1)
 	policy = testPolicyWithLimits(t, runner, limits)
-	_, err = Convert(t.Context(), testSource(t, original, docxMediaType), "docx", policy)
+	_, err = Convert(t.Context(), testSource(t, original), "docx", policy)
 	require.ErrorContains(t, err, "work-byte")
 }
 
@@ -102,6 +102,6 @@ func TestBoundsConvertOwnsPageLimit(t *testing.T) {
 	limits := DefaultLimits()
 	limits.MaxPages = 1
 	policy := testPolicyWithLimits(t, runner, limits)
-	_, err := Convert(t.Context(), testSource(t, zipDocument(t, "docx"), docxMediaType), "docx", policy)
+	_, err := Convert(t.Context(), testSource(t, zipDocument(t, "docx")), "docx", policy)
 	require.ErrorContains(t, err, "page limit")
 }

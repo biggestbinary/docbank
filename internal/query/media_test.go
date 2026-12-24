@@ -34,7 +34,7 @@ func TestClassifyMediaCoversEveryDeclaredFamily(t *testing.T) {
 
 func TestClassifyMediaUsesEveryDocumentOwnedMapping(t *testing.T) {
 	providerFamilies := map[string]string{
-		"pdf": "document", "word": "document", "ebook": "document", "mail": "email",
+		"pdf": "document", "word": "document", "drawing": "document", "ebook": "document", "mail": "email",
 		"source": "source_code", "structured": "text", "spreadsheet": "spreadsheet",
 		"presentation": "presentation", "text": "text",
 	}

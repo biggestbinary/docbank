@@ -71,7 +71,7 @@ func mistralOCRProcessingConfig(t *testing.T) (config.Config, document.Rendition
 func TestExecutableProcessingProfilesRegistersMistralOCR(t *testing.T) {
 	cfg, descriptor := mistralOCRProcessingConfig(t)
 	require.NoError(t, cfg.Validate())
-	profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+	profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 	require.NoError(t, err)
 	require.Equal(t, descriptor, profiles["documents"].RenditionProvider.Descriptor())
 	disclosure := profiles["documents"].RenditionDisclosure
@@ -85,10 +85,10 @@ func TestExecutableProcessingProfilesRegistersMistralOCR(t *testing.T) {
 func TestMistralOCRRuntimeManifest(t *testing.T) {
 	cfg, _ := mistralOCRProcessingConfig(t)
 	cfg.RenditionProfiles["documents"].Runtime.CapabilityManifest = filepath.Join(t.TempDir(), "missing.json")
-	_, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+	_, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 	require.ErrorContains(t, err, "manifest is unavailable")
 	cfg.ProcessingProfiles = nil
-	profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+	profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 	require.NoError(t, err)
 	require.Empty(t, profiles)
 }
@@ -274,7 +274,7 @@ func processMistralOCRSource(t *testing.T, cfg config.Config, filename string, s
 	t.Helper()
 	t.Setenv("DOCBANK_TEST_MISTRAL_OCR_KEY", "synthetic-key")
 	transport := &recordingOCRTransport{}
-	profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{})
+	profiles, err := executableProcessingProfiles(cfg, embeddingRuntimeBundle{}, nil)
 	require.NoError(t, err)
 	bound, ok := profiles["documents"].RenditionProvider.(*configuredRenditionProvider)
 	require.True(t, ok)
