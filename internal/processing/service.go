@@ -3141,6 +3141,7 @@ func inspectionPolicy(filename string, version store.ContentVersion, profile con
 		QuickTimeAudioTrack: quickTimeAudioTrack,
 		PDFTextOnly:         contract == pdftext.AdapterContract || contract == localtext.AdapterContract,
 		LocalOffice:         contract == renderpdf.AdapterContract || contract == localtext.AdapterContract,
+		NativeOffice:        contract == localtext.AdapterContract,
 		ExpectedBytes:       version.Size, ExpectedSHA256: version.BlobHash,
 		DescriptorFingerprint: profile.provider.Descriptor().Fingerprint,
 		ProfileFingerprint:    profile.record.Fingerprint,

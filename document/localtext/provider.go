@@ -38,7 +38,10 @@ const (
 
 	provider = providerutil.Provider("localtext")
 	// Changes to routing or to a reader's limits need a new version.
-	policyVersion = "localtext/v2:route-by-format;readers=plaintext,eml,mhtml,epub,ooxml,pdftext,renderpdf;local-only"
+	policyVersion = "localtext/v3:route-by-format;readers=plaintext,eml,mhtml,epub,ooxml,pdftext,renderpdf;local-only"
+	// policyVersionBeforeHyperlinkDrop is the identity of the first release that
+	// read DOCX, XLSX and PPTX itself and refused every external relationship.
+	policyVersionBeforeHyperlinkDrop = "localtext/v2:route-by-format;readers=plaintext,eml,mhtml,epub,ooxml,pdftext,renderpdf;local-only"
 	// policyVersionBeforeNativeOffice is the identity before the ooxml reader.
 	policyVersionBeforeNativeOffice = "localtext/v1:route-by-format;readers=plaintext,eml,mhtml,epub,pdftext,renderpdf;local-only"
 
@@ -79,6 +82,10 @@ type Profile struct {
 	// read DOCX, XLSX and PPTX itself, when the converter read them. It exists
 	// only so the daemon can find the consent an earlier release recorded.
 	BeforeNativeOffice bool
+	// BeforeHyperlinkDrop reproduces the identity of the first release that
+	// read DOCX, XLSX and PPTX itself and refused every external relationship.
+	// It exists only so the daemon can find the consent that release recorded.
+	BeforeHyperlinkDrop bool
 }
 
 // DefaultOfficeProfile is the limit pair the composite expects from Office.
@@ -154,7 +161,8 @@ func buildReaders(profile Profile) ([]reader, error) {
 	if err != nil {
 		return nil, err
 	}
-	native, err := ooxml.New(ooxml.Profile{MaxDocumentBytes: ooxmlMaxBytes, MaxUnits: ooxmlMaxUnits})
+	native, err := ooxml.New(ooxml.Profile{MaxDocumentBytes: ooxmlMaxBytes, MaxUnits: ooxmlMaxUnits,
+		BeforeHyperlinkDrop: profile.BeforeHyperlinkDrop && !profile.BeforeNativeOffice})
 	if err != nil {
 		return nil, err
 	}
@@ -196,8 +204,11 @@ func buildReaders(profile Profile) ([]reader, error) {
 
 func compose(readers []reader, profile Profile) (document.RenditionDescriptor, error) {
 	version := policyVersion
-	if profile.BeforeNativeOffice {
+	switch {
+	case profile.BeforeNativeOffice:
 		version = policyVersionBeforeNativeOffice
+	case profile.BeforeHyperlinkDrop:
+		version = policyVersionBeforeHyperlinkDrop
 	}
 	var formats []document.RenditionFormatCapability
 	var parts []string

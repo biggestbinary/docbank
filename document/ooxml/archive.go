@@ -197,6 +197,71 @@ func (a *archive) relationships(partName string) (map[string]relationship, error
 	return result, nil
 }
 
+// hyperlinkTargets checks every relationships part in the package and returns
+// how many external hyperlink targets it holds. The reader never opens, fetches
+// or prints one, so a hyperlink is only counted. Any other external
+// relationship (a remote image, a linked object, a template, a data connection,
+// a frame) means the package reaches outside itself and is refused, whichever
+// part owns it and whether or not a part uses it.
+func (a *archive) hyperlinkTargets() (int, error) {
+	names := make([]string, 0, 8)
+	for name := range a.files {
+		if strings.HasSuffix(strings.ToLower(name), ".rels") {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	dropped := 0
+	for _, name := range names {
+		data, err := a.part(name)
+		if err != nil {
+			return 0, err
+		}
+		seen := make(map[string]bool)
+		err = walkXML(a.ctx, data, xml.Name{Space: relationshipsNS, Local: "Relationships"}, func(token xml.Token) error {
+			start, ok := token.(xml.StartElement)
+			if !ok || start.Name != (xml.Name{Space: relationshipsNS, Local: "Relationship"}) {
+				return nil
+			}
+			var id string
+			var rel relationship
+			external, attrs := false, make(map[string]bool, len(start.Attr))
+			for _, attr := range start.Attr {
+				if attrs[attr.Name.Local] {
+					return errMalformed
+				}
+				attrs[attr.Name.Local] = true
+				switch attr.Name.Local {
+				case "Id":
+					id = attr.Value
+				case "Type":
+					rel.typ = attr.Value
+				case "Target":
+					rel.target = attr.Value
+				case "TargetMode":
+					external = strings.EqualFold(attr.Value, "External")
+				}
+			}
+			if id == "" || seen[id] || rel.typ == "" {
+				return errMalformed
+			}
+			seen[id] = true
+			if !external {
+				return nil
+			}
+			if rel.target == "" || !hasType(rel, "hyperlink") {
+				return errMalformed
+			}
+			dropped++
+			return nil
+		})
+		if err != nil {
+			return 0, err
+		}
+	}
+	return dropped, nil
+}
+
 // target resolves a relationship from the part that owns it to a package part
 // name. It refuses external and package-escaping targets.
 func target(owner string, rel relationship) (string, error) {

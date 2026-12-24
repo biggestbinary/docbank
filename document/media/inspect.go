@@ -105,6 +105,11 @@ type InspectionPolicy struct {
 	// converter. Only then are legacy compound-file Office formats and RTF
 	// inspected; they stay unbounded for every other provider.
 	LocalOffice bool `json:"local_office,omitzero"`
+	// NativeOffice marks a policy whose provider reads DOCX, XLSX and PPTX
+	// itself. Such a package may hold external relationships that are only
+	// hyperlinks, because the reader drops the target and never fetches it.
+	// Every other external relationship still disqualifies the package.
+	NativeOffice bool `json:"native_office,omitzero"`
 	// VideoAudioTrack streams qualified MP4 sound tracks for video ASR.
 	VideoAudioTrack bool `json:"video_audio_track,omitzero"`
 	// QuickTimeAudioTrack streams qualified MOV sound tracks for video ASR.
@@ -445,7 +450,7 @@ func inspectText(data []byte, ext, mediaType string, policy InspectionPolicy) Ca
 		}
 	}
 	if mediaType == "application/xml" {
-		external, err := inspectXML(data, &record.Measurements, xmlMeasureNone, "")
+		external, err := inspectXML(data, &record.Measurements, xmlMeasureNone, "", false)
 		if err != nil {
 			record.Reason = CapabilityReasonMalformed
 			return record
@@ -703,6 +708,7 @@ func inspectZIP(data []byte, ext, mediaType string, policy InspectionPolicy) Cap
 	container := zipContainer{
 		ext: ext, epubPackages: epubPackages,
 		declaredTypes: declaredTypes, archiveNames: archiveNames,
+		nativeOffice: policy.NativeOffice && slices.Contains([]string{".docx", ".xlsx", ".pptx"}, ext),
 	}
 	for _, file := range zr.File {
 		reason := container.inspectEntry(file, policy.MaxEntryBytes, &record.Measurements)
@@ -733,6 +739,9 @@ const (
 	xmlMeasureOOXMLSheet
 	xmlMeasureODSSheet
 	xmlMeasureEPUBPackage
+	// xmlMeasureOOXMLRelationships reads an Office relationships part for a
+	// reader that drops hyperlink targets.
+	xmlMeasureOOXMLRelationships
 )
 
 // inspectXML reports whether a document reaches outside itself. Every
@@ -784,6 +793,8 @@ type zipContainer struct {
 	epubPackages  map[string]bool
 	declaredTypes contentDeclarations
 	archiveNames  map[string]bool
+	// nativeOffice lets a DOCX, XLSX or PPTX keep external hyperlinks.
+	nativeOffice bool
 }
 
 // inspectEntry scans one entry for references that leave the document and
@@ -802,7 +813,7 @@ func (container zipContainer) inspectEntry(
 	isWorksheet, isSlide := container.countsAs(file.Name)
 	if container.isMarkup(file.Name) {
 		external, err := inspectXML(body, measurements, container.measurement(file.Name, isWorksheet),
-			referenceOrigin(file.Name))
+			referenceOrigin(file.Name), container.nativeOffice)
 		if err != nil {
 			return CapabilityReasonMalformed
 		}
@@ -871,6 +882,8 @@ func (container zipContainer) isStylesheet(name string) bool {
 // measurement reports which semantic units the entry's markup carries.
 func (container zipContainer) measurement(name string, isWorksheet bool) xmlMeasurement {
 	switch {
+	case container.nativeOffice && strings.HasSuffix(strings.ToLower(name), ".rels"):
+		return xmlMeasureOOXMLRelationships
 	case isWorksheet:
 		return xmlMeasureOOXMLSheet
 	case strings.ToLower(name) == "content.xml" && container.ext == ".ods":
@@ -882,7 +895,7 @@ func (container zipContainer) measurement(name string, isWorksheet bool) xmlMeas
 }
 
 func inspectXML(
-	data []byte, measurements *CapabilityMeasurements, mode xmlMeasurement, home string,
+	data []byte, measurements *CapabilityMeasurements, mode xmlMeasurement, home string, nativeOffice bool,
 ) (bool, error) {
 	entryHome := home
 	home = documentBaseOrigin(data, home)
@@ -952,7 +965,22 @@ func inspectXML(
 				// the document sits rather than from its own answer.
 				inherited.home = entryHome
 			}
-			scope, external, attrErr := inspectXMLAttributes(value.Attr, inherited)
+			attributes := value.Attr
+			if nativeOffice && isOfficeHyperlinkElement(value) {
+				// A tooltip is text the reader never emits, so a URL in it
+				// names nothing the document makes anyone fetch.
+				attributes = slices.DeleteFunc(slices.Clone(attributes), func(attribute xml.Attr) bool {
+					return attribute.Name.Local == "tooltip"
+				})
+			}
+			if mode == xmlMeasureOOXMLRelationships && isExternalHyperlinkRelationship(value) {
+				// The reader drops this target and never fetches it. The other
+				// attributes still face the usual checks.
+				attributes = slices.DeleteFunc(slices.Clone(attributes), func(attribute xml.Attr) bool {
+					return attribute.Name.Local == "Target" || attribute.Name.Local == "TargetMode"
+				})
+			}
+			scope, external, attrErr := inspectXMLAttributes(attributes, inherited)
 			if attrErr != nil {
 				return false, attrErr
 			}
@@ -1026,6 +1054,64 @@ func inspectXML(
 			bases = bases[:len(bases)-1]
 		}
 	}
+}
+
+const (
+	packageRelationshipsNS = "http://schemas.openxmlformats.org/package/2006/relationships"
+	hyperlinkRelationship  = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"
+	strictHyperlinkType    = "http://purl.oclc.org/ooxml/officeDocument/relationships/hyperlink"
+)
+
+// isExternalHyperlinkRelationship reports whether a relationship element is an
+// external hyperlink and nothing more. It is exact on purpose: only the two
+// hyperlink types, only the four plain attributes and none of them repeated, so
+// a lookalike type, a second Type or an extra locator attribute stays refused.
+func isExternalHyperlinkRelationship(element xml.StartElement) bool {
+	if element.Name.Space != packageRelationshipsNS || element.Name.Local != "Relationship" {
+		return false
+	}
+	seen := make(map[string]bool, len(element.Attr))
+	hyperlink, external := false, false
+	for _, attribute := range element.Attr {
+		name := attribute.Name.Local
+		if attribute.Name.Space == "xmlns" || attribute.Name.Space == "" && name == "xmlns" {
+			// A namespace declaration names no resource. The element's own
+			// resolved namespace was already checked above.
+			continue
+		}
+		if attribute.Name.Space != "" || seen[name] {
+			return false
+		}
+		seen[name] = true
+		switch name {
+		case "Id", "Target":
+		case "Type":
+			hyperlink = attribute.Value == hyperlinkRelationship || attribute.Value == strictHyperlinkType
+		case "TargetMode":
+			external = attribute.Value == "External"
+		default:
+			return false
+		}
+	}
+	return hyperlink && external
+}
+
+const (
+	officeWordNS    = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+	officeDrawingNS = "http://schemas.openxmlformats.org/drawingml/2006/main"
+)
+
+// isOfficeHyperlinkElement reports whether an element is a Word hyperlink or a
+// DrawingML hyperlink click or hover. Only those carry a text tooltip.
+func isOfficeHyperlinkElement(element xml.StartElement) bool {
+	switch element.Name.Space {
+	case officeWordNS:
+		return element.Name.Local == "hyperlink"
+	case officeDrawingNS:
+		return element.Name.Local == "hlinkClick" || element.Name.Local == "hlinkHover" ||
+			element.Name.Local == "hlinkMouseOver"
+	}
+	return false
 }
 
 // doctypeReachesOutside reports whether a document type declaration names
