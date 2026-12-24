@@ -76,7 +76,7 @@ func configureLocalTextRendition(cfg config.Config, configured config.RenditionP
 	profile := localtext.Profile{}
 	// A candidate built only to read an earlier release's consent binds that
 	// release's identity.
-	for _, release := range []localtext.Release{localtext.BeforeNativeOffice, localtext.BeforeEPUBv4} {
+	for _, release := range localtext.Releases {
 		if before, err := localtext.Descriptor(localtext.Profile{OfficeEnabled: cfg.OfficePDF != nil, Earlier: release}); err == nil &&
 			configured.DescriptorFingerprint == before.Fingerprint {
 			profile.Earlier = release

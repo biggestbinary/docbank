@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 title: Word, Excel and PowerPoint text
 description: Search DOCX, XLSX and PPTX files with no converter, sandbox or extra setup.
 ---
@@ -24,12 +24,24 @@ notes, charts, pictures and macros are not indexed. Spreadsheets show the value
 the file last cached; formulas are never evaluated. Dates and numbers keep the
 form the file stores.
 
+## Hyperlinks
+
+A file whose only external relationships are hyperlinks is read. Docbank keeps
+the link's visible text and drops the target address, so a person or an agent
+reading the rendition is not sent anywhere by the document. The rendition
+carries a `hyperlink_targets_dropped.N` warning, where `N` is how many targets
+were left out. Docbank never opens or fetches any target. An address typed as
+ordinary body text stays, as it does in other formats, and so does a cell or
+shape whose visible text is itself the address.
+
 ## Refusals
 
 A file either reads completely within its limits or is refused; nothing is
 truncated. Docbank refuses a package that is malformed, empty of text, declared
 as one format and built as another, or that holds an XML document type
-declaration or a part that points outside the package. It also refuses a file
+declaration, or any external relationship other than a hyperlink: a remote
+image, a linked object, an attached template, an external data connection or a
+frame. It also refuses a file
 whose text exceeds the output budget. Sources up to 50 MiB are accepted, each
 XML part is limited to 64 MiB and all parts together to 256 MiB.
 
@@ -45,6 +57,7 @@ sandboxed converter described in
 
 ## Upgrade
 
-This reader changes the `local-text` profile fingerprint. Docbank carries your
+Reading hyperlink-only files, like the first release of this reader, changes
+the `local-text` profile fingerprint. Docbank carries your
 earlier approval forward and rebuilds the index once in the background. Names
 and text already indexed stay searchable meanwhile.

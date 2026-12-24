@@ -295,3 +295,83 @@ func TestSearchWarningsComeOnlyFromCitedBuilds(t *testing.T) {
 	require.NoError(t, setup.Service.annotateRenditionWarnings(t.Context(), &report))
 	require.Empty(t, report.Results[0].Warnings, "a purged cited build yields none")
 }
+
+// officeWithExternal adds one external relationship to a synthetic DOCX.
+func officeWithExternal(t *testing.T, base []byte, kind, target string) []byte {
+	t.Helper()
+	reader, err := zip.NewReader(bytes.NewReader(base), int64(len(base)))
+	require.NoError(t, err)
+	var buffer bytes.Buffer
+	writer := zip.NewWriter(&buffer)
+	for _, file := range reader.File {
+		entry, err := writer.Create(file.Name)
+		require.NoError(t, err)
+		raw, err := file.Open()
+		require.NoError(t, err)
+		var content bytes.Buffer
+		_, err = content.ReadFrom(raw)
+		require.NoError(t, err)
+		require.NoError(t, raw.Close())
+		_, err = entry.Write(content.Bytes())
+		require.NoError(t, err)
+	}
+	extra, err := writer.Create("word/_rels/document.xml.rels")
+	require.NoError(t, err)
+	_, err = extra.Write([]byte(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/` +
+		kind + `" Target="` + target + `" TargetMode="External"/></Relationships>`))
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+	return buffer.Bytes()
+}
+
+// TestLocalTextAdmitsHyperlinkOnlyOfficeFilesWithoutTheirTargets covers the
+// owner's decision: a file whose only external relationships are hyperlinks is
+// searchable by its anchor text, the target never reaches the rendition, and any
+// other external relationship still refuses the file at admission.
+func TestLocalTextAdmitsHyperlinkOnlyOfficeFilesWithoutTheirTargets(t *testing.T) {
+	t.Parallel()
+	fixture, setup := localTextFormatsFixture(t)
+	const docxType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+	const target = "https://links.example.invalid/private?token=abc123"
+	linked, err := fixture.blobs.WriteDetailedContext(t.Context(), bytes.NewReader(officeWithExternal(t, syntheticOfficeText(t, "docx", "synthetic anchor basalt"), "hyperlink", target)))
+	require.NoError(t, err)
+	node, err := fixture.catalog.CreateFile(t.Context(), fixture.catalog.RootID(), "linked.docx", linked.Hash, linked.Size, docxType, processingBlobPhysical(t, linked))
+	require.NoError(t, err)
+	remote, err := fixture.blobs.WriteDetailedContext(t.Context(), bytes.NewReader(officeWithExternal(t, syntheticOfficeText(t, "docx", "synthetic remote granite"), "image", target)))
+	require.NoError(t, err)
+	refusedNode, err := fixture.catalog.CreateFile(t.Context(), fixture.catalog.RootID(), "remote.docx", remote.Hash, remote.Size, docxType, processingBlobPhysical(t, remote))
+	require.NoError(t, err)
+
+	profile := setup.Service.profiles[config.LocalTextProfile]
+	inspect := func(node store.Node, hash string, size int64) media.CapabilityRecord {
+		version := store.ContentVersion{ID: node.CurrentVersionID, NodeID: node.ID, BlobHash: hash, Size: size, MimeType: docxType}
+		record, err := inspectRenditionSource(t.Context(), fixture.blobs, node, version, profile, false)
+		require.NoError(t, err)
+		return record
+	}
+	require.True(t, inspect(node, linked.Hash, linked.Size).Eligible, "hyperlink-only is admitted")
+	refused := inspect(refusedNode, remote.Hash, remote.Size)
+	require.False(t, refused.Eligible)
+	require.Equal(t, media.CapabilityReasonExternalReference, refused.Reason, "a remote image still refuses the file")
+
+	targets, err := setup.targets(t.Context(), "", 100)
+	require.NoError(t, err)
+	for _, item := range targets {
+		if item.NodeID == node.ID {
+			require.NoError(t, setup.process(t.Context(), item))
+		}
+	}
+	report, err := setup.Service.Search(t.Context(), SearchRequest{Profile: config.LocalTextProfile, Query: "basalt", Mode: "lexical", Limit: 10, AllLive: &store.SearchOptions{}})
+	require.NoError(t, err)
+	require.Len(t, report.Results, 1)
+	require.Equal(t, node.ID, report.Results[0].Document.NodeID)
+	require.Contains(t, report.Results[0].Warnings, "hyperlink_targets_dropped.1")
+	view, err := fixture.catalog.ActiveRendition(t.Context(), node.CurrentVersionID, profile.record.Fingerprint)
+	require.NoError(t, err)
+	window, err := setup.Service.RenditionTextWindow(t.Context(), RenditionWindowRequest{VaultUID: fixture.catalog.VaultID(),
+		NodeID: node.ID, ContentVersionID: node.CurrentVersionID, AttachmentID: view.Attachment.ID, MaxChars: 10_000})
+	require.NoError(t, err)
+	require.Contains(t, window.Warnings, "hyperlink_targets_dropped.1")
+	require.NotContains(t, window.Text, "links.example.invalid")
+	require.NotContains(t, window.Text, "abc123")
+}

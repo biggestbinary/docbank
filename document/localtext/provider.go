@@ -38,7 +38,10 @@ const (
 
 	provider = providerutil.Provider("localtext")
 	// Changes to routing or to a reader's limits need a new version.
-	policyVersion = "localtext/v2:route-by-format;readers=plaintext,eml,mhtml,epub,ooxml,pdftext,renderpdf;local-only"
+	policyVersion = "localtext/v3:route-by-format;readers=plaintext,eml,mhtml,epub,ooxml,pdftext,renderpdf;local-only"
+	// policyVersionBeforeHyperlinkDrop is the identity of the first release that
+	// read DOCX, XLSX and PPTX itself and refused every external relationship.
+	policyVersionBeforeHyperlinkDrop = "localtext/v2:route-by-format;readers=plaintext,eml,mhtml,epub,ooxml,pdftext,renderpdf;local-only"
 	// policyVersionBeforeNativeOffice is the identity before the ooxml reader.
 	policyVersionBeforeNativeOffice = "localtext/v1:route-by-format;readers=plaintext,eml,mhtml,epub,pdftext,renderpdf;local-only"
 
@@ -87,10 +90,16 @@ const (
 	// BeforeNativeOffice is the identity before this package read DOCX, XLSX
 	// and PPTX itself, when the converter read them.
 	BeforeNativeOffice
-	// BeforeEPUBv4 is the identity with the native Office reader and the
-	// epub/v3 reader, before upstream changed EPUB text to epub/v4.
+	// BeforeHyperlinkDrop is the first release that read DOCX, XLSX and PPTX
+	// itself and refused every external relationship.
+	BeforeHyperlinkDrop
+	// BeforeEPUBv4 is the hyperlink-dropping release with the epub/v3 reader,
+	// before upstream changed EPUB text to epub/v4.
 	BeforeEPUBv4
 )
+
+// Releases lists every earlier identity, oldest first.
+var Releases = []Release{BeforeNativeOffice, BeforeHyperlinkDrop, BeforeEPUBv4}
 
 // epubV3Fingerprint is the EPUB reader descriptor every earlier release
 // composed. Earlier identities pin it so they keep the value they shipped with.
@@ -169,7 +178,8 @@ func buildReaders(profile Profile) ([]reader, error) {
 	if err != nil {
 		return nil, err
 	}
-	native, err := ooxml.New(ooxml.Profile{MaxDocumentBytes: ooxmlMaxBytes, MaxUnits: ooxmlMaxUnits})
+	native, err := ooxml.New(ooxml.Profile{MaxDocumentBytes: ooxmlMaxBytes, MaxUnits: ooxmlMaxUnits,
+		BeforeHyperlinkDrop: profile.Earlier == BeforeHyperlinkDrop})
 	if err != nil {
 		return nil, err
 	}
@@ -211,8 +221,13 @@ func buildReaders(profile Profile) ([]reader, error) {
 
 func compose(readers []reader, profile Profile) (document.RenditionDescriptor, error) {
 	version := policyVersion
-	if profile.Earlier == BeforeNativeOffice {
+	switch profile.Earlier {
+	case BeforeNativeOffice:
 		version = policyVersionBeforeNativeOffice
+	case BeforeHyperlinkDrop:
+		version = policyVersionBeforeHyperlinkDrop
+	case Current, BeforeEPUBv4:
+		// BeforeEPUBv4 kept the current version; only its EPUB reader differs.
 	}
 	var formats []document.RenditionFormatCapability
 	var parts []string

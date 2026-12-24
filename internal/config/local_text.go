@@ -142,9 +142,8 @@ var earlierLocalTextOffice = OfficePDFConfig{LibreOffice: filepath.Join(os.TempD
 // EarlierLocalTextConfigs returns copies of the config under which the
 // built-in local-text profile held a different rendition identity: the
 // plain-text-only reader every earlier release shipped, the composite reader
-// with [office_pdf] switched, and, with and without [office_pdf], the
-// composite from before DOCX, XLSX and PPTX had a native reader and the one
-// from before the epub/v4 reader. Consent binds to the
+// with [office_pdf] switched, and, with and without [office_pdf], each earlier
+// composite in localtext.Releases. Consent binds to the
 // exact profile fingerprint, so the daemon reads each earlier identity's consent and carries
 // it forward instead of silently dropping an upgraded vault's approval.
 func (c Config) EarlierLocalTextConfigs() ([]Config, error) {
@@ -163,7 +162,7 @@ func (c Config) EarlierLocalTextConfigs() ([]Config, error) {
 	configs := []Config{legacy, toggled}
 	// Each earlier composite held one identity for each [office_pdf] setting,
 	// whichever one the operator has now.
-	for _, release := range []localtext.Release{localtext.BeforeNativeOffice, localtext.BeforeEPUBv4} {
+	for _, release := range localtext.Releases {
 		for _, withOffice := range []bool{true, false} {
 			rendition, err := localTextCompositeRendition(withOffice, release)
 			if err != nil {

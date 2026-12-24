@@ -337,3 +337,18 @@ func TestEmailRendersTheRelatedRootAndSkipsUndecodableAlternatives(t *testing.T)
 	require.NoError(t, err)
 	assert.Contains(t, result.Evidence.Units[0].Text, "ruby", "falls back when the preferred alternative cannot decode")
 }
+
+func TestEarlierOfficeIdentitiesStayDistinct(t *testing.T) {
+	t.Parallel()
+	for _, office := range []bool{false, true} {
+		current, err := Descriptor(Profile{OfficeEnabled: office})
+		require.NoError(t, err)
+		nativeFirst, err := Descriptor(Profile{OfficeEnabled: office, Earlier: BeforeHyperlinkDrop})
+		require.NoError(t, err)
+		converter, err := Descriptor(Profile{OfficeEnabled: office, Earlier: BeforeNativeOffice})
+		require.NoError(t, err)
+		assert.NotEqual(t, current.Fingerprint, nativeFirst.Fingerprint, "reading hyperlinks changes the identity")
+		assert.NotEqual(t, nativeFirst.Fingerprint, converter.Fingerprint)
+		assert.NotEqual(t, current.Fingerprint, converter.Fingerprint)
+	}
+}
