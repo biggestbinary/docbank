@@ -22,12 +22,17 @@ type CandidateFormat struct {
 	UnitKind  string `json:"unit_kind"`
 }
 
-var candidateFormats = providerCandidateFormats()
+var (
+	candidateFormats = providerCandidateFormats(false)
+	// detectableFormats adds the formats only a local provider handles. They
+	// are detectable but never part of a hosted probe.
+	detectableFormats = providerCandidateFormats(true)
+)
 
-func providerCandidateFormats() []CandidateFormat {
+func providerCandidateFormats(includeLocalOnly bool) []CandidateFormat {
 	var formats []CandidateFormat
 	for _, metadata := range document.FormatMetadataCatalog() {
-		if metadata.Provider {
+		if metadata.Provider && (includeLocalOnly || !metadata.LocalOnly) {
 			formats = append(formats, CandidateFormat{ID: metadata.ID, Family: metadata.Family,
 				MediaType: metadata.MediaType, UnitKind: metadata.UnitKind})
 		}
@@ -35,14 +40,32 @@ func providerCandidateFormats() []CandidateFormat {
 	return formats
 }
 
-// CandidateFormats returns a defensive copy in stable probe order.
+// CandidateFormats returns a defensive copy in stable probe order. It lists
+// the formats a hosted provider probe covers and omits local-only formats.
 func CandidateFormats() []CandidateFormat {
 	return slices.Clone(candidateFormats)
 }
 
-// CandidateFormatByID returns the candidate with the given stable identifier.
+// CandidateFormatByID returns the hosted-probe candidate with the given stable
+// identifier.
 func CandidateFormatByID(id string) (CandidateFormat, bool) {
-	for _, candidate := range candidateFormats {
+	return formatByID(candidateFormats, id)
+}
+
+// DetectableFormats returns a defensive copy of every format byte detection can
+// confirm, including local-only formats.
+func DetectableFormats() []CandidateFormat {
+	return slices.Clone(detectableFormats)
+}
+
+// DetectableFormatByID returns any detectable provider format, including
+// local-only formats that no hosted probe covers.
+func DetectableFormatByID(id string) (CandidateFormat, bool) {
+	return formatByID(detectableFormats, id)
+}
+
+func formatByID(formats []CandidateFormat, id string) (CandidateFormat, bool) {
+	for _, candidate := range formats {
 		if candidate.ID == id {
 			return candidate, true
 		}

@@ -110,6 +110,8 @@ func DetectFormatContext(ctx context.Context, reader io.ReaderAt, size int64, de
 		} else {
 			err = fmt.Errorf("%w: %w", ErrPDFStructure, err)
 		}
+	case mediaType == mhtmlMediaType:
+		detected, err = detectMHTML(reader, size)
 	default:
 		if size > maxTextSniffBytes {
 			return CandidateFormat{}, errors.New("document text exceeds type-detection limit")

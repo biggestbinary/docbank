@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/document/docling"
 	"go.kenn.io/docbank/document/epub"
+	"go.kenn.io/docbank/document/mhtml"
 	"go.kenn.io/docbank/document/mistral"
 	"go.kenn.io/docbank/document/pdftext"
 	"go.kenn.io/docbank/document/plaintext"
@@ -26,7 +27,14 @@ import (
 const (
 	plaintextRenditionAdapter = "docbank-plaintext-rendition/v1"
 	epubRenditionAdapter      = "docbank-epub-rendition/v1"
+	mhtmlRenditionAdapter     = "docbank-mhtml-rendition/v1"
 )
+
+// localRenditionAdapters run in the daemon, so the descriptor they report must
+// equal the portable binding.
+var localRenditionAdapters = []string{
+	plaintextRenditionAdapter, epubRenditionAdapter, mhtmlRenditionAdapter, pdftext.AdapterContract,
+}
 
 type renditionProviderInputs struct {
 	adapterContract                    string
@@ -161,6 +169,8 @@ func configureRenditionProviders(cfg config.Config) (
 			provider, err = pdftext.New(pdftext.Profile{MaxDocumentBytes: configured.MaxDocumentBytes, MaxPages: int64(configured.MaxUnits)})
 		case epubRenditionAdapter:
 			provider, err = epub.New(epub.Profile{MaxDocumentBytes: configured.MaxDocumentBytes, MaxUnits: int64(configured.MaxUnits)})
+		case mhtmlRenditionAdapter:
+			provider, err = mhtml.New(mhtml.Profile{MaxDocumentBytes: configured.MaxDocumentBytes, MaxUnits: int64(configured.MaxUnits)})
 		case vision.AdapterContract, vision.UnderstandingAdapterContract, document.PDFPagesAdapterContract:
 			provider, disclosures[name], err = configureVision(cfg, name, registered)
 		case config.DoclingASRAdapterContract, config.DoclingASRM4AAdapterContract, config.DoclingASRVideoAdapterContract, config.DoclingASRQuickTimeAdapterContract, config.DoclingDocumentAdapterContract, config.MistralOCRAdapterContract, document.WorkerDocumentAdapter, document.WorkerASRAdapter:
@@ -177,7 +187,7 @@ func configureRenditionProviders(cfg config.Config) (
 		if configured.AdapterContract == pdftext.AdapterContract || configured.AdapterContract == document.PDFPagesAdapterContract {
 			provider = &pdfTextPasswordsProvider{RenditionProvider: provider, passwordFile: cfg.Media.PDFPasswordsFile}
 		}
-		if configured.AdapterContract == plaintextRenditionAdapter || configured.AdapterContract == epubRenditionAdapter || configured.AdapterContract == pdftext.AdapterContract {
+		if slices.Contains(localRenditionAdapters, configured.AdapterContract) {
 			if err := validateRenditionBinding(configured, provider.Descriptor()); err != nil {
 				return nil, nil, fmt.Errorf("configuring rendition runtime %q: %w", name, err)
 			}
