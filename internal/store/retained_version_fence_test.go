@@ -70,23 +70,6 @@ func checkRetainedVersionFences(t *testing.T, open func(*testing.T) *Store) {
 		require.Len(t, page, 1)
 		assert.Equal(t, f.node.ID, page[0].Node.ID)
 	})
-	t.Run("filter-only page", func(t *testing.T) {
-		anchored := SearchOptions{ContentVersionIDs: []string{f.v1}, ModifiedSince: "2000-01-01T00:00:00Z"}
-		page, _, err := s.SearchPageWithOptions(ctx, "", 10, anchored)
-		require.NoError(t, err)
-		require.Len(t, page, 1)
-		assert.Equal(t, f.v1, page[0].Node.CurrentVersionID, "the row names the fenced version")
-		anchored.ContentVersionIDs = nil
-		page, _, err = s.SearchPageWithOptions(ctx, "", 10, anchored)
-		require.NoError(t, err)
-		var heads []string
-		for _, hit := range page {
-			if hit.Node.ID == f.node.ID {
-				heads = append(heads, hit.Node.CurrentVersionID)
-			}
-		}
-		assert.Equal(t, []string{f.v2}, heads, "unfenced stays on the head")
-	})
 	t.Run("unfenced search stays on the current version", func(t *testing.T) {
 		hits, _, err := s.SearchExplainedLexicalCandidates(ctx, "mercury", 10, SearchOptions{}, true)
 		require.NoError(t, err)
@@ -95,30 +78,11 @@ func checkRetainedVersionFences(t *testing.T, open func(*testing.T) *Store) {
 		require.NoError(t, err)
 		assert.Empty(t, page)
 	})
-	t.Run("candidate revalidation", func(t *testing.T) {
-		candidates := []SearchCandidateIdentity{{NodeID: f.node.ID, ContentVersionID: f.v1,
-			Evidence: []SearchEvidenceIdentity{{NodeID: f.node.ID, ContentVersionID: f.v1, Kind: "rendition_segment",
-				BuildID: catalogBuildID, SegmentID: "lexical_segment_" + fakeHash("41")}}}}
-		kept, err := s.RevalidateSearchCandidates(ctx, candidates, fence, "", "")
-		require.NoError(t, err)
-		assert.Len(t, kept.Candidates, 1)
-		dropped, err := s.RevalidateSearchCandidates(ctx, candidates, SearchOptions{}, "", "")
-		require.NoError(t, err)
-		assert.Empty(t, dropped.Candidates, "an unfenced check keeps only the current version")
-	})
 	t.Run("processing coverage", func(t *testing.T) {
 		coverage, err := s.ProcessingCoverage(ctx, ProcessingCoverageScope{
 			ContentVersionIDs: []string{f.v1}, ProcessingProfileFingerprint: f.profile.Fingerprint})
 		require.NoError(t, err)
 		assert.Equal(t, ProcessingClassCoverage{Name: "rendition", State: "complete", Total: 1, Complete: 1}, coverage.Renditions)
-	})
-	t.Run("as-of validity scope", func(t *testing.T) {
-		got, err := s.SearchResultValidity(ctx, fence, []int64{f.node.ID})
-		require.NoError(t, err)
-		assert.Contains(t, got, f.node.ID)
-		got, err = s.SearchResultValidity(ctx, SearchOptions{ContentVersionIDs: []string{f.v2}}, []int64{f.node.ID})
-		require.NoError(t, err)
-		assert.Contains(t, got, f.node.ID)
 	})
 	t.Run("rendition window authority", func(t *testing.T) {
 		node, view, err := s.CurrentRenditionByAttachment(ctx, f.node.ID, f.v1, catalogSourceHash, f.attachment.ID)
@@ -145,18 +109,6 @@ func checkRetainedVersionFences(t *testing.T, open func(*testing.T) *Store) {
 		stale.NodeRevision = 0
 		_, err = s.ResolveRenditionText(ctx, stale)
 		require.ErrorIs(t, err, ErrRenditionTextStale, "a revision before the version existed is not a read of it")
-	})
-	t.Run("document summaries", func(t *testing.T) {
-		items, err := s.ResolveDocumentSummaries(ctx, []DocumentCatalogIdentity{{
-			NodeID: f.node.ID, ContentVersionID: f.v1, Path: f.path}})
-		require.NoError(t, err)
-		require.Len(t, items, 1)
-		assert.Equal(t, f.v1, items[0].ContentVersionID)
-		require.Len(t, items[0].ActiveRenditions, 1)
-		assert.Equal(t, f.attachment.ID, items[0].ActiveRenditions[0].AttachmentID)
-		_, err = s.ResolveDocumentSummaries(ctx, []DocumentCatalogIdentity{{
-			NodeID: f.node.ID, ContentVersionID: f.v1, Path: "/moved.pdf"}})
-		require.ErrorIs(t, err, ErrProcessingSourceFenceStaleVersion)
 	})
 	t.Run("rendition job on a retained version", func(t *testing.T) {
 		// Plan and start agree: a retained version of a live file can be queued

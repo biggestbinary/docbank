@@ -800,34 +800,23 @@ func getDocument(
 		if callErr != nil {
 			return response{}, callErr
 		}
-		if node.Kind != "file" || node.TrashedAt != "" || node.Path == "" {
+		if node.Kind != "file" || node.TrashedAt != "" || node.Path == "" ||
+			node.CurrentVersionID != input.ContentVersionID {
 			return response{}, store.ErrProcessingSourceFenceStaleVersion
 		}
-		// The requested version may be retained rather than current, so resolve
-		// that exact identity instead of listing the live catalog.
-		items, callErr := c.ResolveDocumentSummaries(ctx, api.DocumentSummaryResolveRequest{
-			Identities: []api.DocumentIdentity{{NodeID: node.ID, ContentVersionID: input.ContentVersionID, Path: node.Path}}})
+		page, callErr := c.ListDocuments(ctx, api.DocumentQuery{PathPrefix: node.Path, PageSize: 1})
 		if callErr != nil {
 			return response{}, callErr
 		}
-		if len(items) != 1 || items[0].NodeID != node.ID ||
-			items[0].ContentVersionID != input.ContentVersionID || items[0].Path != node.Path {
-			return response{}, store.ErrProcessingSourceFenceStaleVersion
-		}
-		// Source metadata belongs to the version, not to the node's current head.
-		version, callErr := c.API().GetContentVersion(ctx, &apiclient.GetContentVersionRequestOptions{
-			PathParams: &apiclient.GetContentVersionPath{VersionID: input.ContentVersionID}})
-		if callErr != nil {
-			return response{}, callErr
-		}
-		if version.NodeID != node.ID {
+		if len(page.Items) != 1 || page.Items[0].NodeID != node.ID ||
+			page.Items[0].ContentVersionID != input.ContentVersionID || page.Items[0].Path != node.Path {
 			return response{}, store.ErrProcessingSourceFenceStaleVersion
 		}
 		info, callErr := c.API().VaultIdentity(ctx)
 		if callErr != nil {
 			return response{}, callErr
 		}
-		return response{document: items[0], vaultID: info.VaultID, pdfFacts: pdfFacts(version.SourceMetadata)}, nil
+		return response{document: page.Items[0], vaultID: info.VaultID, pdfFacts: pdfFacts(node.SourceMetadata)}, nil
 	})
 	if err != nil {
 		return documentOutput{}, nil, err

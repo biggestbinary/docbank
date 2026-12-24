@@ -6,8 +6,8 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-
-	"go.kenn.io/docbank/internal/canonical"
+	"slices"
+	"sort"
 )
 
 var (
@@ -83,14 +83,17 @@ func (s *Store) ResolveProcessingSourceFence(
 			"%w: select exactly one request mode", ErrInvalidProcessingSourceFence)
 	}
 	if explicit {
-		ids, err := canonical.SortedUUIDv4Set(request.ContentVersionIDs)
-		if err != nil {
-			if canonical.IsDuplicateID(err) {
+		ids := slices.Clone(request.ContentVersionIDs)
+		sort.Strings(ids)
+		for index, id := range ids {
+			if err := validateUUIDv4(id); err != nil {
+				return ProcessingSourceFenceResolution{}, fmt.Errorf(
+					"%w: content version ID is invalid", ErrInvalidProcessingSourceFence)
+			}
+			if index > 0 && ids[index-1] == id {
 				return ProcessingSourceFenceResolution{}, fmt.Errorf(
 					"%w: content version IDs must be unique", ErrInvalidProcessingSourceFence)
 			}
-			return ProcessingSourceFenceResolution{}, fmt.Errorf(
-				"%w: content version ID is invalid", ErrInvalidProcessingSourceFence)
 		}
 		if len(ids) > s.resolvedSourceFenceLimit() {
 			return ProcessingSourceFenceResolution{}, &ProcessingSourceFenceScopeError{

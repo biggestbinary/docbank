@@ -364,8 +364,13 @@ mind when you change either.
 
 ### Fork evals
 
-Every eval for a fork-only change lives in `scripts/fork-evals/<feature>/`.
-The tree stays out of upstream-bound patches: `git format-patch ... -- .
+An eval exists to answer an open decision. Keep it only while that decision
+is open, or while it guards an outcome no unit test covers. When the decision
+is made, delete the eval and keep its numbers in `FORK.md` or the PR. A unit
+test, not an eval, covers each outcome that must keep holding.
+
+An eval for a fork-only change lives in `scripts/fork-evals/<feature>/`. The tree
+stays out of upstream-bound patches: `git format-patch ... -- .
 ':!scripts/fork-evals'` leaves it out. Each eval is one commit, apart from the
 feature code. An eval package is synthetic and compiles only with the
 `docbank_eval` build tag, so `make test` and `go test ./...` never run it and
@@ -391,7 +396,8 @@ All evals share one before/after convention:
 3. Print the delta: `go run -tags docbank_eval
    ./scripts/fork-evals/internal/evalkit/cmd/evalcompare before.json after.json`.
 
-Commit a small `RESULTS.md` with that delta next to the eval. Every input is
+Put that delta in the PR description. Commit a small `RESULTS.md` next to the eval
+only while its decision is open. Every input is
 synthetic: made-up words, `example.test` hosts, no real names or documents.
 
 `scripts/fork-evals/internal/evalkit` is the shared harness. It has the result
@@ -408,7 +414,6 @@ quality uses `document/embedding/eval.Evaluate`, as `scripts/rerank-eval` does.
 | `readpage` | The shared PDF page reader's outcomes for page errors, limits and page-count mismatch | Not a Go package of its own: `run.sh` copies the test into `document/renderpdf`; `make eval` runs it |
 | `restrictions` | MCP tools, 17 intake probes and search results with each of `[intake] api_only` and `[mcp] tools` alone, both, and neither; `TestStatusConnections` counts the connections `daemon status` opens | Needs `EVAL_BIN` for a base; `EVAL_BASE_BOTH_CONFIG` holds the base's config for both limits |
 | `search-floor` | Absent-topic accuracy, recall@10, MRR, floor sweep, lane scores, actual mode | 24 synthetic documents in `fixture.json`; stand-in hash-vector embedder; the chosen floor shows the mechanism, not a value for a real model |
-| `large-fence` | One search fenced to 9,000 or more versions against the 4,096-version sharded workaround: recall and rank agreement, leaked hits (including replacement versions), latency | Needs `EVAL_BIN` for a base; the vault is built through the upload API, so a run takes tens of minutes; `EVAL_FENCE_DOCS` scales it; `-run TestBoundaries` is a seconds-long pass that records status and error code for fence caps, malformed and repeated IDs, ordering and search limits |
 
 Unit tests for the harness run with the tag too:
 

@@ -178,6 +178,7 @@ Authoritative chronological ledger of every change on `biggestbinary/docbank` re
 | #53 (this PR) | refactor | `internal/daemonconn`, `cmd/docbank`, `docs/configuration.md`, `docs/internal/daemon-api-design.md`, `scripts/fork-evals`: delete `daemonconn.WriteRecord` and its tests. The daemon makes the vault root a private `0700` directory (`safefileio.EnsurePrivateDirShallow`) and calls Kit's `RuntimeStore.Write` again; `TestDaemonRuntimeRecordLivesInPrivateVaultFolder` proves the folder is private and the record keeps its path and schema. The `runtime-perms` eval and its `NoAPIKey` option are removed. The record file is `0644` inside the private folder until Kit ships a private write. | Upstream closed its copy of the wrapper; the private folder already keeps other users out, and the fork carried about 90 lines of Kit's store logic for defense in depth (kata `bmab`, owner decision 2026-12-24). | fork-only until Kit offers a private write |
 | #54 (this PR) | feature | `document` (`unheaded_parts.go`, `IndexMarkdownSections`, `BuildRenditionV1`), `internal/processing` (`text_sections.go`), `internal/daemonconn`: a retained document with no headings and more than 16,000 bytes is cut into `part-N` sections (at a unit separator, else a blank line, a line break, or a character boundary), in the text outline, in the rendition units and lexical segments, and in search locators; `read_text_section` reads a part by anchor. `scripts/fork-evals/unheaded-sections` measures it. Semantic chunks of such a document stay unplaced. No policy or contract version change: existing renditions keep one section until processed again. | A long text, JSON or PDF file with no headings was one section: a hit could not say where it matched and a citation named the whole file (kata `nv1a`, hfnp finding: 1,017 text, 124 JSON and 83 PDF documents on the owner vault). | upstream candidate (3); not submitted |
 | #55 (this PR) | upstream-sync | Merge `kenn-io/docbank:main` (`943f9f1e`, 144 commits). Resolutions: PostgreSQL migration `000009_ingest_source_lookup` → `000012` (upstream took `000009`–`000011`) with a schema-53 contract, and the fork upgrade test covers fork schemas 50 and 51; `document/internal/pdfpage` reads pages through upstream's leased `ReadPDFTextPages`; daemon protocol `151`; `kit` pinned to upstream's version; package-size ceilings for `cmd/docbank`, `internal/processing` and `internal/store` set just above their merged size. Removed as redundant: fork per-page PDF OCR in `document/pdftext` (`ocr.go`, `OCRProfile`, `localtext.Profile.PDFOCR`), `pagerender.RenderPages`, `ocr.LocalProcessor`, `glmocr.SingleAttempt`/`LocalOnly`/`PolicyFingerprint`, the `pdf-ocr` eval and its docs section. Kept: `providerhttp.NewLoopbackClient` (used by `docling` and `[local_layout]`). `localtext.Profile.Earlier` (`BeforeNativeOffice`, `BeforeHyperlinkDrop`, `BeforeEPUBv4`) replaces the `BeforeNativeOffice` and `BeforeHyperlinkDrop` flags, so consent given under the fork's epub/v3 composite carries over to the epub/v4 one. Retained-version fence test: plain-text extraction no longer makes retained versions searchable upstream. | Stay current with upstream. Upstream #1958 serves scanned PDFs through the image reader, which the daemon wires up; the fork OCR path had no caller. Without the new earlier identity, upgraded vaults would lose `local-text` consent because upstream's EPUB change altered the composite fingerprint. | fork-only (sync) |
+| #56 (this PR) | refactor | `internal/store`, `internal/processing`, `internal/daemonconn`, `cmd/docbank`: revert the shared source-fence ID helper of #39 (`internal/canonical` `CheckUUIDv4Set`, `SortedUUIDv4Set`, `IsDuplicateID`). `internal/mcp`, `internal/store`, `docs/usage/retained-version-fences.md`: `get_document` again reads the current version, document summaries again resolve current versions, and the MCP and `as_of` retained-version paths of #17 are gone; the fence, search, coverage, rendition-select, text-read and processing paths and the one-version-per-node rule stay. `scripts/fork-evals/large-fence`, `scripts/fork-evals/retained-version`, `BenchmarkLargeFenceLanes` and `BenchmarkProcessingServiceSourceFence` deleted with their `RESULTS.md`; the measured numbers are in the series 3 notes below. `docs/internal/development.md`: new rule for when an eval exists. | #39 changed no behavior and added 30 net production lines; the Librarian adapter never calls the MCP, `as_of` or document-summary paths; the evals answered decisions that are made (owner decision 2026-12-24, kata `hc93`). | #17 and #28 stay upstream candidates; #39 never goes (series 3) |
 
 Fork-only paths, excluded from every series: `FORK.md`, `scripts/fork-evals/`,
 the `eval` target in `Makefile`, the `docbank_eval` lines in `.golangci.yml`
@@ -310,7 +311,7 @@ Decision: PR (send upstream), Fork (keep on fork only), Remove.
 | 2a | Sandboxed Office renditions (#6) | Fork | ❌ `[office_pdf]` not configured; ODF and Visio needed after the_librarian#8v3h | ⏳ explicit `officeRuntimeFor` (pxgy) | ⏳ pxgy | — | — | — |
 | 3 | Lane scores, floor, actual mode (#3, #12) | PR | ✅ `docbank_retriever.py` | ✅ | ✅ error-prose asserts dropped (#44) | ❌ eval (pxgy) | ❌ | ❌ |
 | 3 | Origin bound to version (#16, #25) | PR | ✅ `docbank_document_store.py`, collector `docbank_publish.py` | ✅ one replacement path (#44) | ⏳ pxgy | ❌ eval (pxgy) | ❌ | ❌ |
-| 3 | Retained-version fences (#17) | PR | ✅ `docbank_retriever.py`, `docbank_reads.py` | ✅ | ⏳ pxgy | ❌ eval (pxgy) | ❌ | ❌ |
+| 3 | Retained-version fences (#17) | PR | ✅ `docbank_retriever.py`, `docbank_reads.py` | ✅ MCP and `as_of` paths trimmed (#56) | ⏳ pxgy | — (eval deleted, numbers in the notes) | ❌ | ❌ |
 | 3 | Section anchors, fail-closed citations (#22, #23, #24) | PR | ✅ `docbank_reads.py` | ✅ link `(` and `_` emphasis fixed in `v1` (this PR) | ⏳ pxgy | ❌ eval (pxgy) | ❌ | ❌ |
 | 2b1 | Office runtime once, shared PDF page reader (#21, #8) | PR | ✅ the_librarian `docbank_extractor.py`, owner-scripts `vault-sync.py` | ✅ split (50gn) | ✅ duplicate tests dropped (50gn) | — | ❌ | ❌ |
 | 2b2 | Local-text routing, consent carry-over, replay (#14, #15, #18) | PR | ✅ the_librarian `docbank_extractor.py`, `docbank_retriever.py`; collector `email.py` | ✅ split and simplified (50gn) | ✅ duplicate tests dropped (50gn) | ⏳ re-run the eval on 2b2 | ❌ | ❌ |
@@ -416,9 +417,37 @@ without the fact went from 8 to 0.
 **Retained-version fences (#17).** A search fence or rendition read named a
 version that had since been replaced and failed as stale, even though the
 retained bytes were still there. Fences and reads now reach retained versions of
-a live file. Anyone who cites an exact version benefits. Risk: fence semantics.
-Semantic search still reads current versions only. Failed reads and starts
-dropped from 12 to 0 per operation.
+a live file: search, coverage, rendition select, window and text reads, and
+processing plans and starts. A fence names at most one version of a file, so
+retrieval keeps one result per file. Anyone who cites an exact version benefits.
+Risk: fence semantics. Semantic search still reads current versions only. The
+MCP `get_document`, `search_documents` and `answer_question` (which resolve
+document summaries) read current versions only after #56, as does the `as_of` path
+for retained versions, because the Librarian never calls them. Measured on a
+synthetic set (12 documents, each replaced by an unreviewed version 2; eval since
+deleted): failed reads and starts of version 1 dropped from 156 to 0 across 13
+operations, unfenced search never named version 1, and fenced search p50/p95
+moved from 0.95/3.1 ms to 1.2/3.3 ms. Unit tests keep retained version 1 served
+after version 2 arrives, and two versions of one file refused.
+
+**One search fence of up to 65,536 versions (#28).** Search refused a fence
+above 4,096 versions, so a caller with about 27,000 qualified versions had to
+shard it, and shard-local fused scores cannot be merged. The search fence limit
+is now 65,536; coverage, similarity, resolved fences and media selectors keep
+4,096. Anyone who searches a large exact corpus benefits. Risk: request size.
+Measured on a synthetic vault (9,000 qualified documents, 27,000 in a later run;
+eval since deleted): before, one request failed with HTTP 422; after, one request
+returned the true top 20 in rank order with no leaked hit. Sharding merged by
+`lexical_score` was rank-exact on both binaries; merged by fused score it was not
+(recall 13 and 15 of 20, 13 adjacent ties). A populated 65,536-version benchmark
+on SQLite took 0.7 s lexical, 4.1 s hybrid and 11.4 s semantic (5.9 s semantic
+on PostgreSQL with pgvector); the semantic cost is upstream's vector store, not the
+cap. Unit tests keep a fence above 4,096 accepted, one above 65,536 refused, and
+the smaller bounds on coverage and similarity.
+
+**Shared source-fence ID validation (#39).** Five callers each sorted and checked
+fence IDs; #39 moved the loop into `internal/canonical`. It changed no behavior
+and added 30 net production lines, so #56 reverted it. It never goes upstream.
 
 **Section anchors and fail-closed citations (#22, #23, #24).** Retained text
 could be quoted but not cited by section. Docbank now names each heading

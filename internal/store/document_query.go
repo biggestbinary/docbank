@@ -165,7 +165,7 @@ func (s *Store) ListDocuments(
 }
 
 // ResolveDocumentSummaries resolves an ordered bounded set of exact
-// identities of retained versions of live files in one query. Missing, moved, superseded,
+// current/live identities in one query. Missing, moved, superseded,
 // or repeated identities fail closed so callers cannot attach stale links.
 func (s *Store) ResolveDocumentSummaries(
 	ctx context.Context, identities []DocumentCatalogIdentity,
@@ -220,10 +220,10 @@ func (s *Store) ResolveDocumentSummaries(
 		SELECT r.ordinal,n.id AS node_id,n.parent_id,cv.version_id AS content_version_id,
 			r.path,n.name,COALESCE(cv.mime_type,'') AS media_type,cv.size,n.modified_at
 		FROM requested r JOIN nodes n ON n.id=r.node_id
-		JOIN content_versions cv ON cv.node_id=n.id AND cv.version_id=r.content_version_id
+		JOIN content_versions cv ON cv.node_id=n.id AND cv.version_id=n.current_version_id
 		CROSS JOIN limits
 		WHERE n.kind='file' AND n.trashed_at IS NULL
-			AND length(n.name)<=limits.max_name_chars
+			AND cv.version_id=r.content_version_id AND length(n.name)<=limits.max_name_chars
 	), ancestry(origin_id,id,parent_id,path,depth) AS (
 		SELECT DISTINCT n.id,n.id,n.parent_id,
 			CASE WHEN n.id=limits.root_id THEN '' ELSE '/'||n.name END,1

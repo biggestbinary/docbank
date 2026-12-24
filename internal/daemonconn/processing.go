@@ -23,7 +23,6 @@ import (
 
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/internal/api"
-	"go.kenn.io/docbank/internal/canonical"
 	"go.kenn.io/docbank/internal/processing"
 	"go.kenn.io/docbank/internal/store"
 )
@@ -89,14 +88,17 @@ func validateDocumentSourceFenceRequest(
 			return api.DocumentSourceFenceResolveRequest{}, fmt.Errorf(
 				"content version IDs exceed %d", processing.MaxSourceFenceIDs)
 		}
-		for _, id := range request.ContentVersionIDs {
+		ids := slices.Clone(request.ContentVersionIDs)
+		for _, id := range ids {
 			if !validUUIDv4(id) {
 				return api.DocumentSourceFenceResolveRequest{}, errors.New("content version ID is invalid")
 			}
 		}
-		ids, err := canonical.SortedUUIDv4Set(request.ContentVersionIDs)
-		if err != nil {
-			return api.DocumentSourceFenceResolveRequest{}, errors.New("content version IDs must be unique")
+		slices.Sort(ids)
+		for index, id := range ids {
+			if index > 0 && ids[index-1] == id {
+				return api.DocumentSourceFenceResolveRequest{}, errors.New("content version IDs must be unique")
+			}
 		}
 		request.ContentVersionIDs = ids
 		return request, nil
@@ -133,8 +135,10 @@ func validateDocumentSourceFenceResolution(
 		result.ObservedScopeCount != len(ids) {
 		return errors.New("fence authority is inconsistent")
 	}
-	if sorted, err := canonical.SortedUUIDv4Set(ids); err != nil || !slices.Equal(sorted, ids) {
-		return errors.New("content version IDs are not sorted and unique")
+	for index, id := range ids {
+		if !validUUIDv4(id) || (index > 0 && ids[index-1] >= id) {
+			return errors.New("content version IDs are not sorted and unique")
+		}
 	}
 	if len(request.ContentVersionIDs) != 0 {
 		expected := slices.Clone(request.ContentVersionIDs)
@@ -518,14 +522,14 @@ func validateDocumentSearchReport(request api.DocumentSearchRequest, report api.
 		len(request.Fence.ContentVersionIDs) > processing.MaxSearchFenceIDs) {
 		return errors.New("request fence identity is invalid")
 	}
-	if err := canonical.CheckUUIDv4Set(request.Fence.ContentVersionIDs); err != nil {
-		if canonical.IsDuplicateID(err) {
-			return errors.New("request fence contains duplicate versions")
-		}
-		return errors.New("request fence version identity is invalid")
-	}
 	versions := make(map[string]struct{}, len(request.Fence.ContentVersionIDs))
 	for _, versionID := range request.Fence.ContentVersionIDs {
+		if !validUUIDv4(versionID) {
+			return errors.New("request fence version identity is invalid")
+		}
+		if _, duplicate := versions[versionID]; duplicate {
+			return errors.New("request fence contains duplicate versions")
+		}
 		versions[versionID] = struct{}{}
 	}
 	requestedMode := request.Mode
