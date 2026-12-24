@@ -226,8 +226,9 @@ func (index *textSectionIndex) place(data []byte, result *document.ResolvedTextC
 	start := max(citation.Start, envelopeChars)
 	enclosing := index.enclosingSectionIndex(start, citation.End)
 	first, last := runeByteOffset(data, start), runeByteOffset(data, citation.End-1)
-	if document.IsUnheadedPartAnchor(index.sections[enclosing].AnchorID) && index.pageAt(data, first) > 0 {
-		// A paged rendition with no headings keeps citing its pages.
+	if enclosing > 0 && index.sections[enclosing].Level == 0 && index.pageAt(data, first) > 0 {
+		// A part (level 0) of a paged rendition with no headings keeps citing
+		// its pages; a real heading, even one titled "Part 1", keeps its anchor.
 		enclosing = 0
 	}
 	section := index.sections[enclosing]

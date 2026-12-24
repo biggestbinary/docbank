@@ -3,6 +3,7 @@ package processing
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"strings"
@@ -431,4 +432,21 @@ func TestTextSectionsPartsOfLongUnheadedText(t *testing.T) {
 	index.place([]byte(source.String()), &cited)
 	require.Equal(t, last.AnchorID, cited.AnchorID)
 	require.Equal(t, last.ContentSHA256, cited.ContentSHA256)
+}
+
+func TestPlaceTextCitationKeepsARealHeadingNamedPart(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile("../../document/testdata/anchors/golden-v1/paged-preamble.md")
+	require.NoError(t, err)
+	// Insert a heading after the last navigation entry and keep the envelope valid.
+	const marker = "Continues the chapter"
+	source := strings.Replace(string(data), marker, "# Part 1\n\n"+marker, 1)
+	closing := strings.Index(source[4:], "\n---\n") + 4 + len("\n---\n")
+	oldSum := sha256.Sum256([]byte(string(data)[strings.Index(string(data)[4:], "\n---\n")+4+len("\n---\n"):]))
+	newSum := sha256.Sum256([]byte(source[closing:]))
+	source = strings.Replace(source, hex.EncodeToString(oldSum[:]), hex.EncodeToString(newSum[:]), 1)
+	_, _, err = document.ParseRenditionFrontMatterV1([]byte(source))
+	require.NoError(t, err, "the edited envelope stays a valid paged rendition")
+	placed := placeAt(t, source, marker)
+	require.Equal(t, "part-1", placed.AnchorID, "a heading titled Part 1 keeps its own anchor in a paged rendition")
 }

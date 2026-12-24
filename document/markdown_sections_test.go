@@ -116,3 +116,14 @@ func TestIndexMarkdownSectionsPartsSplitOneLongLineOnRuneBoundaries(t *testing.T
 		assert.True(t, utf8.ValidString(markdown[part.ByteStart:part.ByteEnd]), "no part cuts a character in two")
 	}
 }
+
+func TestIndexMarkdownSectionsPartsNeverExceedThePartSizeWithTrailingNewline(t *testing.T) {
+	t.Parallel()
+	markdown := strings.Repeat("a", 2*document.MaxUnheadedPartBytes) + "\n"
+	sections := indexSections(t, markdown)
+	require.Len(t, sections, 4, "the trailing newline needs a third part")
+	for _, part := range sections[1:] {
+		assert.LessOrEqual(t, part.ByteEnd-part.ByteStart, document.MaxUnheadedPartBytes)
+	}
+	assert.Len(t, indexSections(t, strings.Repeat("a", document.MaxUnheadedPartBytes)), 1, "exactly one part stays whole")
+}

@@ -24,16 +24,15 @@ func IsUnheadedPartAnchor(anchor string) bool {
 
 // unheadedPartStarts returns the byte offset where each part of text starts, or
 // nil when text fits one part or is too large to navigate (see
-// MaxTextNavigationBytes), as the outline reads no more than that. Trailing whitespace does not count toward the
-// size, so the text of one rendition unit and the Markdown that ends it with a
-// newline are cut at the same places. The last part runs to the end of text.
+// MaxTextNavigationBytes), as the outline reads no more than that. Every part,
+// the last included with its trailing whitespace, is at most MaxUnheadedPartBytes.
 //
 // A part ends at the last unit separator ("---" between blank lines) in its
 // window, so the pages of a document are not split across parts; failing that,
 // at the last blank line, then the last line break, and only then at a
 // character boundary. A cut never leaves less than a quarter of a part behind.
 func unheadedPartStarts(text []byte) []int {
-	size := len(bytes.TrimRight(text, " \t\r\n"))
+	size := len(text)
 	if size <= MaxUnheadedPartBytes || len(text) > MaxTextNavigationBytes {
 		return nil
 	}

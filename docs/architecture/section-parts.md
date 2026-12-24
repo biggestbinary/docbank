@@ -45,11 +45,13 @@ line span, rune span, and content hash. `section` granularity ranks parts of one
 document independently. The locator reads back through
 `POST /api/v1/text-citations/section` by its anchor.
 
-A semantic chunk of a document cut into parts is not placed in a part: the
-stored parts cannot be proven to be the raw text cut at known offsets, as they
-can for headings, so a wrong part would be possible. Such a chunk carries no
-locator, and a hybrid `section` search of a long document without headings can
-return the lexical result with its part beside the semantic result without one.
+A semantic chunk of one evidence unit that was cut into parts, such as a text
+or JSON file, is not placed in a part: the stored parts cannot be proven to be
+the raw text cut at known offsets, as they can for headings, so a wrong part
+would be possible. Such a chunk carries no locator, so a hybrid `section` search
+of a long file without headings can return the lexical result with its part
+beside the semantic result without one. A PDF is placed by page: each page is
+its own evidence unit, so its chunks name the part holding the page.
 
 A rendition built before parts keeps its single section until the document is
 processed again.
