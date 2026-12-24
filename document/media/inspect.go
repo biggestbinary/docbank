@@ -22,14 +22,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
-	webparse "github.com/tdewolff/parse/v2"
-	csslexer "github.com/tdewolff/parse/v2/css"
-
 	"go.kenn.io/docbank/document"
+	"go.kenn.io/docbank/document/internal/cssrefs"
 	"go.kenn.io/docbank/document/internal/formatdetect"
+	"go.kenn.io/docbank/document/internal/mhtmlparse"
 )
 
 const (
@@ -194,8 +192,14 @@ func InspectCapability(ctx context.Context, reader io.Reader, policy InspectionP
 		return CapabilityRecord{}, errors.New("media: source SHA-256 does not match declaration")
 	}
 
+	if isLegacyDocMHTML(ext, baseType, data) {
+		// A web archive saved under a Word name carries no compound-file magic.
+		baseType = mhtmlparse.MediaType
+	}
 	record := CapabilityRecord{Eligible: false, Reason: CapabilityReasonUnsupported}
 	switch {
+	case baseType == mhtmlparse.MediaType:
+		record = inspectMHTML(data, ext, baseType, policy)
 	case isTextFamily(ext, baseType):
 		record = inspectText(data, ext, baseType, policy)
 	case isZIPFamily(ext, baseType, data):
@@ -395,11 +399,7 @@ func inspectText(data []byte, ext, mediaType string, policy InspectionPolicy) Ca
 		record.Reason = CapabilityReasonMalformed
 		return record
 	}
-	record.Measurements.Characters = int64(utf8.RuneCount(data))
-	record.Measurements.TextLines = int64(bytes.Count(data, []byte{'\n'}))
-	if len(data) != 0 && data[len(data)-1] != '\n' {
-		record.Measurements.TextLines++
-	}
+	countTextMeasurements(data, &record.Measurements)
 	switch mediaType {
 	case "text/csv":
 		csvReader := csv.NewReader(bytes.NewReader(data))
@@ -424,6 +424,12 @@ func inspectText(data []byte, ext, mediaType string, policy InspectionPolicy) Ca
 	case "application/json", "application/xml", "message/rfc822":
 		record.Measurements.Records = 1
 	}
+	if mediaType == "message/rfc822" {
+		if reason := measureMIMETree(data, policy, &record.Measurements); reason != "" {
+			record.Reason = reason
+			return record
+		}
+	}
 	if mediaType == "application/xml" {
 		external, err := inspectXML(data, &record.Measurements, xmlMeasureNone, "")
 		if err != nil {
@@ -438,6 +444,92 @@ func inspectText(data []byte, ext, mediaType string, policy InspectionPolicy) Ca
 	if record.Measurements.TextLines > policy.MaxTextLines ||
 		record.Measurements.Characters > policy.MaxCharacters ||
 		(policy.MaxRecords > 0 && record.Measurements.Records > policy.MaxRecords) {
+		record.Reason = CapabilityReasonSemanticUnits
+		return record
+	}
+	record.Eligible, record.Reason = true, CapabilityReasonEligible
+	return record
+}
+
+// isLegacyDocMHTML reports a .doc file declared as Word whose bytes are an
+// RFC 2557 archive. Real Word files start with the compound-file magic.
+func isLegacyDocMHTML(ext, baseType string, data []byte) bool {
+	return ext == ".doc" && baseType == "application/msword" &&
+		mhtmlparse.LooksLike(data[:min(len(data), 16<<10)], true)
+}
+
+// mhtmlLimits bounds a MIME tree walk by the inspection policy.
+func mhtmlLimits(policy InspectionPolicy) mhtmlparse.Limits {
+	limits := formatdetect.MHTMLLimits()
+	limits.MaxParts = int(min(policy.MaxEntries, int64(limits.MaxParts)))
+	limits.MaxPartBytes = min(policy.MaxEntryBytes, limits.MaxPartBytes)
+	limits.MaxExpandedBytes = min(policy.MaxExpandedBytes, limits.MaxExpandedBytes)
+	return limits
+}
+
+func mimeTreeReason(err error) CapabilityReason {
+	switch {
+	case errors.Is(err, mhtmlparse.ErrPartLimit):
+		return CapabilityReasonEntryCount
+	case errors.Is(err, mhtmlparse.ErrByteLimit):
+		return CapabilityReasonEntryBytes
+	case errors.Is(err, mhtmlparse.ErrExpandedLimit):
+		return CapabilityReasonExpandedBytes
+	case errors.Is(err, mhtmlparse.ErrDepthLimit):
+		return CapabilityReasonNestedContainer
+	default:
+		return CapabilityReasonMalformed
+	}
+}
+
+func countTextMeasurements(data []byte, measurements *CapabilityMeasurements) {
+	measurements.Characters = int64(utf8.RuneCount(data))
+	measurements.TextLines = int64(bytes.Count(data, []byte{'\n'}))
+	if len(data) != 0 && data[len(data)-1] != '\n' {
+		measurements.TextLines++
+	}
+}
+
+// measureMIMETree counts the leaf parts of a multipart message and the bytes
+// they decode to, so a message cannot hide an unbounded expansion. A message
+// without a multipart body has nothing to count.
+func measureMIMETree(data []byte, policy InspectionPolicy, measurements *CapabilityMeasurements) CapabilityReason {
+	tree, err := mhtmlparse.Measure(data, mhtmlLimits(policy))
+	if err != nil {
+		return mimeTreeReason(err)
+	}
+	measurements.Entries = int64(len(tree.Parts))
+	measurements.ExpandedBytes = tree.ExpandedBytes
+	measurements.MaxEntryBytes = tree.MaxPartBytes
+	return ""
+}
+
+// inspectMHTML bounds an RFC 2557 archive by part count, decoded bytes and
+// text size. External references are not refused: the extractor never fetches
+// or renders them.
+func inspectMHTML(data []byte, ext, mediaType string, policy InspectionPolicy) CapabilityRecord {
+	record := CapabilityRecord{MediaFamily: "text", MediaType: mediaType, Format: strings.TrimPrefix(ext, ".")}
+	archive, err := mhtmlparse.Parse(data, mhtmlLimits(policy), mhtmlparse.IsHTML)
+	if err != nil {
+		record.Reason = mimeTreeReason(err)
+		return record
+	}
+	record.Measurements.Entries = int64(len(archive.Parts))
+	record.Measurements.ExpandedBytes = archive.ExpandedBytes
+	record.Measurements.MaxEntryBytes = archive.MaxPartBytes
+	record.Measurements.Records = 1
+	// Count the decoded HTML text a provider reads, not the encoded container.
+	for _, part := range archive.Parts {
+		if part.Undecodable && mhtmlparse.IsHTML(part.MediaType) {
+			record.Reason = CapabilityReasonMalformed
+			return record
+		}
+		var counted CapabilityMeasurements
+		countTextMeasurements(part.Body, &counted)
+		record.Measurements.Characters = saturatingAdd(record.Measurements.Characters, counted.Characters)
+		record.Measurements.TextLines = saturatingAdd(record.Measurements.TextLines, counted.TextLines)
+	}
+	if record.Measurements.TextLines > policy.MaxTextLines || record.Measurements.Characters > policy.MaxCharacters {
 		record.Reason = CapabilityReasonSemanticUnits
 		return record
 	}
@@ -1059,7 +1151,7 @@ func markupStyleNamespace(space string) bool {
 }
 
 func cssTextIsExternal(data []byte, base *url.URL, home string) (bool, error) {
-	references, err := cssReferences(data)
+	references, err := cssrefs.References(data)
 	if err != nil {
 		return false, fmt.Errorf("inspect embedded CSS: %w", err)
 	}
@@ -1743,7 +1835,7 @@ func mp3DurationMilliseconds(samples, sampleRate uint64) (int64, bool) {
 }
 
 func inspectEPUBCSS(data []byte, stylesheet string, archiveNames map[string]bool) (bool, error) {
-	references, err := cssReferences(data)
+	references, err := cssrefs.References(data)
 	if err != nil {
 		return false, err
 	}
@@ -1753,180 +1845,6 @@ func inspectEPUBCSS(data []byte, stylesheet string, archiveNames map[string]bool
 		}
 	}
 	return false, nil
-}
-
-func cssReferences(data []byte) ([]string, error) {
-	if !utf8.Valid(data) {
-		return nil, errors.New("CSS is not valid UTF-8")
-	}
-	lexer := csslexer.NewLexer(webparse.NewInput(bytes.NewReader(data)))
-	references := make([]string, 0, 4)
-	wantImport := false
-	for {
-		tokenType, token := lexer.Next()
-		switch tokenType {
-		case csslexer.ErrorToken:
-			if errors.Is(lexer.Err(), io.EOF) {
-				return references, nil
-			}
-			return nil, fmt.Errorf("lex CSS: %w", lexer.Err())
-		case csslexer.BadStringToken, csslexer.BadURLToken:
-			return nil, errors.New("CSS contains an invalid string or URL")
-		case csslexer.WhitespaceToken, csslexer.CommentToken:
-			continue
-		case csslexer.AtKeywordToken:
-			keyword, err := decodeCSSEscapes(token[1:])
-			if err != nil {
-				return nil, err
-			}
-			wantImport = strings.EqualFold(keyword, "import")
-		case csslexer.URLToken:
-			reference, err := cssURLTokenReference(token)
-			if err != nil {
-				return nil, err
-			}
-			references = append(references, reference)
-			wantImport = false
-		case csslexer.FunctionToken:
-			name, err := decodeCSSEscapes(token[:len(token)-1])
-			if err != nil {
-				return nil, err
-			}
-			isURL := strings.EqualFold(name, "url")
-			if wantImport && !isURL {
-				return nil, errors.New("CSS import does not name a stylesheet")
-			}
-			if isURL {
-				reference, err := cssURLFunctionReference(lexer)
-				if err != nil {
-					return nil, err
-				}
-				references = append(references, reference)
-			}
-			wantImport = false
-		case csslexer.StringToken:
-			if wantImport {
-				reference, err := cssStringTokenValue(token)
-				if err != nil {
-					return nil, err
-				}
-				references = append(references, reference)
-			}
-			wantImport = false
-		default:
-			if wantImport {
-				return nil, errors.New("CSS import does not name a stylesheet")
-			}
-		}
-	}
-}
-
-func cssURLTokenReference(token []byte) (string, error) {
-	open := bytes.IndexByte(token, '(')
-	if open < 0 || len(token) <= open+1 || token[len(token)-1] != ')' {
-		return "", errors.New("CSS URL is incomplete")
-	}
-	value := bytes.TrimSpace(token[open+1 : len(token)-1])
-	if len(value) != 0 && (value[0] == '\'' || value[0] == '"') {
-		return cssStringTokenValue(value)
-	}
-	return decodeCSSEscapes(value)
-}
-
-func cssURLFunctionReference(lexer *csslexer.Lexer) (string, error) {
-	var value []byte
-	quoted := false
-	for {
-		tokenType, token := lexer.Next()
-		switch tokenType {
-		case csslexer.ErrorToken:
-			return "", errors.New("CSS URL function is incomplete")
-		case csslexer.BadStringToken, csslexer.BadURLToken:
-			return "", errors.New("CSS URL function is invalid")
-		case csslexer.CommentToken:
-			continue
-		case csslexer.WhitespaceToken:
-			value = append(value, token...)
-		case csslexer.RightParenthesisToken:
-			value = bytes.TrimSpace(value)
-			if quoted {
-				return cssStringTokenValue(value)
-			}
-			if bytes.ContainsAny(value, " \t\r\n\f") {
-				return "", errors.New("CSS URL contains unescaped whitespace")
-			}
-			return decodeCSSEscapes(value)
-		case csslexer.StringToken:
-			if len(bytes.TrimSpace(value)) != 0 {
-				return "", errors.New("CSS URL has multiple values")
-			}
-			quoted = true
-			value = append(value, token...)
-		default:
-			if quoted {
-				return "", errors.New("CSS URL has content after its string")
-			}
-			value = append(value, token...)
-		}
-	}
-}
-
-func cssStringTokenValue(token []byte) (string, error) {
-	if len(token) < 2 || token[len(token)-1] != token[0] || (token[0] != '\'' && token[0] != '"') {
-		return "", errors.New("CSS string is incomplete")
-	}
-	return decodeCSSEscapes(token[1 : len(token)-1])
-}
-
-func decodeCSSEscapes(data []byte) (string, error) {
-	var decoded strings.Builder
-	decoded.Grow(len(data))
-	for index := 0; index < len(data); {
-		if data[index] != '\\' {
-			decoded.WriteByte(data[index])
-			index++
-			continue
-		}
-		index++
-		if index == len(data) {
-			return "", errors.New("CSS escape is incomplete")
-		}
-		if isCSSNewline(data[index]) {
-			if data[index] == '\r' && index+1 < len(data) && data[index+1] == '\n' {
-				index++
-			}
-			index++
-			continue
-		}
-		start := index
-		for index < len(data) && index-start < 6 && isCSSHex(data[index]) {
-			index++
-		}
-		if start != index {
-			value, err := strconv.ParseUint(string(data[start:index]), 16, 32)
-			if err != nil {
-				return "", fmt.Errorf("decode CSS escape: %w", err)
-			}
-			character := utf8.RuneError
-			if value > 0 && value <= unicode.MaxRune {
-				candidate := rune(value) // #nosec G115 -- bounded above by unicode.MaxRune
-				if utf8.ValidRune(candidate) {
-					character = candidate
-				}
-			}
-			decoded.WriteRune(character)
-			if index < len(data) && isCSSWhitespace(data[index]) {
-				if data[index] == '\r' && index+1 < len(data) && data[index+1] == '\n' {
-					index++
-				}
-				index++
-			}
-			continue
-		}
-		decoded.WriteByte(data[index])
-		index++
-	}
-	return decoded.String(), nil
 }
 
 // cssReferenceInArchive reports whether a stylesheet reference names an entry of
@@ -1955,18 +1873,6 @@ func cssReferenceInArchive(reference, stylesheet string, archiveNames map[string
 		return false
 	}
 	return archiveNames[resolved]
-}
-
-func isCSSHex(value byte) bool {
-	return value >= '0' && value <= '9' || value >= 'a' && value <= 'f' || value >= 'A' && value <= 'F'
-}
-
-func isCSSWhitespace(value byte) bool {
-	return value == ' ' || value == '\t' || isCSSNewline(value)
-}
-
-func isCSSNewline(value byte) bool {
-	return value == '\r' || value == '\n' || value == '\f'
 }
 
 func readZIPEntry(file *zip.File, limit int64) ([]byte, error) {
@@ -2233,7 +2139,7 @@ func isTextFamily(ext, mediaType string) bool {
 }
 
 func isZIPFamily(ext, mediaType string, data []byte) bool {
-	return len(data) >= 4 && bytes.Equal(data[:4], []byte("PK\x03\x04")) ||
+	return hasZIPSignature(data) ||
 		strings.Contains(mediaType, "officedocument") || mediaType == "application/epub+zip" ||
 		slices.Contains([]string{".pptx", ".xlsx", ".ods", ".epub"}, ext)
 }
@@ -2260,7 +2166,7 @@ func filenameAllowsFormat(extension, format string) bool {
 		"markdown": {".md", ".markdown"}, "rst": {".rst"}, "latex": {".tex", ".latex"},
 		"json": {".json"}, "jsonl": {".jsonl", ".ndjson"}, "xml": {".xml"},
 		"yaml": {".yaml", ".yml"}, "go": {".go"}, "python": {".py"},
-		"javascript": {".js", ".mjs", ".cjs"}, "eml": {".eml"},
+		"javascript": {".js", ".mjs", ".cjs"}, "eml": {".eml"}, "mhtml": {".mht", ".mhtml", ".doc"},
 	}
 	return slices.Contains(allowed[format], extension)
 }

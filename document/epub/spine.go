@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"path"
 	"strings"
-	"unicode/utf8"
 
 	"go.kenn.io/docbank/document/internal/formatdetect"
 )
@@ -92,17 +91,4 @@ func localSpineReference(reference string) (string, error) {
 		return "", errors.New("EPUB spine reference is empty")
 	}
 	return path, nil
-}
-
-// virtualUnits counts complete Markdown without inserting wrapping into it.
-func virtualUnits(markdown string) int64 {
-	if markdown == "" {
-		return 0
-	}
-	markdown = strings.TrimSuffix(markdown, "\n")
-	var lines int64
-	for line := range strings.SplitSeq(markdown, "\n") {
-		lines += max(1, (int64(utf8.RuneCountInString(line))+79)/80)
-	}
-	return (lines + 47) / 48
 }

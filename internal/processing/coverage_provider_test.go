@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/docbank/document"
+	"go.kenn.io/docbank/document/mhtml"
 	"go.kenn.io/docbank/internal/canonical"
 )
 
@@ -157,4 +159,26 @@ func syntheticMarkdownCoverageDescriptor(t *testing.T) document.RenditionDescrip
 		},
 	})
 	return descriptor
+}
+
+func TestFormatCoverageQualifiesMHTMLWhenItsProviderIsBound(t *testing.T) {
+	t.Parallel()
+	provider, err := mhtml.New(mhtml.Profile{MaxDocumentBytes: 16 << 20, MaxUnits: 1000})
+	require.NoError(t, err)
+
+	unbound, err := ComputeFormatCoverage(nil, SourceMetadataImplementationID)
+	require.NoError(t, err)
+	assert.Equal(t, document.CapabilityUnsupported,
+		processingFormatByID(t, unbound, "mhtml").Capabilities[document.CapabilityText].State)
+
+	bound, err := ComputeFormatCoverage([]document.RenditionDescriptor{provider.Descriptor()}, SourceMetadataImplementationID)
+	require.NoError(t, err)
+	format := processingFormatByID(t, bound, "mhtml")
+	for _, capability := range []document.CapabilityKey{
+		document.CapabilityDetect, document.CapabilityRetain, document.CapabilityMetadata, document.CapabilityText,
+	} {
+		assert.Equal(t, document.CapabilityQualified, format.Capabilities[capability].State, capability)
+	}
+	assert.Equal(t, provider.Descriptor().ID, format.Capabilities[document.CapabilityText].Provider)
+	assert.Equal(t, []string{"mht", "mhtml"}, slices.Sorted(slices.Values(format.Extensions)))
 }

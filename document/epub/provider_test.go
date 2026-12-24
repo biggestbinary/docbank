@@ -17,6 +17,7 @@ import (
 
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/document/internal/formatdetect"
+	"go.kenn.io/docbank/document/internal/providerutil"
 	"go.kenn.io/docbank/document/media/mediatest"
 )
 
@@ -166,7 +167,7 @@ func TestVirtualUnitsLiteralBoundaries(t *testing.T) {
 		{"internal blank", strings.Repeat("a\n", 47) + "\na", 2},
 		{"80 wrap boundary", strings.Repeat("界", 80*48), 1}, {"81 wrap boundary", strings.Repeat("界", 80*48+1), 2},
 	} {
-		t.Run(test.name, func(t *testing.T) { require.Equal(t, test.want, virtualUnits(test.text)) })
+		t.Run(test.name, func(t *testing.T) { require.Equal(t, test.want, providerutil.VirtualUnits(test.text)) })
 	}
 }
 

@@ -439,3 +439,34 @@ func TestExecutorReplaysBodyAfterTransportRetryOnlyUnlessNoReplay(t *testing.T) 
 		})
 	}
 }
+
+func TestBudgetChargesUnitsAndBytesAndRejectsOverspend(t *testing.T) {
+	t.Parallel()
+	full := strings.Repeat("a", 80*48)
+
+	budget := NewBudget(2, 1<<20)
+	maxRunes, ok := budget.MaxRunes()
+	require.True(t, ok)
+	assert.Equal(t, int64(2*RunesPerUnit), maxRunes)
+	require.True(t, budget.Take(full))
+	maxRunes, _ = budget.MaxRunes()
+	assert.Equal(t, int64(RunesPerUnit), maxRunes, "one unit remains")
+	require.True(t, budget.Take(full))
+	assert.Equal(t, int64(2), budget.Units())
+	assert.Equal(t, int64(2*len(full)), budget.OutputBytes())
+
+	units, bytes := budget.Units(), budget.OutputBytes()
+	assert.False(t, budget.Take("x"), "a third unit exceeds the unit limit")
+	assert.Equal(t, units, budget.Units())
+	assert.Equal(t, bytes, budget.OutputBytes(), "a rejected part is not charged")
+
+	small := NewBudget(100, 4)
+	maxRunes, _ = small.MaxRunes()
+	assert.Equal(t, int64(4), maxRunes, "remaining bytes cap the runes")
+	assert.False(t, small.Take("12345"))
+	assert.True(t, small.Take("1234"))
+	assert.True(t, small.Take(""), "an empty part is free")
+	overspent := NewBudget(1, -1)
+	_, ok = overspent.MaxRunes()
+	assert.False(t, ok, "an overspent byte budget has no room")
+}

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/gabriel-vasile/mimetype"
+	"go.kenn.io/docbank/document"
 )
 
 // MIMESniffBytes extends the usual prefix only for PDF filenames.
@@ -37,6 +38,9 @@ func detectMimeWithExtension(
 	}
 
 	detected := mimetype.Detect(head)
+	if webArchiveMIME(extension, detected, head) {
+		return document.MHTMLMediaType
+	}
 	if len(head) == 0 || detected.Is("application/octet-stream") {
 		if strings.EqualFold(extension, ".raf") {
 			return "image/x-fuji-raf"
@@ -56,6 +60,21 @@ func detectMimeWithExtension(
 		return extensionMIME
 	}
 	return detected.String()
+}
+
+// webArchiveMIME recognizes an RFC 2557 archive by its leading header block.
+// The detector reports it as a mail message, so only a web-archive name (or
+// an explicit archive content type) selects it. A Confluence export keeps its
+// .doc name; true Word files fail the header check on their binary magic.
+func webArchiveMIME(extension string, detected *mimetype.MIME, head []byte) bool {
+	if !detected.Is("message/rfc822") && !textFamilyMIME(detected) {
+		return false
+	}
+	switch strings.ToLower(extension) {
+	case ".mht", ".mhtml", ".doc":
+		return document.LooksLikeMHTML(head, true)
+	}
+	return document.LooksLikeMHTML(head, false)
 }
 
 func extensionMIME(
