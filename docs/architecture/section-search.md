@@ -74,6 +74,7 @@ Section granularity hides the plain-text build the legacy migration leaves
 beside a real rendition, since it holds the same words with no sections. A
 version with no real rendition keeps it as its one result.
 
-Text outside every heading, such as a plain text file or a page with no
-heading, has no section the outline can read back, so its hits carry no
-`locator` and `section` granularity returns one result per document for it.
+Text outside every heading that fits one [part](section-parts.md) has no
+section the outline can read back, so its hits carry no `locator` and `section`
+granularity returns one result per document for it. A longer file with no
+headings is cut into parts, and its hits name the part they matched in.

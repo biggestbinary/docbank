@@ -111,10 +111,15 @@ func TestEmailBodyLiteralUnicodeAndLimits(t *testing.T) {
 		rendition, err := document.BuildRenditionV1(evidence, rp)
 		require.NoError(t, err)
 		require.NoError(t, checkEmailBodyRendition(rendition))
-		for index, unit := range rendition.Units {
-			input := units[index].Text
+		// A long unit without headings is cut into parts, so look in the whole text.
+		var rendered strings.Builder
+		for _, unit := range rendition.Units {
+			rendered.WriteString(unit.Text)
+		}
+		for _, evidenceUnit := range units {
+			input := evidenceUnit.Text
 			first, last := strings.IndexByte(input, '\n'), strings.LastIndexByte(input, '\n')
-			require.Contains(t, unit.Text, input[first+1:last])
+			require.Contains(t, rendered.String(), input[first+1:last])
 		}
 	}
 	_, err := bodyUnits(t.Context(), string([]byte{0xff}))

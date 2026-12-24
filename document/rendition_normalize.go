@@ -120,6 +120,7 @@ func buildRenditionV1(evidence NormalizedEvidenceV1, policy RenditionPolicy, uni
 				starts[index] = blockStart[unitMarkdown[index]] + pieceOffset[index]
 			}
 		}
+		starts = cutUnheadedParts(&result, starts, unitCap, policy.maxSegmentRunes)
 		annotateSectionLocators(result.Units, starts, result.Markdown)
 	}
 	result.MarkdownChecksum = checksumBytes(result.Markdown)

@@ -110,7 +110,8 @@ func validateTextOutlinePage(
 			}
 			continue
 		}
-		if section.Level < 1 || section.Level > 6 || section.AnchorID == "" {
+		if section.Level > 6 || section.AnchorID == "" ||
+			section.Level < 1 && !document.IsUnheadedPartAnchor(section.AnchorID) {
 			return invalid
 		}
 		if i > 0 && page.Offset+i > 1 && section.Start <= page.Sections[i-1].Start {
