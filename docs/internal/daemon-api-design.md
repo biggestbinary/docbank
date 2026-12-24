@@ -47,16 +47,17 @@ protocol revision, shutdown token, and effective API key. Process identity preve
 a stale record from targeting a reused PID. The record is runtime state, not
 archive state.
 
-Because the record carries bearer credentials, `daemonconn.WriteRecord` writes
-it owner-only: the vault root is ensured as a `0700` directory owned by the
-current user, and the file is created private (`0600`) before it is published. Kit's own
-`RuntimeStore.Write` publishes `0644` (`daemon/runtime.go`), so docbank does
-not call it for the daemon record; it keeps the same path and JSON shape, and
-readers (`Read`, `List`, discovery) are unchanged. The managed embeddings
-helper's `kit-embed.<pid>.json` is written by kennembed with no metadata and
-holds no credential. Kit-side fix, to offer upstream as a patch only:
-`daemon.RuntimeStore.Write` should pass `atomicfile.WithPrivate()` instead of
-`atomicfile.WithPerm(0o644)`.
+Because the record carries bearer credentials, the daemon ensures the vault
+root is a `0700` directory owned by the current user (`safefileio.EnsurePrivateDirShallow`)
+before it calls Kit's `RuntimeStore.Write`. That write publishes the file `0644`
+(`daemon/runtime.go`), so the private folder, not the file mode, keeps other
+local users out. The path, JSON shape and readers (`Read`, `List`, discovery)
+are Kit's. The managed embeddings helper's `kit-embed.<pid>.json` is written by
+kennembed with no metadata and holds no credential. Kit-side fix, to offer
+upstream as a patch only: `daemon.RuntimeStore.Write` should pass
+`atomicfile.WithPrivate()` instead of `atomicfile.WithPerm(0o644)`. When Kit
+ships it, bump Kit and the record becomes `0600` with no docbank code change
+(Kata docbank#bmab).
 
 The daemon always has an API key. An empty configured key means generate a new
 per-run key and publish it in the same-user runtime record; it never means

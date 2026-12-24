@@ -131,7 +131,7 @@ Authoritative chronological ledger of every change on `biggestbinary/docbank` re
 
 | PR (commit) | Kind | Items changed | Why | Series / status |
 | --- | --- | --- | --- | --- |
-| #1 (`7df2d8e0`) | stability | `internal/daemonconn`: write daemon runtime record `0600` in `0700` vault dir. | — (stability / security hardening) | upstream (1) |
+| #1 (`7df2d8e0`) | stability | `internal/daemonconn`: write daemon runtime record `0600` in `0700` vault dir (the `0600` write was replaced in #53). | — (stability / security hardening) | upstream (1) |
 | #2 (`95beeb53`) | feature | `internal/config`, `internal/api`, `internal/mcp`, `cmd/docbank`: add `substrate` mode disabling built-in intake and limiting MCP tools (`GET /api/v1/substrate`). | Run docbank as an API-only content substrate with a minimal MCP surface for qualifying callers (superseded by #26). | redesign first, done by #26 (4) |
 | #3 (`9ed649b2`) | feature | `internal/retrieval`, `internal/api`, `internal/mcp`: expose `lexical_score`, `semantic_score`, `min_similarity`, `requested_mode`, `actual_mode`, `degradations`. | Let callers distinguish strong matches from nearest-neighbor noise and detect degraded search modes. | upstream (3) |
 | #4 (`ba54e070`) | test | `scripts/fork-evals` (`search-floor`): synthetic before/after search-floor evaluation harness. | Quantify absent-topic precision vs. recall tradeoff for #3 without polluting upstream tests. | fork-only |
@@ -175,6 +175,7 @@ Authoritative chronological ledger of every change on `biggestbinary/docbank` re
 | #50 (this PR) | feature | `document/ooxml` (new): bounded standard-library readers for DOCX (Markdown, degraded provenance), XLSX (one sheet unit per sheet, cached values only) and PPTX (one slide unit per slide). `document/localtext`: routes those three formats to it ahead of the LibreOffice reader (policy `localtext/v2`; `Profile.BeforeNativeOffice` rebuilds the earlier identity). `internal/config`: `EarlierLocalTextConfigs` adds the two earlier composites so consent carries over. `internal/canonical`: text qualifications for docx, xlsx, pptx and the changed fingerprints. `scripts/fork-evals/office-text`, `docs/usage/office-text.md`. `Makefile`: `custom-gcl` target, fastgcl pin and `LINT_GOOS`, copied from upstream because CI runs upstream `ci.yml@main`, whose lint job calls them. No schema, protocol or retrieval change. | A default install refused DOCX, XLSX and PPTX because the only reader needed a pinned, sandboxed LibreOffice, and with it sheet names and slide numbers were lost (kata `ws9s`, `mkbj`). A dependency-free reader serves every user and costs no maintained runtime. | upstream candidate (2b); not submitted |
 | #51 (this PR) | perf | `internal/store` (`search.go`): SQLite keyword search over renditions streams matches in rank order and stops at the page, reading only the group of equal-rank matches that holds the page boundary and ordering it by name as before. Before, `ORDER BY rank,name,id,...` sorted every match of the query. `search_common_term_benchmark_test.go`: synthetic common-term benchmark and a tie-order test. No schema, protocol or result change. | A search for a word found in most documents spent its time sorting every match, so latency tracked the match count rather than the page (kata `asc6`, `mkbj`). | upstream candidate; not submitted |
 | #52 (this PR) | feature | `document/media` (`InspectionPolicy.NativeOffice`), `document/ooxml`, `document/localtext`, `document` (`HyperlinkTargetsDroppedWarning`): a DOCX, XLSX or PPTX whose only external relationships are exact hyperlink relationships is admitted. The reader drops the target, keeps the anchor text, never fetches, and records `hyperlink_targets_dropped.N`; any other external relationship still refuses the file. Policies `ooxml/v2`, `localtext/v3`; `BeforeHyperlinkDrop` rebuilds the #50 identity and `internal/config` carries its consent forward. | Real Office files nearly always carry hyperlinks, and #50 refused all of them as `external_reference` (kata `ws9s`, owner decision 2026-12-24). | upstream candidate (2b); not submitted |
+| #53 (this PR) | refactor | `internal/daemonconn`, `cmd/docbank`, `docs/configuration.md`, `docs/internal/daemon-api-design.md`, `scripts/fork-evals`: delete `daemonconn.WriteRecord` and its tests. The daemon makes the vault root a private `0700` directory (`safefileio.EnsurePrivateDirShallow`) and calls Kit's `RuntimeStore.Write` again; `TestDaemonRuntimeRecordLivesInPrivateVaultFolder` proves the folder is private and the record keeps its path and schema. The `runtime-perms` eval and its `NoAPIKey` option are removed. The record file is `0644` inside the private folder until Kit ships a private write. | Upstream closed its copy of the wrapper; the private folder already keeps other users out, and the fork carried about 90 lines of Kit's store logic for defense in depth (kata `bmab`, owner decision 2026-12-24). | fork-only until Kit offers a private write |
 
 Fork-only paths, excluded from every series: `FORK.md`, `scripts/fork-evals/`,
 the `eval` target in `Makefile`, the `docbank_eval` lines in `.golangci.yml`
@@ -267,7 +268,7 @@ diff or commit message contains it.
 
 | Series | Kata | Decision | Required before proposal |
 | --- | --- | --- | --- |
-| 1 | `b5zy` | Useful if it follows docbank's interfaces. Accept with edits. | Point the runtime record at a kit fix instead of the `daemonconn.WriteRecord` copy of kit's `RuntimeStore.Write`. Replace the made-up version UUID in `pdftext/ocr.go` `pageSource`. Notes corrected below. |
+| 1 | `b5zy` | Useful if it follows docbank's interfaces. Accept with edits. | Point the runtime record at a kit fix instead of the `daemonconn.WriteRecord` copy of kit's `RuntimeStore.Write` (done in #53 by deleting the copy). Replace the made-up version UUID in `pdftext/ocr.go` `pageSource`. Notes corrected below. |
 | 2a | `b5zy` | Useful if it follows docbank's interfaces. Accept with edits. | Replace the process-wide `sync.Map` Office runtime registry and test seam in `cmd/docbank/daemon_office.go` with fork `main`'s explicit `officeRuntimeFor`. Notes corrected below. |
 | 3 | `b5zy` | Useful. Accept with edits. | Add a small synthetic eval to the PR for each precision claim (lane scores and floor, origin binding, retained-version fences, section citations) that prints the numbers in the notes, or drop the numbers. |
 | 2b | `50gn` | Helps every docbank user: upstream `local-text` reads plain text only and has no local email or web-archive path. Split. | Order: 2a; then #21 + #8 (Office and PDF stability); then #14 + #15 + the #18 replay fix together. OCR commit `7f4d6e10e` and the `local-text-upgrade` eval stay fork-only unless a usage audit shows we use them. |
@@ -300,7 +301,7 @@ Decision: PR (send upstream), Fork (keep on fork only), Remove.
 
 | Series | Item (fork PRs) | Decision | Used (evidence) | Review edits | Tests trimmed | Precision demo | Real run | Ready |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Owner-only runtime record (#1) | PR | ✅ live `daemon status` reads it | ✅ `WriteRecord` takes the daemon context (#44) | ⏳ pxgy | — | ❌ | ❌ |
+| 1 | Private vault folder for the runtime record (#1, #53) | Fork | ✅ live `daemon status` reads it | ✅ `WriteRecord` deleted (#53) | ⏳ pxgy | — | ❌ | ❌ |
 | 1 | Windows protected DACL (#1) | Remove | ❌ Linux only | — | — | — | — | — |
 | 1 | Per-page PDF text-or-OCR (#5, #19) | Fork | ❌ daemon never sets `PDFOCR` | ⏳ fake version UUID (pxgy); receipt counts fixed (#44) | ✅ GLM-OCR endpoint loop dropped (#44) | — | — | — |
 | 2a | Web archives: MHTML, MHT, Confluence Word `.doc` (#7, #9, #11, #20) | PR | ✅ 93 of 100 sampled Confluence `.doc` files are MHTML | ✅ fuzz claim removed; malformed CSS fails closed; undecodable bytes stay uncharged by decision (this PR) | ✅ CSS matrix repeat dropped (#44) | — | ❌ | ❌ |
@@ -342,14 +343,16 @@ numbers are from the PR's eval; the code and the eval are not repeated here.
 
 ### Series 1: security and resilience
 
-**Owner-only runtime record (#1).** The daemon's runtime record holds the API
-key and shutdown token, and the library that writes it publishes it as
-world-readable. On a shared machine any local user who could reach the vault
-directory could read the key. The record is now created `0600` inside a `0700`
-vault directory owned by the current user. Every
-user of a shared host benefits. Risk is low: the record's mode changes and an existing vault root is tightened to `0700`. With
-the vault directory widened to `0755`, a second local user could read the
-record before and cannot after.
+**Private vault folder for the runtime record (#1, #53).** The daemon's
+runtime record holds the API key and shutdown token, and the library that writes
+it publishes the file `0644`. The daemon first makes the vault root a `0700`
+directory owned by the current user, then calls the library's own write, so
+other local users cannot reach the record on a shared host. #1 also forced the
+file to `0600` with a copy of the library's write; #53 deleted that copy
+(kata `bmab`). Until the library can write a private file the record is `0644`
+inside the private folder, so a copy taken out of the vault is readable. Once
+the library releases a private write, bump it and the file becomes `0600`. The
+`runtime-perms` eval is removed with the code it measured.
 
 **Per-page text-or-OCR for PDFs (#5, #19).** A PDF with a text layer on some
 pages and scans on others either lost the scanned pages or failed the whole

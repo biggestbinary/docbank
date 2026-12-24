@@ -27,6 +27,7 @@ import (
 	kitdaemon "go.kenn.io/kit/daemon"
 	kitlogging "go.kenn.io/kit/logging"
 	"go.kenn.io/kit/packstore"
+	"go.kenn.io/kit/safefileio"
 
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/internal/api"
@@ -518,7 +519,12 @@ func serveDaemon(ctx context.Context, ready func(serveReady)) (retErr error) {
 	if localListener != nil {
 		record.Metadata["network_address"] = listener.Addr().String()
 	}
-	recPath, err = daemonconn.WriteRecord(ctx, layout.Root, record)
+	// Kit publishes the record 0644 (Kata docbank#bmab), so the vault folder
+	// must be private before the credential-bearing record appears in it.
+	if err = safefileio.EnsurePrivateDirShallow(layout.Root); err != nil {
+		return fmt.Errorf("securing vault folder for daemon runtime record: %w", err)
+	}
+	recPath, err = daemonconn.RuntimeStore(layout.Root).Write(record)
 	if err != nil {
 		return fmt.Errorf("writing daemon runtime record: %w", err)
 	}

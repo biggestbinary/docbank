@@ -67,15 +67,12 @@ type Daemon struct {
 	UserHome string // HOME of the daemon and its clients
 	Env      []string
 	Addr     string
-	hasKey   bool
 }
 
 // DaemonOptions tune a scratch daemon.
 type DaemonOptions struct {
 	// Config is written to config.toml in the vault before the first start.
 	Config string
-	// NoAPIKey leaves the key unconfigured, so the daemon makes its own.
-	NoAPIKey bool
 }
 
 // NewDaemon prepares a private scratch vault path under t.TempDir(). The daemon
@@ -84,7 +81,7 @@ type DaemonOptions struct {
 func NewDaemon(t *testing.T, bin string, opts DaemonOptions) *Daemon {
 	t.Helper()
 	dir := t.TempDir()
-	d := &Daemon{Bin: bin, Home: filepath.Join(dir, "vault"), UserHome: filepath.Join(dir, "home"), hasKey: !opts.NoAPIKey}
+	d := &Daemon{Bin: bin, Home: filepath.Join(dir, "vault"), UserHome: filepath.Join(dir, "home")}
 	require.NoError(t, os.MkdirAll(d.UserHome, 0o700))
 	if opts.Config != "" {
 		require.NoError(t, os.MkdirAll(d.Home, 0o700))
@@ -96,10 +93,7 @@ func NewDaemon(t *testing.T, bin string, opts DaemonOptions) *Daemon {
 		}
 	}
 	d.Env = append(d.Env, "DOCBANK_HOME="+d.Home, "DOCBANK_API_PORT=0", "HOME="+d.UserHome,
-		"USERPROFILE="+d.UserHome, "DO_NOT_TRACK=1")
-	if d.hasKey {
-		d.Env = append(d.Env, "DOCBANK_API_KEY="+APIKey)
-	}
+		"USERPROFILE="+d.UserHome, "DO_NOT_TRACK=1", "DOCBANK_API_KEY="+APIKey)
 	t.Cleanup(func() { _, _ = d.CLI(context.WithoutCancel(t.Context()), "daemon", "stop") })
 	return d
 }
@@ -167,9 +161,7 @@ func (d *Daemon) HTTP(ctx context.Context, method, path string, body any, header
 	if err != nil {
 		return 0, "", err
 	}
-	if d.hasKey {
-		request.Header.Set("X-Api-Key", APIKey)
-	}
+	request.Header.Set("X-Api-Key", APIKey)
 	if contentType != "" {
 		request.Header.Set("Content-Type", contentType)
 	}
