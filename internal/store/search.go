@@ -37,6 +37,9 @@ import (
 // request size, not SQL variables.
 const MaxSearchSourceFenceIDs = 65536
 
+// maxAcceptedFences bounds the fences a store remembers as free of repeated nodes.
+const maxAcceptedFences = 8
+
 // MaxResolvedSourceFenceIDs bounds a fence the daemon returns to its caller (a
 // resolved metadata filter or an explicit list) and a coverage request, whose
 // version IDs travel in a URL. It also bounds the media selectors of one search.
@@ -551,6 +554,9 @@ type SearchOptions struct {
 	ModifiedSince     string
 	ModifiedBefore    string
 	ContentVersionIDs []string
+	// probeFence makes a fence clause test a few candidate rows instead of
+	// indexing the whole fence first (SQLite only; see searchFilterSQL).
+	probeFence bool
 	// PerSection keeps the best lexical and semantic evidence of each heading
 	// section of a document instead of the best of the whole document. Evidence
 	// without a section locator keeps one entry per document.
@@ -3595,7 +3601,7 @@ func (s *Store) normalizeSearchOptionsWithQuerier(
 			}
 		}
 		opts.ContentVersionIDs = ids
-		if err := rejectRepeatedFenceNodes(ctx, queryer, ids, s.postgresSchema != ""); err != nil {
+		if err := s.rejectRepeatedFenceNodesOnce(ctx, queryer, ids); err != nil {
 			return SearchOptions{}, err
 		}
 	}
@@ -3804,7 +3810,14 @@ func searchFilterSQL(opts SearchOptions, postgres bool, offset int) (string, []a
 		if err != nil {
 			panic(err)
 		}
-		clauses = append(clauses, `AND cv.version_id IN (
+		// A page of candidates probes a handful of rows. On SQLite the unary +
+		// keeps the planner from first indexing every fenced ID, which costs
+		// about 100 ms for 27,000 of them.
+		column := "cv.version_id"
+		if opts.probeFence && !postgres {
+			column = "+cv.version_id"
+		}
+		clauses = append(clauses, `AND `+column+` IN (
 			SELECT value FROM `+dialect.arrayValues(parameter())+`
 		)`)
 		args = append(args, string(encoded))
@@ -4128,22 +4141,58 @@ func photoSearchCandidates(namesMatch, textMatch, generation string, profile *st
 	return result
 }
 
-// rejectRepeatedFenceNodes keeps retrieval fusion at one result per file: a
-// fence may name a retained version, but never two versions of one node.
-func rejectRepeatedFenceNodes(ctx context.Context, queryer rowQuerier, ids []string, postgres bool) error {
-	encoded, err := json.Marshal(ids)
-	if err != nil {
+// rejectRepeatedFenceNodesOnce runs rejectRepeatedFenceNodes unless this store
+// already accepted the same sorted IDs. A version never changes its node and
+// pruning only removes versions, so a fence whose every ID named a stored
+// version stays accepted. A client that repeats one large fence on every request
+// pays for the check once.
+func (s *Store) rejectRepeatedFenceNodesOnce(ctx context.Context, queryer rowQuerier, ids []string) error {
+	digest := sha256.New()
+	for _, id := range ids {
+		digest.Write([]byte(id))
+	}
+	var key [sha256.Size]byte
+	digest.Sum(key[:0])
+	s.fenceNodesMu.Lock()
+	_, accepted := s.fenceNodesAccepted[key]
+	s.fenceNodesMu.Unlock()
+	if accepted {
+		return nil
+	}
+	known, err := rejectRepeatedFenceNodes(ctx, queryer, ids, s.postgresSchema != "")
+	if err != nil || !known {
 		return err
 	}
-	var repeated bool
-	err = queryer.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM content_versions cv
-		WHERE cv.version_id IN (SELECT value FROM `+(metadataJSONDialect{postgres}).arrayValues("$1")+`)
-		GROUP BY cv.node_id HAVING COUNT(*)>1)`, string(encoded)).Scan(&repeated)
-	if err != nil {
-		return fmt.Errorf("checking search source fence: %w", err)
+	s.fenceNodesMu.Lock()
+	if len(s.fenceNodesAccepted) >= maxAcceptedFences {
+		clear(s.fenceNodesAccepted)
 	}
-	if repeated {
-		return fmt.Errorf("%w: a fence names at most one version of a file", ErrInvalidProcessingSourceFence)
+	if s.fenceNodesAccepted == nil {
+		s.fenceNodesAccepted = make(map[[sha256.Size]byte]struct{})
 	}
+	s.fenceNodesAccepted[key] = struct{}{}
+	s.fenceNodesMu.Unlock()
 	return nil
+}
+
+// rejectRepeatedFenceNodes keeps retrieval fusion at one result per file: a
+// fence may name a retained version, but never two versions of one node. It
+// reports whether every ID named a stored version.
+func rejectRepeatedFenceNodes(ctx context.Context, queryer rowQuerier, ids []string, postgres bool) (bool, error) {
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return false, err
+	}
+	var most, total int
+	err = queryer.QueryRowContext(ctx, `SELECT CAST(COALESCE(MAX(c),0) AS BIGINT),CAST(COALESCE(SUM(c),0) AS BIGINT) FROM (
+		SELECT COUNT(*) c FROM content_versions cv
+		WHERE cv.version_id IN (SELECT value FROM `+(metadataJSONDialect{postgres}).arrayValues("$1")+`)
+		GROUP BY cv.node_id) per_node`, string(encoded)).Scan(&most, &total)
+	if err != nil {
+		return false, fmt.Errorf("checking search source fence: %w", err)
+	}
+	if most > 1 {
+		return false, fmt.Errorf("%w: a fence names at most one version of a file", ErrInvalidProcessingSourceFence)
+	}
+	return total == len(ids), nil
 }
