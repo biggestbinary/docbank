@@ -202,7 +202,7 @@ through `docbank openapi`, or at `GET /openapi.json`, `/openapi.yaml`, and
 | `POST /processing/consent/grants` · `POST /processing/consent/revocations` | grant reviewed profile consent / revoke this operator's processing consent | Implemented |
 | `GET /renditions/{attachment_id}` · `POST /renditions/select` | stream retained sanitized Markdown by attachment or source selector | Implemented |
 | `POST /renditions/resolve` | find existing Markdown by version or hash and size | Implemented |
-| `POST /evidence/windows` | read bounded text from an exact current/live file and active rendition | Implemented |
+| `POST /evidence/windows` | read bounded text from an exact retained version of a live file and its active rendition | Implemented |
 | `POST /text-citations/resolve` | reopen an exact quote from retained rendition text | Implemented |
 | `POST /text-citations/outline` | read headings and whole-section bounds from retained text | Implemented |
 | `POST /text-citations/section` | read an exact page of a retained text section | Implemented |

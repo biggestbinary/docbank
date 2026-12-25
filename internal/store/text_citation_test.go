@@ -85,10 +85,15 @@ func TestRetainedTextCitationAuthority(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, artifact, got)
 			}
-			if action == "source replacement" || action == "head replacement" {
+			if action == "head replacement" {
 				_, _, err = s.CurrentRenditionByAttachment(t.Context(), citation.NodeID,
 					versionID, citation.ContentSHA256, attachmentID)
 				require.ErrorIs(t, err, ErrNotFound)
+			}
+			if action == "source replacement" {
+				_, _, err = s.CurrentRenditionByAttachment(t.Context(), citation.NodeID,
+					versionID, citation.ContentSHA256, attachmentID)
+				require.NoError(t, err, "the retained version of a live file keeps its active rendition")
 			}
 		})
 	}

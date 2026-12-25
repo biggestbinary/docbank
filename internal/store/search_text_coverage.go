@@ -44,7 +44,7 @@ func (s *Store) SearchTextCoverage(ctx context.Context, opts SearchOptions, pdfP
 	families := make(map[string]bool)
 	err = s.withLexicalGenerationRead(ctx, func(q metadataQuerier, generation LexicalGeneration) (retErr error) {
 		d := metadataJSONDialect{s.postgresSchema != ""}
-		scope, args := liveSearchScopeSQL(searchFilterSQL(opts, d.postgres, 11))
+		scope, args := liveSearchScopeSQL(opts, d.postgres, 11)
 		args = append([]any{pdfProfile, scannedProfile, pdfProfile, generation.ID, generation.ID, unqueuedPDF != nil, pdfProfile, pdfProfile, unqueuedScanned != nil && scannedProfile != "", scannedProfile, scannedProfile}, args...)
 		mediaType := "COALESCE(cv.mime_type, '')"
 		if d.postgres {

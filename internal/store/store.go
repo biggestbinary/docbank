@@ -3,6 +3,7 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	_ "embed"
 	"errors"
@@ -113,6 +114,8 @@ type Store struct {
 	maxAuditEvidenceScopes   int // Test override; zero uses MaxAuditEvidenceScopes.
 	maxPhotoAuthoredTargets  int // Test override; zero uses maxBatchTagTargets.
 	photoSelectChunkSize     int // Test override; zero uses photoSelectionChunkSize.
+	fenceNodesMu             sync.Mutex
+	fenceNodesAccepted       map[[sha256.Size]byte]struct{} // Sorted fences known to name each node once.
 	activeLexicalCollectors  atomic.Int32
 	lexicalCollectSeq        uint64 // Guarded by lexicalGenerationReaders.Mutex.
 	beforeLexicalPinHook     func() // Test hook invoked between reading and pinning a retained lexical generation.

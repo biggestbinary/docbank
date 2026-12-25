@@ -21,6 +21,17 @@ var ErrRenditionTextUnavailable = errors.New("rendition text artifact is unavail
 // profile failed without a retained rendition head.
 var ErrRenditionTextFailed = errors.New("rendition text processing failed")
 
+// RenditionTextRevisionMatches applies the node-revision fence of a text read.
+// The current version keeps the exact revision fence. A retained version is
+// immutable, so a newer head only requires that the caller's revision is one
+// the node actually had after that version was written.
+func RenditionTextRevisionMatches(node Node, version ContentVersion, revision int64) bool {
+	if version.ID == node.CurrentVersionID {
+		return node.Revision == revision
+	}
+	return revision >= version.NodeRevision && revision <= node.Revision
+}
+
 // RenditionTextBinding fences a text read to one live node, retained source
 // version, active rendition head, and optional accepted lexical generation.
 type RenditionTextBinding struct {
@@ -87,8 +98,7 @@ func (s *Store) ResolveRenditionText(
 	if err != nil {
 		return RenditionTextView{}, err
 	}
-	if node.Revision != binding.NodeRevision || version.BlobHash != binding.SourceSHA256 ||
-		version.Size != binding.SourceSize {
+	if !RenditionTextRevisionMatches(node, version, binding.NodeRevision) || version.BlobHash != binding.SourceSHA256 || version.Size != binding.SourceSize {
 		return RenditionTextView{}, ErrRenditionTextStale
 	}
 

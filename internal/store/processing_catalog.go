@@ -532,8 +532,9 @@ func (s *Store) ActiveRenditionByAttachment(ctx context.Context, attachmentID st
 	return view, nil
 }
 
-// CurrentRenditionByAttachment resolves current/live file and active rendition
-// authority in one read snapshot. An optional content hash fences exact reads.
+// CurrentRenditionByAttachment resolves a retained version of a live file and
+// its active rendition in one read snapshot. The returned node carries that
+// version's content fields. An optional content hash fences exact reads.
 func (s *Store) CurrentRenditionByAttachment(ctx context.Context, nodeID int64, versionID, contentHash, attachmentID string) (_ Node, _ RenditionView, retErr error) {
 	defer func() { retErr = preserveCanceledDBError(ctx, retErr) }()
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
@@ -545,9 +546,19 @@ func (s *Store) CurrentRenditionByAttachment(ctx context.Context, nodeID int64, 
 	if err != nil {
 		return Node{}, RenditionView{}, err
 	}
-	if node.TrashedAt != nil || node.CurrentVersionID != versionID || node.BlobHash == "" || (contentHash != "" && node.BlobHash != contentHash) {
+	if node.TrashedAt != nil || node.IsDir() {
 		return Node{}, RenditionView{}, ErrNotFound
 	}
+	version, err := scanContentVersion(tx.QueryRowContext(ctx, `SELECT `+contentVersionCols+`
+		FROM content_versions WHERE version_id=$1 AND node_id=$2`, versionID, nodeID))
+	if err != nil {
+		return Node{}, RenditionView{}, err
+	}
+	if version.BlobHash == "" || (contentHash != "" && version.BlobHash != contentHash) {
+		return Node{}, RenditionView{}, ErrNotFound
+	}
+	node.CurrentVersionID, node.BlobHash, node.MD5 = version.ID, version.BlobHash, version.MD5
+	node.Size, node.MimeType = version.Size, version.MimeType
 	var profileFingerprint string
 	err = tx.QueryRowContext(ctx, `
 		SELECT profile_fingerprint FROM rendition_attachments

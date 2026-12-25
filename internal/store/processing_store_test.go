@@ -31,10 +31,11 @@ func TestResolveProcessingSourceFenceExplicitIDsAreSortedAndCurrentLive(t *testi
 
 	replaced, replacement := mustReplace(t, s, first.ID, first.Revision,
 		fakeHash("replacement"), 11, "text/plain")
-	_, err = s.ResolveProcessingSourceFence(t.Context(), ProcessingSourceFenceRequest{
+	retained, err := s.ResolveProcessingSourceFence(t.Context(), ProcessingSourceFenceRequest{
 		ContentVersionIDs: []string{first.CurrentVersionID},
 	})
-	require.ErrorIs(t, err, ErrProcessingSourceFenceStaleVersion)
+	require.NoError(t, err, "a fence reaches a retained version of a live file")
+	assert.Equal(t, []string{first.CurrentVersionID}, retained.ContentVersionIDs)
 
 	mustTrash(t, s, replaced.ID, replaced.Revision)
 	_, err = s.ResolveProcessingSourceFence(t.Context(), ProcessingSourceFenceRequest{

@@ -267,14 +267,25 @@ func TestFencedLexicalSearchReturnsOnlyFencedMatches(t *testing.T) {
 		hits, more, err := s.SearchPageWithOptions(ctx, "mercury", 50, opts)
 		require.NoError(t, err)
 		assert.False(t, more)
-		require.Len(t, hits, 2, "published=%v", published)
-		assert.ElementsMatch(t, []int64{fencedName.ID, fencedShared.ID}, []int64{hits[0].Node.ID, hits[1].Node.ID})
+		// Plain-text extraction publishes current versions only, so a retained
+		// version has no lexical text even inside a fence.
+		want := []int64{fencedName.ID, fencedShared.ID}
+		require.Len(t, hits, len(want), "published=%v", published)
+		got := make([]int64, len(hits))
+		for i, hit := range hits {
+			got[i] = hit.Node.ID
+		}
+		assert.ElementsMatch(t, want, got)
 
 		explained, more, err := s.SearchExplainedLexicalCandidates(ctx, "mercury", 50, opts, true)
 		require.NoError(t, err)
 		assert.False(t, more)
-		require.Len(t, explained, 2, "published=%v", published)
-		assert.ElementsMatch(t, []int64{fencedName.ID, fencedShared.ID}, []int64{explained[0].Node.ID, explained[1].Node.ID})
+		require.Len(t, explained, len(want), "published=%v", published)
+		explainedIDs := make([]int64, len(explained))
+		for i, hit := range explained {
+			explainedIDs[i] = hit.Node.ID
+		}
+		assert.ElementsMatch(t, want, explainedIDs)
 
 		narrow := SearchOptions{ContentVersionIDs: fence, UnderNodeID: scope.ID, TagID: tag.ID}
 		explainedNarrow, more, err := s.SearchExplainedLexicalCandidates(ctx, "mercury", 50, narrow, true)

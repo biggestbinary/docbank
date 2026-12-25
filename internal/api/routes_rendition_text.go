@@ -81,7 +81,7 @@ func exactRenditionTextSource(ctx context.Context, d Deps, request renditionText
 	if view.Node.IsDir() || view.Node.TrashedAt != nil {
 		return store.ContentVersionView{}, NewError(http.StatusNotFound, "not_found", "The selected document is not live.")
 	}
-	if view.Node.Revision != request.Revision || view.Version.BlobHash != request.BlobHash ||
+	if !store.RenditionTextRevisionMatches(view.Node, view.Version, request.Revision) || view.Version.BlobHash != request.BlobHash ||
 		view.Version.Size != request.Size {
 		return store.ContentVersionView{}, NewError(http.StatusConflict, "rendition_selection_stale",
 			"The selected document or version changed; refresh it before reading text.")

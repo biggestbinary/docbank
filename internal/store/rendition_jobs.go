@@ -108,6 +108,10 @@ type RenditionJobRequest struct {
 	// ExplicitStart marks a photo description requested by an explicit start,
 	// which may replace another profile's dismissed suggestion.
 	ExplicitStart bool
+	// AllowRetainedVersion admits a source that is not the file's current
+	// version, for an explicit request to process a retained version of a live
+	// file. Without it a superseded source is stale authority.
+	AllowRetainedVersion bool
 }
 
 // RenditionJob is sanitized durable status for one shared immutable build.
@@ -236,7 +240,7 @@ func (s *Store) EnqueueRenditionJob(
 			return fmt.Errorf("reading content version: %w", err)
 		}
 		// PDFs retain exact historical versions without publishing serving heads.
-		if !liveSource || !currentSource && executableProfile.Rendition.EmailPDF == nil ||
+		if !liveSource || !currentSource && !request.AllowRetainedVersion && executableProfile.Rendition.EmailPDF == nil ||
 			request.ExecutionIdentity.Authorization.DiscloseFilename &&
 				request.ExecutionIdentity.Upload.Filename != filename {
 			return ErrRenditionJobStaleAuthority
@@ -407,6 +411,13 @@ func (s *Store) EnqueueRenditionJob(
 			strconv.FormatInt(admissionAuthorization.RevocationFence, 10))
 		attachmentID := RenditionAttachmentID(jobID, request.ContentVersionID,
 			profile.Fingerprint)
+		// An explicit retained-version request that rejoins an older waiter
+		// restarts its admission time, so a replacement recorded after the
+		// original admission no longer reads as drift after this request.
+		rejoinTime := ""
+		if request.AllowRetainedVersion && !currentSource {
+			rejoinTime = ",created_at=excluded.created_at"
+		}
 		waiterResult, err := tx.ExecContext(ctx, `
 			INSERT INTO rendition_job_waiters(
 				waiter_id,job_id,content_version_id,profile_fingerprint,principal,scope,
@@ -416,7 +427,7 @@ func (s *Store) EnqueueRenditionJob(
 				attachment_id,created_at,updated_at
 			) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'waiting',NULL,$13,$14,$15)
 			ON CONFLICT(waiter_id) DO UPDATE SET
-				state='waiting',failure_code=NULL,updated_at=excluded.updated_at`,
+				state='waiting',failure_code=NULL,updated_at=excluded.updated_at`+rejoinTime,
 			waiterID, jobID, request.ContentVersionID, profile.Fingerprint,
 			storedString(s.postgresSchema != "", authority.principal), storedString(s.postgresSchema != "", authority.scope), authority.disclosure,
 			authority.inputsJSON, authority.retainedJSON, admissionAuthorization.GrantID,
@@ -1978,7 +1989,7 @@ func renditionWaiterAuthorizationTx(
 	var inputJSON, retainedJSON, sourceSHA256, renditionFingerprint, evidenceFingerprint string
 	var policyJSON, executionJSON, profileJSON, filename, grantID, incarnationID, versionID string
 	var revocationFence int64
-	var currentSource, liveSource bool
+	var currentSource, liveSource, supersededSince bool
 	err := tx.QueryRowContext(ctx, `
 		SELECT w.principal,w.scope,w.profile_fingerprint,w.disclosure_fingerprint,
 		       w.input_classes_json,w.retained_classes_json,
@@ -1986,7 +1997,11 @@ func renditionWaiterAuthorizationTx(
 		       w.authorization_revocation_fence,v.blob_hash,
 		       p.rendition_request_fingerprint,p.evidence_lexical_fingerprint,
 		       j.captured_artifact_policy_json,j.execution_identity_json,p.canonical_profile,n.name,
-		       n.current_version_id=v.version_id,n.trashed_at IS NULL,v.version_id
+		       n.current_version_id=v.version_id,n.trashed_at IS NULL,v.version_id,
+		       EXISTS(SELECT 1 FROM content_versions s WHERE s.node_id=v.node_id
+		              AND s.node_revision>v.node_revision AND s.recorded_at>w.created_at)
+		       AND NOT EXISTS(SELECT 1 FROM content_versions s WHERE s.node_id=v.node_id
+		              AND s.node_revision>v.node_revision AND s.recorded_at<=w.created_at)
 		FROM rendition_job_waiters w
 		JOIN rendition_jobs j ON j.job_id=w.job_id
 		JOIN content_versions v ON v.version_id=w.content_version_id
@@ -1997,7 +2012,7 @@ func renditionWaiterAuthorizationTx(
 		&request.ProfileFingerprint, &request.DisclosureFingerprint,
 		&inputJSON, &retainedJSON, &grantID, &incarnationID, &revocationFence,
 		&sourceSHA256, &renditionFingerprint, &evidenceFingerprint,
-		&policyJSON, &executionJSON, &profileJSON, &filename, &currentSource, &liveSource, &versionID)
+		&policyJSON, &executionJSON, &profileJSON, &filename, &currentSource, &liveSource, &versionID, &supersededSince)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ProviderOperationAuthorizationRequest{}, ErrNotFound
 	}
@@ -2012,7 +2027,10 @@ func renditionWaiterAuthorizationTx(
 	if err != nil {
 		return ProviderOperationAuthorizationRequest{}, fmt.Errorf("reading rendition profile authority: %w", err)
 	}
-	if !liveSource || !currentSource && pdf == nil ||
+	// A waiter admitted for an already retained version stays valid, even when
+	// the file gains yet another version. One admitted for the current version
+	// and superseded afterwards drifted.
+	if !liveSource || !currentSource && pdf == nil && supersededSince ||
 		execution.Authorization.DiscloseFilename && execution.Upload.Filename != filename ||
 		sourceSHA256 != job.SourceSHA256 || renditionFingerprint != job.RenditionRequestFingerprint ||
 		evidenceFingerprint != job.EvidenceLexicalFingerprint {

@@ -12,7 +12,7 @@ import (
 
 var (
 	ErrInvalidProcessingSourceFence       = errors.New("invalid processing source fence")
-	ErrProcessingSourceFenceStaleVersion  = errors.New("content version is not current and live")
+	ErrProcessingSourceFenceStaleVersion  = errors.New("content version is not retained on a live file")
 	ErrProcessingSourceFenceScopeTooLarge = errors.New("processing source fence scope is too large")
 )
 
@@ -105,10 +105,10 @@ func (s *Store) resolveExplicitProcessingSourceFence(
 		return ProcessingSourceFenceResolution{}, fmt.Errorf("encoding source-fence identities: %w", err)
 	}
 	rows, err := tx.QueryContext(ctx, `
-		WITH requested(version_id) AS (SELECT value FROM json_each(?))
+		WITH requested(version_id) AS (SELECT value FROM `+(metadataJSONDialect{s.postgresSchema != ""}).arrayValues("$1")+`)
 		SELECT requested.version_id,
 		       cv.version_id IS NOT NULL,
-		       COALESCE(n.current_version_id=requested.version_id AND n.trashed_at IS NULL,0)
+		       COALESCE(n.kind='file' AND n.trashed_at IS NULL,FALSE),COALESCE(n.id,0)
 		FROM requested
 		LEFT JOIN content_versions cv ON cv.version_id=requested.version_id
 		LEFT JOIN nodes n ON n.id=cv.node_id
@@ -118,19 +118,26 @@ func (s *Store) resolveExplicitProcessingSourceFence(
 	}
 	defer func() { _ = rows.Close() }()
 	observed := 0
+	nodes := make(map[int64]struct{}, len(ids))
 	for rows.Next() {
 		var id string
-		var exists, currentLive bool
-		if err := rows.Scan(&id, &exists, &currentLive); err != nil {
+		var exists, live bool
+		var nodeID int64
+		if err := rows.Scan(&id, &exists, &live, &nodeID); err != nil {
 			return ProcessingSourceFenceResolution{}, fmt.Errorf("reading source-fence identities: %w", err)
 		}
 		observed++
 		if !exists {
 			return ProcessingSourceFenceResolution{}, fmt.Errorf("content version: %w", ErrNotFound)
 		}
-		if !currentLive {
+		if !live {
 			return ProcessingSourceFenceResolution{}, ErrProcessingSourceFenceStaleVersion
 		}
+		if _, repeated := nodes[nodeID]; repeated {
+			return ProcessingSourceFenceResolution{}, fmt.Errorf(
+				"%w: a fence names at most one version of a file", ErrInvalidProcessingSourceFence)
+		}
+		nodes[nodeID] = struct{}{}
 	}
 	if err := rows.Err(); err != nil {
 		return ProcessingSourceFenceResolution{}, fmt.Errorf("reading source-fence identities: %w", err)
