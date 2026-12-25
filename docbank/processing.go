@@ -15,6 +15,9 @@ var (
 	ErrInvalidRenditionWindow   = internalprocessing.ErrInvalidRenditionWindow
 	ErrInvalidRenditionEncoding = internalprocessing.ErrInvalidRenditionEncoding
 	ErrMediaSearchInvalid       = internalprocessing.ErrMediaSearchInvalid
+	// ErrInvalidSearchRequest matches search options that contradict the mode,
+	// such as MinSimilarity on a lexical search.
+	ErrInvalidSearchRequest = retrieval.ErrInvalidSearchRequest
 	// ErrMediaStagingUnavailable means staging or publishing a media source ran
 	// out of disk space or quota. Free space and retry.
 	ErrMediaStagingUnavailable      = internalprocessing.ErrMediaStagingUnavailable
@@ -185,7 +188,8 @@ func (v *Vault) LookupFormat(ctx context.Context, query string) (document.Format
 
 // SearchDocuments searches the request's source fence. Invalid MediaSources
 // selectors and requests that combine them with an all-live scope or reranking
-// match ErrMediaSearchInvalid. Semantic and hybrid selectors fall back to
+// match ErrMediaSearchInvalid. MinSimilarity with another mode matches
+// ErrInvalidSearchRequest. Semantic and hybrid selectors fall back to
 // lexical search with a semantic_unavailable degradation when embeddings are
 // unavailable.
 func (v *Vault) SearchDocuments(ctx context.Context, request DocumentSearchRequest) (DocumentSearchReport, error) {
@@ -202,8 +206,8 @@ func (v *Vault) SearchDocuments(ctx context.Context, request DocumentSearchReque
 	}
 	report, err := v.processing.Search(ctx, internalprocessing.SearchRequest{Query: request.Query,
 		MediaSources: sources, AsOf: request.AsOf,
-		ContentFirst: request.ContentFirst,
-		Mode:         string(request.Mode), Limit: request.Limit, Profile: request.Profile,
+		ContentFirst: request.ContentFirst, MinSimilarity: request.MinSimilarity,
+		Mode: string(request.Mode), Limit: request.Limit, Profile: request.Profile,
 		BindingID: request.BindingID, Explain: request.Explain,
 		Fence: internalprocessing.SourceFence{VaultUID: request.Fence.VaultUID,
 			ContentVersionIDs: request.Fence.ContentVersionIDs}})
@@ -290,7 +294,7 @@ func fromSearchReport(report internalprocessing.SearchReport, explain bool) Docu
 		converted := DocumentSearchResult{VaultUID: item.Document.VaultID, NodeID: item.Document.NodeID,
 			ContentVersionID: item.Document.ContentVersionID, Rank: item.Rank, Score: item.Score,
 			Path: item.Path, Excerpt: item.Excerpt, LexicalRank: item.LexicalRank,
-			SemanticRank: item.SemanticRank, Evidence: make([]DocumentEvidenceReference, len(item.Evidence))}
+			SemanticRank: item.SemanticRank, LexicalScore: item.LexicalScore, SemanticScore: item.SemanticScore, Evidence: make([]DocumentEvidenceReference, len(item.Evidence))}
 		if v := item.Validity; v != nil {
 			converted.Validity = &DocumentResultValidity{State: string(v.State), EffectiveFrom: v.EffectiveFrom, EffectiveTo: v.EffectiveTo, SupersededBy: make([]DocumentValiditySuccessor, 0, len(v.SupersededBy))}
 			for _, next := range v.SupersededBy {

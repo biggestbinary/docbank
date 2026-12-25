@@ -136,10 +136,12 @@ func fusionContributions(candidate embedding.FusedCandidate) []Contribution {
 func addCandidateContribution(result *Result, candidate Candidate, lane Lane) {
 	if lane == LaneLexical {
 		result.LexicalRank = cmp.Or(result.LexicalRank, candidate.Rank) // Lanes list copies best first.
+		result.LexicalScore = cmp.Or(result.LexicalScore, candidate.RawScore)
 		result.Excerpt = cmp.Or(result.Excerpt, candidate.Excerpt)
 		result.rerankExcerpt = cmp.Or(result.rerankExcerpt, candidate.Excerpt)
 	} else {
 		result.SemanticRank = cmp.Or(result.SemanticRank, candidate.Rank)
+		result.SemanticScore = cmp.Or(result.SemanticScore, candidate.RawScore)
 		result.Excerpt = cmp.Or(result.Excerpt, candidate.Excerpt)
 		nameOnly := len(result.Evidence) == 1 && result.Evidence[0].Kind == "node_name" && strings.TrimSpace(candidate.Excerpt) != ""
 		if nameOnly {

@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/docbank/internal/daemonconn"
 	"go.kenn.io/docbank/internal/mcp"
 	"go.kenn.io/docbank/internal/processing"
+	"go.kenn.io/docbank/internal/retrieval"
 	"go.kenn.io/docbank/internal/store"
 )
 
@@ -45,6 +46,7 @@ var (
 	searchVersion        string
 	searchRerank         bool
 	searchAsOf           string
+	searchMinSimilarity  float64
 )
 
 type documentSearchCLIOptions struct {
@@ -56,6 +58,7 @@ type documentSearchCLIOptions struct {
 	Limit             int
 	Explain           bool
 	Rerank            bool
+	MinSimilarity     *float64
 	JSON              bool
 	Agent             bool
 }
@@ -83,7 +86,7 @@ var searchCmd = &cobra.Command{
 		}
 		if searchFuzzy {
 			for _, flag := range []string{
-				"mode", "profile", "binding", "source-version", "explain", "rerank", "similar-to",
+				"mode", "profile", "binding", "source-version", "explain", "rerank", "similar-to", "min-similarity",
 			} {
 				if cmd.Flags().Changed(flag) {
 					return usageError(fmt.Errorf("--fuzzy cannot be combined with --%s", flag))
@@ -97,7 +100,7 @@ var searchCmd = &cobra.Command{
 			if len(args) != 0 {
 				return usageError(errors.New("--similar-to does not accept query text"))
 			}
-			for _, flag := range []string{"mode", "explain", "rerank", "as-of", "tag", "mime-type", "under", "modified-since", "modified-before", "source-present", "pdf-filter"} {
+			for _, flag := range []string{"mode", "explain", "rerank", "min-similarity", "as-of", "tag", "mime-type", "under", "modified-since", "modified-before", "source-present", "pdf-filter"} {
 				if cmd.Flags().Changed(flag) {
 					return usageError(fmt.Errorf("--similar-to cannot be combined with --%s", flag))
 				}
@@ -140,6 +143,9 @@ var searchCmd = &cobra.Command{
 				Mode: searchMode, Profile: searchProfile, BindingID: searchBinding,
 				ContentVersionIDs: searchSourceVersions, Limit: searchLimit,
 				Explain: searchExplain, Rerank: searchRerank, JSON: searchJSON, Agent: searchAgent,
+			}
+			if cmd.Flags().Changed("min-similarity") {
+				options.MinSimilarity = &searchMinSimilarity
 			}
 			if err := validateDocumentSearchOptions(strings.Join(args, " "), options); err != nil {
 				return err
@@ -373,7 +379,7 @@ func writeSearchReport(cmd *cobra.Command, rep api.SearchReport, tagName, underP
 func documentSearchFlagsChanged(cmd *cobra.Command) bool {
 	return (cmd.Flags().Changed("mode") && searchMode != "lexical") || cmd.Flags().Changed("profile") ||
 		cmd.Flags().Changed("binding") || cmd.Flags().Changed("source-version") ||
-		cmd.Flags().Changed("explain") || searchRerank
+		cmd.Flags().Changed("explain") || searchRerank || cmd.Flags().Changed("min-similarity")
 }
 
 func runSimilarSearch(cmd *cobra.Command, c *daemonconn.Connection, selector nodeSelector, version string, options documentSearchCLIOptions) (retErr error) {
@@ -494,7 +500,7 @@ func runDocumentSearch(cmd *cobra.Command, c *daemonconn.Connection, query strin
 	report, err := c.SearchDocuments(cmd.Context(), api.DocumentSearchRequest{
 		AsOf:  options.AsOf,
 		Query: query, Mode: options.Mode, Limit: options.Limit, Profile: options.Profile,
-		BindingID: bindingID, Explain: options.Explain, Rerank: options.Rerank,
+		BindingID: bindingID, Explain: options.Explain, Rerank: options.Rerank, MinSimilarity: options.MinSimilarity,
 		Fence: api.DocumentSourceFence{VaultUID: info.VaultID, ContentVersionIDs: options.ContentVersionIDs},
 	})
 	if err != nil {
@@ -543,6 +549,9 @@ func validateDocumentSearchOptions(query string, options documentSearchCLIOption
 	}
 	if options.Limit < 1 || options.Limit > 100 {
 		return usageError(errors.New("--limit must be between 1 and 100 for processing search"))
+	}
+	if err := retrieval.ValidateMinSimilarity(retrieval.Mode(options.Mode), options.MinSimilarity); err != nil {
+		return usageError(err)
 	}
 	if strings.TrimSpace(query) == "" {
 		return usageError(errors.New("search query must not be empty"))
@@ -634,9 +643,17 @@ func writeDocumentSearchReport(cmd *cobra.Command, report api.DocumentSearchRepo
 	}
 	if len(report.Results) > 0 {
 		w := tabwriter.NewWriter(out, 2, 4, 2, ' ', 0)
-		_, _ = fmt.Fprintln(w, "RANK\tSCORE\tSELECTOR\tVERSION\tPATH\tEXCERPT")
+		if explain {
+			_, _ = fmt.Fprintln(w, "RANK\tSCORE\tLEXICAL\tSEMANTIC\tSELECTOR\tVERSION\tPATH\tEXCERPT")
+		} else {
+			_, _ = fmt.Fprintln(w, "RANK\tSCORE\tSELECTOR\tVERSION\tPATH\tEXCERPT")
+		}
 		for _, result := range report.Results {
-			_, _ = fmt.Fprintf(w, "%d\t%.6g\t%s\t%s\t%s\t%s\n", result.Rank, result.Score,
+			lanes := ""
+			if explain {
+				lanes = formatLaneScore(result.LexicalScore) + "\t" + formatLaneScore(result.SemanticScore) + "\t"
+			}
+			_, _ = fmt.Fprintf(w, "%d\t%.6g\t%s%s\t%s\t%s\t%s\n", result.Rank, result.Score, lanes,
 				formatNodeSelector(result.NodeID), result.ContentVersionID, result.Path+documentValidityReason(result), result.Excerpt)
 		}
 		if err := w.Flush(); err != nil {
@@ -655,6 +672,14 @@ func writeDocumentSearchReport(cmd *cobra.Command, report api.DocumentSearchRepo
 		_, _ = fmt.Fprintln(out, "results truncated at the requested limit")
 	}
 	return nil
+}
+
+// formatLaneScore prints a raw lane score, or "-" when the lane returned nothing.
+func formatLaneScore(score *float64) string {
+	if score == nil {
+		return "-"
+	}
+	return fmt.Sprintf("%.6g", *score)
 }
 
 func documentValidityReason(result api.DocumentSearchResult) string {
@@ -732,6 +757,8 @@ func init() {
 		"show bounded retrieval stages (no raw vectors)")
 	searchCmd.Flags().BoolVar(&searchRerank, "rerank", false,
 		"rerank source-fenced processing search results")
+	searchCmd.Flags().Float64Var(&searchMinSimilarity, "min-similarity", 0,
+		"minimum vector similarity")
 	searchCmd.Flags().BoolVar(&searchAgent, "agent", false, "print concise agent-readable text")
 	searchCmd.Flags().BoolVar(&searchFuzzy, "fuzzy", false, "append bounded ASCII name/path typo matches (max 1 typo)")
 	searchCmd.Flags().BoolVar(&searchJSON, "json", false, "print JSON to stdout")

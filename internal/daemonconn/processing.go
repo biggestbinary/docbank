@@ -730,6 +730,14 @@ func validateDocumentLaneRanks(actualMode string, result api.DocumentSearchResul
 		return errors.New("lane ranks are inconsistent with the actual mode")
 	}
 	for _, lane := range []struct {
+		rank  int
+		score *float64
+	}{{result.LexicalRank, result.LexicalScore}, {result.SemanticRank, result.SemanticScore}} {
+		if lane.score != nil && lane.rank == 0 {
+			return errors.New("lane score is inconsistent with its rank")
+		}
+	}
+	for _, lane := range []struct {
 		rank int
 		seen map[int]struct{}
 	}{{result.LexicalRank, seenLexical}, {result.SemanticRank, seenSemantic}} {

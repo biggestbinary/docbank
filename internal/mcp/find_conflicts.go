@@ -152,6 +152,7 @@ func findConflictsSchemas() (schema, schema) {
 	properties["limit"] = integerSchema(1, 20)
 	delete(properties, "explain")
 	delete(properties, "rerank")
+	delete(properties, "min_similarity")
 	delete(properties, "mode")
 	delete(properties, "binding_id")
 	delete(properties, "as_of")

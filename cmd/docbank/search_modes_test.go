@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json/v2"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -98,5 +99,24 @@ func TestSearchAutoDoesNotSelectEmbeddingBinding(t *testing.T) {
 			_, err = selectDocumentSearchBinding("auto", "general", bindings)
 			require.ErrorContains(t, err, "--binding")
 		})
+	}
+}
+
+func TestSearchMinSimilarityIsValidatedBeforeTheDaemon(t *testing.T) {
+	for _, test := range []struct {
+		mode  string
+		floor float64
+		want  string
+	}{
+		{"auto", 0.4, "min_similarity requires semantic or hybrid mode"},
+		{"lexical", 0.4, "min_similarity requires semantic or hybrid mode"},
+		{"hybrid", math.NaN(), "min_similarity must be a finite number"},
+		{"semantic", math.Inf(-1), "min_similarity must be a finite number"},
+	} {
+		command, _ := processingTestCommand()
+		err := runDocumentSearch(command, daemonconn.New("http://127.0.0.1:1", "test-key"), "query",
+			documentSearchCLIOptions{Mode: test.mode, Profile: "private", Limit: 10, MinSimilarity: &test.floor})
+		require.ErrorContains(t, err, test.want, "%s %v", test.mode, test.floor)
+		require.Equal(t, exitUsage, commandExitCode(err, false), "%s %v", test.mode, test.floor)
 	}
 }

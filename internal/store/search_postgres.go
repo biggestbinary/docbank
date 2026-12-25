@@ -90,7 +90,7 @@ func postgresNameSearch(query string, opts SearchOptions, limit int, filesOnly b
 	}
 	filter, args := searchFilterSQL(opts, true, len(names.Args))
 	names.Args = append(names.Args, args...)
-	statement := `SELECT ` + nodeCols + ` FROM ` + nodeFrom + ` JOIN (` + names.SQL + `) names ON names.doc_key=n.id
+	statement := `SELECT ` + nodeCols + `,names.score FROM ` + nodeFrom + ` JOIN (` + names.SQL + `) names ON names.doc_key=n.id
  WHERE n.trashed_at IS NULL ` + filter + `
  ORDER BY names.score DESC,n.name,n.id LIMIT $` + strconv.Itoa(len(names.Args)+1)
 	return sqlquery.Query{SQL: statement, Args: append(names.Args, limit+1)}, nil
@@ -154,7 +154,7 @@ func postgresContentSearch(query, generation string, opts SearchOptions) (sqlque
  coalesce(rb.provider_receipt_json::json->>'provider_id','')`
 		order = ",text_index.build_id,text_index.segment_id"
 	}
-	statement := `SELECT ` + nodeCols + `,` + evidence + `,text_index.` + key + ` FROM (` + hits.SQL + `) matches
+	statement := `SELECT ` + nodeCols + `,` + evidence + `,matches.score,text_index.` + key + ` FROM (` + hits.SQL + `) matches
  JOIN ` + table + ` text_index ON text_index.` + key + `=matches.doc_key ` + outputJoin + `
  WHERE ` + outputCondition + ` AND n.trashed_at IS NULL ` + filter + `
  ORDER BY matches.score DESC,n.name,n.id` + order

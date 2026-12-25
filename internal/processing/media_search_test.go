@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/docbank/document"
 	"go.kenn.io/docbank/document/media/mediatest"
+	"go.kenn.io/docbank/internal/config"
 	"go.kenn.io/docbank/internal/retrieval"
 	"go.kenn.io/docbank/internal/store"
 )
@@ -441,4 +442,48 @@ func TestSelectedMediaPrepareSearchPrefersRenditionChunkBinding(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, chunkBinding.Name, selectedUnchanged.bindingID)
 	require.Equal(t, retrieval.ModeSemantic, selectedUnchanged.mode)
+}
+
+func TestSelectedMediaSearchNamesBuildingIndexWhileLocalTextBuilds(t *testing.T) {
+	t.Parallel()
+	fixture, setup := newLocalTextBackfillFixture(t, newWorkerProvider(t))
+	service := setup.Service
+	service.profiles[config.LocalTextProfile] = service.profiles["pdf"]
+	selected := []retrieval.MediaSourceSelector{{SourceID: "source", SourceVersionID: "version",
+		ContentVersionID: "11111111-1111-4111-8111-111111111111"}}
+	search := func(mode string) retrieval.Report {
+		t.Helper()
+		report, err := service.Search(t.Context(), SearchRequest{Query: "telescope", Mode: mode,
+			Profile: config.LocalTextProfile, MediaSources: selected,
+			Fence: SourceFence{VaultUID: fixture.catalog.VaultID(), ContentVersionIDs: []string{selected[0].ContentVersionID}}})
+		require.NoError(t, err)
+		return report
+	}
+	for _, test := range []struct {
+		mode     string
+		building bool
+		want     []retrieval.Degradation
+	}{
+		{"hybrid", true, []retrieval.Degradation{retrieval.DegradationSemanticIndexBuilding}},
+		{"hybrid", false, []retrieval.Degradation{retrieval.DegradationSemanticUnavailable}},
+		{"auto", true, nil},
+	} {
+		service.SetBuilding(test.building)
+		report := search(test.mode)
+		require.Equal(t, retrieval.ModeLexical, report.ActualMode, "%s building=%t", test.mode, test.building)
+		require.Equal(t, test.want, report.Degradations, "%s building=%t", test.mode, test.building)
+	}
+}
+
+func TestSearchWithSimilarityFloorStillDegradesToKeywordResults(t *testing.T) {
+	t.Parallel()
+	_, setup := newLocalTextBackfillFixture(t, newWorkerProvider(t))
+	service := setup.Service
+	service.profiles[config.LocalTextProfile] = service.profiles["pdf"]
+	service.SetBuilding(true)
+	report, err := service.Search(t.Context(), SearchRequest{AllLive: &store.SearchOptions{}, Query: "telescope",
+		Mode: "hybrid", Profile: config.LocalTextProfile, MinSimilarity: new(0.4)})
+	require.NoError(t, err)
+	require.Equal(t, retrieval.ModeLexical, report.ActualMode)
+	require.Equal(t, []retrieval.Degradation{retrieval.DegradationSemanticIndexBuilding}, report.Degradations)
 }

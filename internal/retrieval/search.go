@@ -325,6 +325,10 @@ func mergeVariantReports(reports []Report, limit int) (Report, error) {
 				continue
 			}
 			current.Score += result.Score
+			current.LexicalScore = maxScore(current.LexicalScore, result.LexicalScore)
+			current.SemanticScore = maxScore(current.SemanticScore, result.SemanticScore)
+			current.LexicalRank = bestRank(current.LexicalRank, result.LexicalRank)
+			current.SemanticRank = bestRank(current.SemanticRank, result.SemanticRank)
 			current.Explanation = append(current.Explanation, result.Explanation...)
 			// ponytail: two lanes and eight variants bound this scan; use a set if those limits grow.
 			for _, reference := range result.Evidence {
@@ -349,6 +353,33 @@ func mergeVariantReports(reports []Report, limit int) (Report, error) {
 		merged.Results[index].Rank = index + 1
 	}
 	return merged, nil
+}
+
+// l2Relevance gives an L2 neighbor the higher-is-better score its lane reports:
+// the negated distance. The index leaves Score zero for L2.
+func l2Relevance(neighbors []vectorindex.Neighbor, metric string) {
+	if metric != document.VectorMetricL2 {
+		return
+	}
+	for i := range neighbors {
+		neighbors[i].Score = -neighbors[i].Distance
+	}
+}
+
+// bestRank keeps the better nonzero lane rank; zero means the lane did not return the document.
+func bestRank(a, b int) int {
+	if a == 0 || b != 0 && b < a {
+		return b
+	}
+	return a
+}
+
+// maxScore keeps the best raw lane score one document earned across query variants.
+func maxScore(a, b *float64) *float64 {
+	if a == nil || b != nil && *b > *a {
+		return b
+	}
+	return a
 }
 
 func compareResults(left, right Result) int {
@@ -437,6 +468,9 @@ func (searcher *Searcher) semantic(ctx context.Context, query Query) (_ []Candid
 	if len(query.Scope.SelectedBuilds) != 0 && !authority.WholeSpace && len(authority.ANNRows) == 0 {
 		return nil, coverage, false, ErrSelectedEmbeddingsUnavailable
 	}
+	if query.MinVectorScore != nil && authority.VectorSpace.Descriptor.Metric == document.VectorMetricL2 {
+		return nil, coverage, false, fmt.Errorf("%w: min_similarity requires a cosine or dot_product vector space", ErrInvalidSearchRequest)
+	}
 	provider, err := searcher.encoders.ResolveQueryEncoder(ctx, authority.VectorSpace.Descriptor)
 	if err != nil {
 		return nil, coverage, false, err
@@ -469,9 +503,6 @@ func (searcher *Searcher) semantic(ctx context.Context, query Query) (_ []Candid
 	if generation.VectorSpaceID() != authority.VectorSpace.ID || generation.GenerationID() != stored.ID ||
 		generation.Metric() != descriptor.Metric || generation.RowCount() != stored.RowCount {
 		return nil, coverage, false, errors.New("leased vector generation is incompatible with active query authority")
-	}
-	if query.MinVectorScore != nil && descriptor.Metric == document.VectorMetricL2 {
-		return nil, coverage, false, errors.New("minimum vector score requires cosine or dot_product metric")
 	}
 	queryVector := embedded.Vectors[0].Values
 	// aboveMinimum drops the tail below the minimum score. It reports whether
@@ -511,6 +542,7 @@ func (searcher *Searcher) semantic(ctx context.Context, query Query) (_ []Candid
 	if err != nil {
 		return nil, coverage, false, err
 	}
+	l2Relevance(neighbors, descriptor.Metric)
 	var trimmed bool
 	neighbors, trimmed = aboveMinimum(neighbors)
 	exhausted = exhausted || trimmed
@@ -573,7 +605,7 @@ func (searcher *Searcher) semantic(ctx context.Context, query Query) (_ []Candid
 				identity.BuildID = item.MediaEvidence.BuildID
 			}
 			candidates = append(candidates, Candidate{Document: identity, Lane: LaneSemantic,
-				Rank: len(candidates) + 1, Score: item.Score, Path: item.Path, VectorSpaceID: item.VectorSpaceID,
+				Rank: len(candidates) + 1, Score: item.Score, RawScore: new(item.Score), Path: item.Path, VectorSpaceID: item.VectorSpaceID,
 				Excerpt: item.Excerpt, Evidence: []EvidenceReference{reference}, photoBlobHash: photoFusionBlob(query.Scope, item.BlobHash)})
 		}
 		if len(candidates) == query.VectorLimit && (truncated || exhausted) {
@@ -612,6 +644,7 @@ func (searcher *Searcher) semantic(ctx context.Context, query Query) (_ []Candid
 		if err != nil {
 			return nil, coverage, false, err
 		}
+		l2Relevance(widened, descriptor.Metric)
 		if len(widened) < window {
 			exhausted = true
 		}
@@ -645,6 +678,9 @@ func normalizeQuery(query Query) (Query, error) {
 		query.Mode = ModeAuto
 	}
 	query.Limit = options.CandidateLimit
+	if err := ValidateMinSimilarity(query.Mode, query.MinVectorScore); err != nil {
+		return Query{}, err
+	}
 	if query.LexicalLimit == 0 {
 		query.LexicalLimit = query.Limit
 	}
@@ -683,7 +719,7 @@ func (searcher *Searcher) collectLexical(ctx context.Context, query Query) ([]Ca
 		reference.TimeSpan = span
 		candidates[index] = Candidate{Document: DocumentIdentity{VaultID: searcher.backend.VaultID(),
 			NodeID: hit.Node.ID, ContentVersionID: hit.Node.CurrentVersionID}, Lane: LaneLexical,
-			Rank: index + 1, Path: hit.Path, Excerpt: hit.Excerpt, photoBlobHash: photoFusionBlob(query.Scope, hit.Node.BlobHash),
+			Rank: index + 1, RawScore: hit.Score, Path: hit.Path, Excerpt: hit.Excerpt, photoBlobHash: photoFusionBlob(query.Scope, hit.Node.BlobHash),
 			Evidence: []EvidenceReference{reference}}
 		if len(query.Scope.SelectedBuilds) != 0 {
 			candidates[index].Document.BuildID = hit.BuildID
@@ -703,9 +739,9 @@ func laneReport(requested, actual Mode, coverage Coverage,
 			Explanation: []Contribution{{Lane: candidate.Lane, Rank: candidate.Rank,
 				Contribution: contribution}}}
 		if candidate.Lane == LaneLexical {
-			result.LexicalRank = candidate.Rank
+			result.LexicalRank, result.LexicalScore = candidate.Rank, candidate.RawScore
 		} else {
-			result.SemanticRank = candidate.Rank
+			result.SemanticRank, result.SemanticScore = candidate.Rank, candidate.RawScore
 		}
 		results[index] = result
 	}

@@ -4658,6 +4658,11 @@ components:
           maxItems: 4096
           minItems: 1
           type: array
+        min_similarity:
+          format: double
+          type:
+            - number
+            - "null"
         mode:
           enum:
             - auto
@@ -4725,6 +4730,11 @@ components:
         lexical_rank:
           format: int64
           type: integer
+        lexical_score:
+          format: double
+          type:
+            - number
+            - "null"
         node_id:
           format: int64
           minimum: 1
@@ -4749,6 +4759,11 @@ components:
         semantic_rank:
           format: int64
           type: integer
+        semantic_score:
+          format: double
+          type:
+            - number
+            - "null"
         validity:
           $ref: "#/components/schemas/DocumentResultValidity"
         vault_uid:
@@ -4841,6 +4856,11 @@ components:
           maximum: 100
           minimum: 1
           type: integer
+        min_similarity:
+          format: double
+          type:
+            - number
+            - "null"
         mode:
           enum:
             - auto
