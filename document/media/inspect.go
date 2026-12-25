@@ -450,7 +450,7 @@ func inspectText(data []byte, ext, mediaType string, policy InspectionPolicy) Ca
 		}
 	}
 	if mediaType == "application/xml" {
-		external, err := inspectXML(data, &record.Measurements, xmlMeasureNone, "", false)
+		external, err := inspectXML(data, &record.Measurements, xmlMeasureNone, "", officeReading{})
 		if err != nil {
 			record.Reason = CapabilityReasonMalformed
 			return record
@@ -813,7 +813,7 @@ func (container zipContainer) inspectEntry(
 	isWorksheet, isSlide := container.countsAs(file.Name)
 	if container.isMarkup(file.Name) {
 		external, err := inspectXML(body, measurements, container.measurement(file.Name, isWorksheet),
-			referenceOrigin(file.Name), container.nativeOffice)
+			referenceOrigin(file.Name), container.officeReading(file.Name))
 		if err != nil {
 			return CapabilityReasonMalformed
 		}
@@ -895,7 +895,7 @@ func (container zipContainer) measurement(name string, isWorksheet bool) xmlMeas
 }
 
 func inspectXML(
-	data []byte, measurements *CapabilityMeasurements, mode xmlMeasurement, home string, nativeOffice bool,
+	data []byte, measurements *CapabilityMeasurements, mode xmlMeasurement, home string, office officeReading,
 ) (bool, error) {
 	entryHome := home
 	home = documentBaseOrigin(data, home)
@@ -966,11 +966,12 @@ func inspectXML(
 				inherited.home = entryHome
 			}
 			attributes := value.Attr
-			if nativeOffice && isOfficeHyperlinkElement(value) {
-				// A tooltip is text the reader never emits, so a URL in it
-				// names nothing the document makes anyone fetch.
+			if depth == 0 && office.customXML && value.Name.Space == xsdNS && value.Name.Local == "schema" {
+				office.schema = true
+			}
+			if office.native {
 				attributes = slices.DeleteFunc(slices.Clone(attributes), func(attribute xml.Attr) bool {
-					return attribute.Name.Local == "tooltip"
+					return office.namesNoResource(value, attribute)
 				})
 			}
 			if mode == xmlMeasureOOXMLRelationships && isExternalHyperlinkRelationship(value) {
@@ -1100,6 +1101,70 @@ const (
 	officeWordNS    = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 	officeDrawingNS = "http://schemas.openxmlformats.org/drawingml/2006/main"
 )
+
+// officeReading says which attributes of a native Office package are read as
+// labels rather than locators.
+type officeReading struct {
+	native bool
+	// customXML is set for a part under customXml/, where a schema may sit.
+	customXML bool
+	// schema is set once such a part turns out to be an XSD schema document.
+	schema bool
+}
+
+// officeReading reports how the entry is read.
+func (container zipContainer) officeReading(name string) officeReading {
+	return officeReading{
+		native:    container.nativeOffice,
+		customXML: container.nativeOffice && strings.HasPrefix(strings.ToLower(name), "customxml/"),
+	}
+}
+
+const (
+	customXMLNS = "http://schemas.openxmlformats.org/officeDocument/2006/customXml"
+	xsdNS       = "http://www.w3.org/2001/XMLSchema"
+)
+
+// namesNoResource reports whether an attribute of an element in a native Office
+// package names something the reader never fetches: a tooltip, or a label that
+// identifies a vocabulary. Each case is matched on the element's namespace and
+// name as well as the attribute, so the same attribute elsewhere stays a locator.
+func (office officeReading) namesNoResource(element xml.StartElement, attribute xml.Attr) bool {
+	name, space := attribute.Name.Local, attribute.Name.Space
+	switch {
+	case isOfficeHyperlinkElement(element):
+		// A tooltip is text the reader never emits. An action that only moves
+		// within the show names a slide, not a resource.
+		return name == "tooltip" || space == "" && name == "action" && isInternalSlideAction(attribute.Value)
+	case element.Name.Space == officeDrawingNS && element.Name.Local == "graphicData":
+		// The label of the DrawingML vocabulary that fills the frame, such as chart.
+		return space == "" && name == "uri"
+	case element.Name.Space == customXMLNS && element.Name.Local == "schemaRef":
+		return space == customXMLNS && name == "uri"
+	case office.schema && element.Name.Space == xsdNS && element.Name.Local == "schema":
+		return space == "" && name == "targetNamespace"
+	case office.schema && element.Name.Space == xsdNS && element.Name.Local == "import":
+		return space == "" && (name == "namespace" || name == "schemaLocation")
+	}
+	return false
+}
+
+// isInternalSlideAction reports whether a DrawingML click action only moves to
+// another slide of the same show. Actions that open a file or run a program,
+// and anything with extra text, are not.
+func isInternalSlideAction(action string) bool {
+	verb, query, hasQuery := strings.Cut(strings.TrimPrefix(action, "ppaction://"), "?")
+	if verb == action {
+		return false
+	}
+	switch verb {
+	case "hlinksldjump":
+		return !hasQuery
+	case "hlinkshowjump":
+		return hasQuery && strings.HasPrefix(query, "jump=") && !strings.ContainsAny(query, "&;@/:")
+	}
+	return false
+}
 
 // isOfficeHyperlinkElement reports whether an element is a Word hyperlink or a
 // DrawingML hyperlink click or hover. Only those carry a text tooltip.
