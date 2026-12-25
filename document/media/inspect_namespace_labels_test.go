@@ -73,6 +73,23 @@ func TestNamespaceLabelsDoNotRefuseAnOfficeFile(t *testing.T) {
 	}
 }
 
+func TestStrictDrawingMLLabelsDoNotRefuseAnOfficeFile(t *testing.T) {
+	t.Parallel()
+	const strictDrawing = "http://purl.oclc.org/ooxml/drawingml/main"
+	frame := func(attributes string) string {
+		return `<p:sld xmlns:p="http://purl.oclc.org/ooxml/presentationml/main" xmlns:a="` + strictDrawing + `"><p:cSld><p:spTree><p:graphicFrame>` +
+			`<a:graphic><a:graphicData uri="http://purl.oclc.org/ooxml/drawingml/chart"` + attributes + `/></a:graphic></p:graphicFrame></p:spTree></p:cSld></p:sld>`
+	}
+	jump := `<p:sld xmlns:p="http://purl.oclc.org/ooxml/presentationml/main" xmlns:a="` + strictDrawing + `"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:rPr>` +
+		`<a:hlinkClick action="ppaction://hlinksldjump"/></a:rPr><a:t>jump</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`
+	slide := func(body string) media.CapabilityRecord {
+		return inspectPackage(t, "a.pptx", pptxMediaType, validPPTXEntries(zipEntry{name: "ppt/slides/slide1.xml", body: body}))
+	}
+	assert.True(t, slide(frame("")).Eligible)
+	assert.True(t, slide(jump).Eligible)
+	assert.Equal(t, media.CapabilityReasonExternalReference, slide(frame(` href="http://example.invalid/x"`)).Reason)
+}
+
 func TestNamespaceLabelAllowanceKeepsRealResourcesRefused(t *testing.T) {
 	t.Parallel()
 	const url = "http://example.invalid/x"

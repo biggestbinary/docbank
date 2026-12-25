@@ -1100,6 +1100,9 @@ func isExternalHyperlinkRelationship(element xml.StartElement) bool {
 const (
 	officeWordNS    = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 	officeDrawingNS = "http://schemas.openxmlformats.org/drawingml/2006/main"
+	// strictDrawingNS is the ISO Strict spelling of the same namespace, which
+	// the native reader also reads.
+	strictDrawingNS = "http://purl.oclc.org/ooxml/drawingml/main"
 )
 
 // officeReading says which attributes of a native Office package are read as
@@ -1136,7 +1139,7 @@ func (office officeReading) namesNoResource(element xml.StartElement, attribute 
 		// A tooltip is text the reader never emits. An action that only moves
 		// within the show names a slide, not a resource.
 		return name == "tooltip" || space == "" && name == "action" && isInternalSlideAction(attribute.Value)
-	case element.Name.Space == officeDrawingNS && element.Name.Local == "graphicData":
+	case drawingNamespace(element.Name.Space) && element.Name.Local == "graphicData":
 		// The label of the DrawingML vocabulary that fills the frame, such as chart.
 		return space == "" && name == "uri"
 	case element.Name.Space == customXMLNS && element.Name.Local == "schemaRef":
@@ -1147,6 +1150,10 @@ func (office officeReading) namesNoResource(element xml.StartElement, attribute 
 		return space == "" && (name == "namespace" || name == "schemaLocation")
 	}
 	return false
+}
+
+func drawingNamespace(space string) bool {
+	return space == officeDrawingNS || space == strictDrawingNS
 }
 
 // isInternalSlideAction reports whether a DrawingML click action only moves to
@@ -1172,7 +1179,7 @@ func isOfficeHyperlinkElement(element xml.StartElement) bool {
 	switch element.Name.Space {
 	case officeWordNS:
 		return element.Name.Local == "hyperlink"
-	case officeDrawingNS:
+	case officeDrawingNS, strictDrawingNS:
 		return element.Name.Local == "hlinkClick" || element.Name.Local == "hlinkHover" ||
 			element.Name.Local == "hlinkMouseOver"
 	}
