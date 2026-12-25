@@ -21,6 +21,7 @@ const (
 	schemaStateField          = "state"
 	destinationPathField      = "destination_path"
 	schemaSizeField           = "size"
+	schemaNextOffsetField     = "next_offset"
 	schemaSHA256Field         = "sha256"
 	schemaRoleField           = "role"
 	schemaVaultIDField        = "vault_id"

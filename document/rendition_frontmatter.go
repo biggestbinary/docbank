@@ -49,8 +49,11 @@ type RenditionNavigationEntryV1 struct {
 	Key   string              `yaml:"key"`
 	Kind  EvidenceLocatorKind `yaml:"kind"`
 	Title string              `yaml:"title,omitempty"`
-	Line  int                 `yaml:"line"`
-	Byte  int                 `yaml:"byte"`
+	// Page is the 1-based page number of a page unit; other units have none.
+	// Empty pages have no entry, so the position of an entry is not its page.
+	Page int `yaml:"page,omitempty"`
+	Line int `yaml:"line"`
+	Byte int `yaml:"byte"`
 }
 
 type RenditionMarkdownNavigationV1 struct {
@@ -114,7 +117,7 @@ func EnvelopeRenditionV1(rendition RenditionV1, envelope RenditionEnvelopeV1) (R
 			BodySHA256:                  rendition.MarkdownChecksum, Completeness: rendition.Completeness,
 			Truncated: slices.ContainsFunc(rendition.Warnings, func(w RenditionWarningV1) bool { return w.Code == "truncated" })},
 		Document: RenditionMarkdownDocumentV1{Title: envelope.Title, Language: envelope.Language,
-			UnitKind: envelope.UnitKind, UnitCount: len(rendition.Units)}, Navigation: navigation}
+			UnitKind: envelope.UnitKind, UnitCount: evidenceUnitCount(rendition.Units)}, Navigation: navigation}
 	header, err := marshalRenditionFrontMatterV1(frontmatter)
 	if err != nil {
 		return RenditionV1{}, RenditionFrontMatterV1{}, err
@@ -213,6 +216,7 @@ func validateRenditionFrontMatterV1(value RenditionFrontMatterV1, body []byte) e
 	priorByte := -1
 	for _, entry := range value.Navigation.Entries {
 		if entry.Key == "" || !renditionFrontMatterLocatorKind(entry.Kind) || entry.Byte < 0 ||
+			entry.Page < 0 || entry.Page != 0 && entry.Kind != EvidenceLocatorPage ||
 			entry.Byte >= len(body) || entry.Byte < priorByte || !utf8.RuneStart(body[entry.Byte]) ||
 			entry.Line != 1+bytes.Count(body[:entry.Byte], []byte{'\n'}) {
 			return errors.New("rendition frontmatter navigation is invalid")
@@ -237,15 +241,60 @@ func renditionFrontMatterLocatorKind(value EvidenceLocatorKind) bool {
 	}
 }
 
-func renditionNavigation(rendition RenditionV1) (RenditionMarkdownNavigationV1, error) {
-	navigation := RenditionMarkdownNavigationV1{OffsetBase: RenditionNavigationOffsetBody,
-		Complete: len(rendition.Units) <= maxRenditionNavigationEntries}
-	maximum := min(len(rendition.Units), maxRenditionNavigationEntries)
-	if maximum > 0 {
-		navigation.Entries = make([]RenditionNavigationEntryV1, 0, maximum)
+// PageAt returns the 1-based page number of the page unit holding the body
+// byte at offset, or 0 when the rendition is not paged, the envelope predates
+// page numbers, or the bounded navigation list ends before the offset's page is
+// known. The list names the pages that have text, in order.
+func (value RenditionFrontMatterV1) PageAt(offset int) int {
+	entries := value.Navigation.Entries
+	if value.Document.UnitKind != EvidenceUnitPage || offset < 0 {
+		return 0
 	}
-	cursor := 0
-	for _, unit := range rendition.Units[:maximum] {
+	found := -1
+	for position, entry := range entries {
+		if entry.Byte > offset {
+			break
+		}
+		found = position
+	}
+	if found < 0 || found == len(entries)-1 && !value.Navigation.Complete {
+		return 0
+	}
+	return entries[found].Page
+}
+
+// evidenceUnitCount counts source evidence units. A unit cut at its headings is
+// several rendition units that share one evidence unit ID.
+func evidenceUnitCount(units []NormalizedUnitV1) int {
+	count := 0
+	for index, unit := range units {
+		if index == 0 || units[index-1].EvidenceUnitID != unit.EvidenceUnitID {
+			count++
+		}
+	}
+	return count
+}
+
+func renditionNavigation(rendition RenditionV1) (RenditionMarkdownNavigationV1, error) {
+	return renditionNavigationLimit(rendition, maxRenditionNavigationEntries)
+}
+
+// renditionNavigationLimit lists one entry per evidence unit, up to limit. A
+// unit cut at its headings is several rendition units with one evidence unit
+// ID: only its first piece is an entry, and the limit counts evidence units,
+// never pieces.
+func renditionNavigationLimit(rendition RenditionV1, limit int) (RenditionMarkdownNavigationV1, error) {
+	navigation := RenditionMarkdownNavigationV1{OffsetBase: RenditionNavigationOffsetBody, Complete: true}
+	cursor, evidenceUnits := 0, 0
+	for index, unit := range rendition.Units {
+		continuation := index > 0 && rendition.Units[index-1].EvidenceUnitID == unit.EvidenceUnitID
+		if !continuation {
+			evidenceUnits++
+			if evidenceUnits > limit {
+				navigation.Complete = false
+				break
+			}
+		}
 		if unit.Text == "" {
 			continue
 		}
@@ -260,14 +309,27 @@ func renditionNavigation(rendition RenditionV1) (RenditionMarkdownNavigationV1, 
 			return RenditionMarkdownNavigationV1{}, errors.New("rendition unit is absent from its Markdown body")
 		}
 		offset := cursor + relative + opening
+		cursor += relative + len(needle)
+		if continuation {
+			continue
+		}
 		title := unit.Locator.Name
 		if len(unit.HeadingPath) != 0 {
 			title = unit.HeadingPath[len(unit.HeadingPath)-1]
 		}
+		page := 0
+		if unit.Locator.Kind == EvidenceLocatorPage {
+			switch unit.Locator.IndexOrigin {
+			case EvidenceIndexOriginOne:
+				page = int(unit.Locator.Start)
+			case EvidenceIndexOriginZero:
+				page = int(unit.Locator.Start) + 1
+			case EvidenceIndexOriginNone:
+			}
+		}
 		navigation.Entries = append(navigation.Entries, RenditionNavigationEntryV1{
-			Key: unit.EvidenceUnitID, Kind: unit.Locator.Kind, Title: title,
+			Key: unit.EvidenceUnitID, Kind: unit.Locator.Kind, Title: title, Page: page,
 			Line: 1 + bytes.Count(rendition.Markdown[:offset], []byte{'\n'}), Byte: offset})
-		cursor += relative + len(needle)
 	}
 	return navigation, nil
 }
@@ -316,6 +378,9 @@ func marshalRenditionFrontMatterV1(value RenditionFrontMatterV1) ([]byte, error)
 		writeYAMLString(&builder, 8, "kind", string(entry.Kind))
 		if entry.Title != "" {
 			writeYAMLString(&builder, 8, "title", entry.Title)
+		}
+		if entry.Page != 0 {
+			writeYAMLInt(&builder, 8, "page", entry.Page)
 		}
 		writeYAMLInt(&builder, 8, "line", entry.Line)
 		writeYAMLInt(&builder, 8, "byte", entry.Byte)

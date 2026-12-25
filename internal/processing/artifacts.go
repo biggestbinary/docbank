@@ -292,9 +292,16 @@ func validateStagedRendition(staged StagedRendition) error {
 			staged.RenditionPolicy.Limits(), expectedRenditionPolicy.Limits(),
 		)
 	}
-	if len(staged.Rendition.Units) > profile.Rendition.MaxUnits {
+	// A unit cut at its headings is still one provider unit.
+	providerUnits := 0
+	for index, unit := range staged.Rendition.Units {
+		if index == 0 || staged.Rendition.Units[index-1].EvidenceUnitID != unit.EvidenceUnitID {
+			providerUnits++
+		}
+	}
+	if providerUnits > profile.Rendition.MaxUnits {
 		return fmt.Errorf("staged rendition has %d units, exceeding canonical profile max units %d",
-			len(staged.Rendition.Units), profile.Rendition.MaxUnits)
+			providerUnits, profile.Rendition.MaxUnits)
 	}
 	var declaredResponseBytes int64
 	for _, artifact := range staged.Build.Artifacts {

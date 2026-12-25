@@ -953,7 +953,9 @@ profile.
    enclosing section contains the entire anchor, including an anchor crossing
    smaller sections. To browse more entries, use the optional `next_offset`.
 3. Send `read_text_section` `{citation, section: {start,end}, offset: 0,
-   max_chars: 16000}`. The section includes its subsections.
+   max_chars: 16000}`, or `anchor_id` in place of `section` (see
+   [section anchors](../architecture/section-anchors.md)). The section includes
+   its subsections.
 4. Append `text`, replace the relative offset with `next_offset`, and continue
    until `complete` is true, keeping the citation and section unchanged. A page
    is not a complete section until then, and a later failure leaves a partial
@@ -978,7 +980,10 @@ cannot be interrupted mid-call. Results use private cache scope and zero TTL.
 Malformed arguments, including negative offsets and reversed bounds, return
 MCP's generic invalid-arguments error before contacting the daemon. Once the
 daemon reads the rendition, `invalid_text_navigation` means you need to correct
-whole-section bounds or offsets using that rendition's outline, and
+whole-section bounds or offsets using that rendition's outline,
+`section_missing` and `section_stale` mean a saved anchor names no single
+section or its text changed (see
+[section citations](../architecture/section-citations.md)), and
 `text_navigation_limit` means the artifact exceeds a navigation cap. Short
 citations still support artifacts up to 64 MiB. `rendition get` can download an
 attachment still active for its version; a superseded attachment has no general

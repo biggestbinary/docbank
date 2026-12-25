@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -19,6 +20,17 @@ func sectionIndex(t *testing.T, source string) textSectionIndex {
 	return index
 }
 
+// bounds drops the anchor and verification fields so a test can compare the
+// literal boundaries on their own; the identity fields have their own tests.
+func bounds(sections []document.TextOutlineEntry) []document.TextOutlineEntry {
+	result := make([]document.TextOutlineEntry, len(sections))
+	for i, section := range sections {
+		result[i] = document.TextOutlineEntry{Start: section.Start, End: section.End, Level: section.Level,
+			TitleMarkdown: section.TitleMarkdown, TitleTruncated: section.TitleTruncated}
+	}
+	return result
+}
+
 func TestTextSectionsLiteralBoundaries(t *testing.T) {
 	t.Parallel()
 	source := "intro\n\n# Parent\nbody\n\n## Child\nmore\n\n# Next\nend"
@@ -28,7 +40,7 @@ func TestTextSectionsLiteralBoundaries(t *testing.T) {
 		{Start: 0, End: 47}, {Start: 7, End: 37, Level: 1, TitleMarkdown: "Parent"},
 		{Start: 22, End: 37, Level: 2, TitleMarkdown: "Child"},
 		{Start: 37, End: 47, Level: 1, TitleMarkdown: "Next"},
-	}, index.sections)
+	}, bounds(index.sections))
 	for _, tc := range []struct{ start, end, wantStart, wantEnd int }{
 		{18, 26, 7, 37}, {30, 34, 22, 37}, {34, 40, 0, 47},
 	} {
@@ -67,7 +79,7 @@ func TestTextSectionsMarkdown(t *testing.T) {
 				{Start: 23, End: 30, Level: 1, TitleMarkdown: "End"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, sectionIndex(t, tc.source).sections)
+			require.Equal(t, tc.want, bounds(sectionIndex(t, tc.source).sections))
 		})
 	}
 }
@@ -110,13 +122,13 @@ func TestTextSectionsOutline(t *testing.T) {
 	require.Len(t, page.Sections, 50)
 	require.Equal(t, 50, *page.NextOffset)
 	require.Equal(t, document.TextSectionRange{Start: 400, End: 408}, page.EnclosingSection)
-	require.Equal(t, document.TextOutlineEntry{Start: 0, End: 408}, page.Sections[0])
+	require.Equal(t, document.TextOutlineEntry{Start: 0, End: 408}, bounds(page.Sections[:1])[0])
 	request.Offset = 50
 	page, err = index.outline(request)
 	require.NoError(t, err)
 	require.Equal(t, []document.TextOutlineEntry{
 		{Start: 392, End: 400, Level: 1, TitleMarkdown: "H49"},
-		{Start: 400, End: 408, Level: 1, TitleMarkdown: "H50"}}, page.Sections)
+		{Start: 400, End: 408, Level: 1, TitleMarkdown: "H50"}}, bounds(page.Sections))
 	require.Nil(t, page.NextOffset)
 	request.Offset = 52
 	page, err = index.outline(request)
@@ -203,12 +215,13 @@ func TestTextSectionsLimits(t *testing.T) {
 
 func TestTextSectionsInlineMarkers(t *testing.T) {
 	t.Parallel()
-	source := []byte("# Title\n" + strings.Repeat("[a](", 4096))
+	// Inline syntax is never parsed; BenchmarkTextSectionsInlineMarkers covers the cost at scale.
+	source := []byte("# Title\n" + strings.Repeat("[a](", 8))
 	index, err := buildTextSectionIndex(t.Context(), source, newTextSectionParser())
 	require.NoError(t, err)
 	require.Equal(t, []document.TextOutlineEntry{
-		{Start: 0, End: 16392}, {Start: 0, End: 16392, Level: 1, TitleMarkdown: "Title"},
-	}, index.sections)
+		{Start: 0, End: 40}, {Start: 0, End: 40, Level: 1, TitleMarkdown: "Title"},
+	}, bounds(index.sections))
 }
 
 func BenchmarkTextSectionsInlineMarkers(b *testing.B) {
@@ -230,4 +243,178 @@ func BenchmarkTextSectionsInlineMarkers(b *testing.B) {
 			})
 		}
 	}
+}
+
+func anchorsByID(index textSectionIndex) map[string]document.TextOutlineEntry {
+	result := make(map[string]document.TextOutlineEntry)
+	for _, section := range index.sections {
+		result[section.AnchorID] = section
+	}
+	return result
+}
+
+func TestTextSectionsIdentity(t *testing.T) {
+	t.Parallel()
+	source := "intro\n\n# Parent\nbody\n\n## Child\nmore\n\n# Next\nend\n"
+	index := sectionIndex(t, source)
+	child := index.sections[2]
+	require.Equal(t, "parent/child", child.AnchorID)
+	require.Equal(t, "child", child.HeadingSlug)
+	require.Equal(t, []string{"Parent", "Child"}, child.HeadingPath)
+	require.Equal(t, 6, child.LineStart)
+	require.Equal(t, 7, child.LineEnd, "the line span stops at the section's last text line")
+	require.Equal(t, document.SectionContentSHA256([]byte("## Child\nmore\n\n")), child.ContentSHA256)
+	root := index.sections[0]
+	require.Empty(t, root.AnchorID)
+	require.Equal(t, []string{}, root.HeadingPath)
+	require.Equal(t, 1, root.LineStart)
+	require.Equal(t, 10, root.LineEnd)
+}
+
+func TestTextSectionsIdentityStaysStable(t *testing.T) {
+	t.Parallel()
+	base := "# Guide\n\n## A\nalpha\n\n## B\nbravo\n\n## C\ncharlie\n"
+	before := anchorsByID(sectionIndex(t, base))
+	// An edit to one sibling changes only that sibling's content hash.
+	edited := anchorsByID(sectionIndex(t, strings.Replace(base, "bravo", "bravo edited", 1)))
+	for id, section := range before {
+		require.Contains(t, edited, id)
+		if id == "guide/b" || id == "guide" || id == "" {
+			require.NotEqual(t, section.ContentSHA256, edited[id].ContentSHA256, id)
+			continue
+		}
+		require.Equal(t, section.ContentSHA256, edited[id].ContentSHA256, id)
+	}
+	// The same Markdown behind a different layout (another engine's envelope,
+	// CRLF line ends, a trailing unit separator) keeps every anchor and hash.
+	envelope, err := os.ReadFile("../../document/testdata/anchors/golden-v1/frontmatter-separators.md")
+	require.NoError(t, err)
+	front := envelope[:document.RenditionFrontMatterLength(envelope)]
+	other := anchorsByID(sectionIndex(t, string(front)+strings.ReplaceAll(base, "\n", "\r\n")+"\n---\n"))
+	for id, section := range before {
+		if id == "" {
+			continue
+		}
+		require.Equal(t, section.ContentSHA256, other[id].ContentSHA256, id)
+		require.Equal(t, section.HeadingPath, other[id].HeadingPath, id)
+	}
+}
+
+func TestTextSectionsSkipEnvelope(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile("../../document/testdata/anchors/golden-v1/frontmatter-separators.md")
+	require.NoError(t, err)
+	index := sectionIndex(t, string(data))
+	// Without the fix the envelope's closing "---" underlines a Setext heading
+	// and each "---" unit separator would be another heading boundary.
+	require.Len(t, index.sections, 3)
+	require.Equal(t, "page-one", index.sections[1].AnchorID)
+	require.Equal(t, "page-two", index.sections[2].AnchorID)
+	require.Equal(t, 1, index.sections[1].LineStart)
+	require.Equal(t, 3, index.sections[1].LineEnd)
+	require.Equal(t, utf8.RuneCount(data), index.chars)
+	require.Zero(t, index.sections[0].Start)
+}
+
+func TestTextSectionsPageByAnchor(t *testing.T) {
+	t.Parallel()
+	source := "# Guide\n\n## Setup\none\n\n## Usage\ntwo\n\n### Setup\nthree\n"
+	index := sectionIndex(t, source)
+	read := func(anchor string) (document.TextSectionPage, error) {
+		return index.page(t.Context(), []byte(source), document.TextSectionRequest{
+			Citation: document.TextCitation{Start: 0, End: 1}, AnchorID: anchor, MaxChars: 16000})
+	}
+	page, err := read("guide/usage/setup")
+	require.NoError(t, err)
+	require.Equal(t, "### Setup\nthree\n", page.Text)
+	require.Equal(t, "guide/usage/setup", page.AnchorID)
+	require.Equal(t, []string{"Guide", "Usage", "Setup"}, page.HeadingPath)
+	require.Equal(t, 9, page.LineStart)
+	require.Equal(t, 10, page.LineEnd)
+	require.Equal(t, document.SectionContentSHA256([]byte(page.Text)), page.ContentSHA256)
+	// An unambiguous leaf alias selects the same section; "setup" ends two
+	// sections and so is no alias, and neither anchor nor alias guesses.
+	byAlias, err := read("usage")
+	require.NoError(t, err)
+	require.Equal(t, "guide/usage", byAlias.AnchorID)
+	_, err = read("setup")
+	require.ErrorIs(t, err, document.ErrTextSectionMissing)
+	_, err = read("guide/missing")
+	require.ErrorIs(t, err, document.ErrTextSectionMissing)
+	byRange, err := index.page(t.Context(), []byte(source), document.TextSectionRequest{
+		Citation: document.TextCitation{Start: 0, End: 1}, Section: document.TextSectionRange{
+			Start: byAlias.Section.Start, End: byAlias.Section.End}, MaxChars: 16000})
+	require.NoError(t, err)
+	require.Equal(t, document.SectionResolvedByRange, byRange.ResolvedBy)
+	byRange.ResolvedBy = byAlias.ResolvedBy
+	require.Equal(t, byAlias, byRange)
+}
+
+func TestTextSectionsFailClosedOnAnchorAndHash(t *testing.T) {
+	t.Parallel()
+	source := "# Guide\n\n## Setup\none\n\n## Usage\ntwo\n\n### Setup\nthree\n"
+	index := sectionIndex(t, source)
+	read := func(request document.TextSectionRequest) (document.TextSectionPage, error) {
+		request.Citation = document.TextCitation{Start: 0, End: 1}
+		request.MaxChars = 16000
+		return index.page(t.Context(), []byte(source), request)
+	}
+	usage, err := read(document.TextSectionRequest{AnchorID: "guide/usage"})
+	require.NoError(t, err)
+	require.Equal(t, document.SectionResolvedByAnchor, usage.ResolvedBy)
+
+	// The saved hash still matches: the section resolves, by anchor or by alias.
+	page, err := read(document.TextSectionRequest{AnchorID: "guide/usage", ExpectedContentSHA256: usage.ContentSHA256})
+	require.NoError(t, err)
+	require.Equal(t, usage.Text, page.Text)
+	page, err = read(document.TextSectionRequest{AnchorID: "usage", ExpectedContentSHA256: usage.ContentSHA256})
+	require.NoError(t, err)
+	require.Equal(t, "guide/usage", page.AnchorID)
+	require.Equal(t, document.SectionResolvedByAlias, page.ResolvedBy)
+
+	// A different hash is stale, and no text comes back for it.
+	page, err = read(document.TextSectionRequest{AnchorID: "guide/usage", ExpectedContentSHA256: strings.Repeat("0", 64)})
+	require.ErrorIs(t, err, document.ErrTextSectionStale)
+	require.Empty(t, page.Text)
+
+	// An absent or ambiguous anchor is missing; the whole document is never returned.
+	for _, anchor := range []string{"guide/removed", "setup", "guide/usage/"} {
+		page, err = read(document.TextSectionRequest{AnchorID: anchor, ExpectedContentSHA256: usage.ContentSHA256})
+		require.ErrorIs(t, err, document.ErrTextSectionMissing, anchor)
+		require.Empty(t, page.Text, anchor)
+	}
+
+	// The hash also guards a read by range, which carries no anchor to check.
+	byRange := document.TextSectionRequest{Section: document.TextSectionRange{Start: usage.Section.Start, End: usage.Section.End}}
+	byRange.ExpectedContentSHA256 = strings.Repeat("0", 64)
+	_, err = read(byRange)
+	require.ErrorIs(t, err, document.ErrTextSectionStale)
+	byRange.ExpectedContentSHA256 = usage.ContentSHA256
+	page, err = read(byRange)
+	require.NoError(t, err)
+	require.Equal(t, document.SectionResolvedByRange, page.ResolvedBy)
+}
+
+// A re-render that shifts lines and edits another section keeps an unchanged
+// section resolvable by its saved anchor and hash; the edited one goes stale
+// and a removed one goes missing.
+func TestTextSectionsAcrossReRender(t *testing.T) {
+	t.Parallel()
+	old := "# Guide\n\n## A\nalpha\n\n## B\nbravo\n\n## C\ncharlie\n"
+	saved := map[string]string{}
+	for _, entry := range sectionIndex(t, old).sections[1:] {
+		saved[entry.AnchorID] = entry.ContentSHA256
+	}
+	next := "preface line\n\n# Guide\n\n## A\nalpha\n\n## B\nbravo edited\n"
+	index := sectionIndex(t, next)
+	resolve := func(anchor string) error {
+		_, err := index.page(t.Context(), []byte(next), document.TextSectionRequest{
+			Citation: document.TextCitation{Start: 0, End: 1}, AnchorID: anchor,
+			ExpectedContentSHA256: saved[anchor], MaxChars: 16000})
+		return err
+	}
+	require.NoError(t, resolve("guide/a"))
+	require.ErrorIs(t, resolve("guide/b"), document.ErrTextSectionStale)
+	require.ErrorIs(t, resolve("guide/c"), document.ErrTextSectionMissing)
+	require.ErrorIs(t, resolve("guide"), document.ErrTextSectionStale, "a parent holds its edited child")
 }

@@ -86,8 +86,8 @@ docbank:
 ```
 
 The contract string is exactly `docbank-sanitized-markdown/v1`. Each navigation
-entry carries a source-evidence key, a locator kind, an optional title, and
-line and byte positions. Both positions are relative to the Markdown **body**,
+entry carries a source-evidence key, a locator kind, an optional title, a page
+number for page units, and line and byte positions. Both positions are relative to the Markdown **body**,
 after the closing frontmatter delimiter; consumers must not count envelope
 bytes. When `complete: false` appears, the bounded navigation list does not
 cover every unit. The body digest covers the body alone, and transport metadata

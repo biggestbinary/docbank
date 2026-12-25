@@ -12,6 +12,12 @@ import (
 // BuildRenditionV1 derives sanitized Markdown, normalized units, and lexical
 // spans from exactly one validated normalized-evidence/v1 authority.
 func BuildRenditionV1(evidence NormalizedEvidenceV1, policy RenditionPolicy) (RenditionV1, error) {
+	return buildRenditionV1(evidence, policy, maxEvidenceUnits)
+}
+
+// buildRenditionV1 builds a rendition of at most unitCap units. Cutting a unit
+// at its headings never takes the room the units after it need.
+func buildRenditionV1(evidence NormalizedEvidenceV1, policy RenditionPolicy, unitCap int) (RenditionV1, error) {
 	if err := policy.validate(); err != nil {
 		return RenditionV1{}, err
 	}
@@ -32,10 +38,11 @@ func BuildRenditionV1(evidence NormalizedEvidenceV1, policy RenditionPolicy) (Re
 		result.Warnings = []RenditionWarningV1{{Code: "degraded_provenance"}}
 	}
 
+	var context headingContext
 	markdownUnits := make([]string, 0, len(evidence.Units))
 	remaining := policy.maxDocumentChars
 	truncated := false
-	for _, evidenceUnit := range evidence.Units {
+	for position, evidenceUnit := range evidence.Units {
 		presentation := renditionPresentation(evidenceUnit, policy.imageUnderstanding, len(markdownUnits) == 0)
 		overhead := utf8.RuneCountInString(presentation + strings.Repeat("\n\n---\n\n", min(len(markdownUnits), 1)))
 		unitBudget := min(policy.maxUnitRunes, max(remaining-overhead, 0))
@@ -51,8 +58,30 @@ func BuildRenditionV1(evidence NormalizedEvidenceV1, policy RenditionPolicy) (Re
 			text = prefix
 		}
 		truncated = truncated || sourceTruncated || renditionTruncated
-		unit := normalizedRenditionUnit(evidenceUnit, text)
-		result.Units = append(result.Units, unit)
+		pieces := []renditionSection{{text: text, headingPath: evidenceUnit.HeadingPath}}
+		// Text without a provider heading path takes the heading path of the
+		// Markdown it sits in: it is cut at its own headings, and a unit with
+		// none continues the heading still open from the units before it.
+		if !policy.imageUnderstanding && len(evidenceUnit.HeadingPath) == 0 && text != "" {
+			// Every unit after this one keeps one slot of its own.
+			room := unitCap - len(result.Units) - (len(evidence.Units) - position - 1)
+			if sections := context.split(text, room); sections != nil {
+				pieces = sections
+			} else {
+				pieces[0].headingPath = context.continues()
+			}
+		}
+		for _, piece := range pieces {
+			unit := normalizedRenditionUnit(evidenceUnit, piece.text)
+			unit.HeadingPath = append([]string(nil), piece.headingPath...)
+			unit.Order = len(result.Units)
+			unit.refreshIdentity()
+			result.Units = append(result.Units, unit)
+			if piece.text != "" {
+				result.LexicalSegments = append(result.LexicalSegments,
+					lexicalSegments(unit, len(result.LexicalSegments), policy.maxSegmentRunes)...)
+			}
+		}
 		if text != "" {
 			projected := text
 			if policy.imageUnderstanding && isImageUnderstandingUnit(evidenceUnit.HeadingPath) {
@@ -60,8 +89,6 @@ func BuildRenditionV1(evidence NormalizedEvidenceV1, policy RenditionPolicy) (Re
 			}
 			remaining = max(0, remaining-overhead-utf8.RuneCountInString(projected))
 			markdownUnits = append(markdownUnits, presentation+projected)
-			result.LexicalSegments = append(result.LexicalSegments,
-				lexicalSegments(unit, len(result.LexicalSegments), policy.maxSegmentRunes)...)
 		}
 	}
 	if truncated {
@@ -87,6 +114,12 @@ func normalizedRenditionUnit(evidenceUnit NormalizedEvidenceUnitV1, text string)
 		Order:          evidenceUnit.Order,
 		Text:           text,
 	}
+	unit.refreshIdentity()
+	return unit
+}
+
+// refreshIdentity derives the checksum and ID from the unit's other fields.
+func (unit *NormalizedUnitV1) refreshIdentity() {
 	unit.Checksum = checksumStrings(
 		RenditionContractV1, unit.EvidenceUnitID, strconv.Itoa(unit.Order), unit.Text,
 		strings.Join(unit.HeadingPath, "\x00"),
@@ -94,7 +127,6 @@ func normalizedRenditionUnit(evidenceUnit NormalizedEvidenceUnitV1, text string)
 		strconv.FormatInt(unit.Locator.Start, 10), strconv.FormatInt(unit.Locator.End, 10), unit.Locator.Name,
 	)
 	unit.ID = "rendition_unit_" + unit.Checksum
-	return unit
 }
 
 func lexicalSegments(unit NormalizedUnitV1, firstOrder, maxRunes int) []LexicalSegmentV1 {

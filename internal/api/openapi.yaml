@@ -20274,8 +20274,32 @@ components:
           format: uri
           readOnly: true
           type: string
+        anchor_id:
+          maxLength: 1100
+          type: string
         citation:
           $ref: "#/components/schemas/TextCitation"
+        content_sha256:
+          pattern: ^[0-9a-f]{64}$
+          type: string
+        heading_path:
+          items:
+            type: string
+          maxItems: 6
+          type: array
+        heading_slug:
+          maxLength: 1100
+          type: string
+        line_end:
+          format: int64
+          maximum: 2147483647
+          minimum: 1
+          type: integer
+        line_start:
+          format: int64
+          maximum: 2147483647
+          minimum: 1
+          type: integer
         text:
           maxLength: 16000
           minLength: 1
@@ -22987,15 +23011,39 @@ components:
     TextOutlineEntry:
       additionalProperties: false
       properties:
+        anchor_id:
+          maxLength: 1100
+          type: string
+        content_sha256:
+          pattern: ^[0-9a-f]{64}$
+          type: string
         end:
           format: int64
           maximum: 2147483647
           minimum: 1
           type: integer
+        heading_path:
+          items:
+            type: string
+          maxItems: 6
+          type: array
+        heading_slug:
+          maxLength: 1100
+          type: string
         level:
           format: int64
           maximum: 6
           minimum: 0
+          type: integer
+        line_end:
+          format: int64
+          maximum: 2147483647
+          minimum: 1
+          type: integer
+        line_start:
+          format: int64
+          maximum: 2147483647
+          minimum: 1
           type: integer
         start:
           format: int64
@@ -23013,6 +23061,11 @@ components:
         - level
         - title_markdown
         - title_truncated
+        - anchor_id
+        - heading_path
+        - content_sha256
+        - line_start
+        - line_end
       type: object
       x-go-type: document.TextOutlineEntry
       x-go-type-import:
@@ -23114,10 +23167,34 @@ components:
           maximum: 2147483647
           minimum: 0
           type: integer
+        anchor_id:
+          maxLength: 1100
+          type: string
         citation:
           $ref: "#/components/schemas/TextCitation"
         complete:
           type: boolean
+        content_sha256:
+          pattern: ^[0-9a-f]{64}$
+          type: string
+        heading_path:
+          items:
+            type: string
+          maxItems: 6
+          type: array
+        heading_slug:
+          maxLength: 1100
+          type: string
+        line_end:
+          format: int64
+          maximum: 2147483647
+          minimum: 1
+          type: integer
+        line_start:
+          format: int64
+          maximum: 2147483647
+          minimum: 1
+          type: integer
         next_offset:
           format: int64
           maximum: 2147483647
@@ -23128,6 +23205,12 @@ components:
           maximum: 2147483647
           minimum: 0
           type: integer
+        resolved_by:
+          enum:
+            - range
+            - anchor
+            - alias
+          type: string
         section:
           $ref: "#/components/schemas/TextSectionRange"
         text:
@@ -23149,6 +23232,12 @@ components:
         - actual_end
         - next_offset
         - complete
+        - anchor_id
+        - heading_path
+        - content_sha256
+        - line_start
+        - line_end
+        - resolved_by
         - text
         - text_sha256
         - text_bytes
@@ -23188,8 +23277,14 @@ components:
           format: uri
           readOnly: true
           type: string
+        anchor_id:
+          maxLength: 1100
+          type: string
         citation:
           $ref: "#/components/schemas/TextCitation"
+        expected_content_sha256:
+          pattern: ^[0-9a-f]{64}$
+          type: string
         max_chars:
           format: int64
           maximum: 16000
@@ -23204,7 +23299,6 @@ components:
           $ref: "#/components/schemas/TextSectionRange"
       required:
         - citation
-        - section
         - offset
         - max_chars
       type: object
@@ -36422,6 +36516,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
           description: Request Timeout
+        "409":
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Conflict
         "413":
           content:
             application/problem+json:
