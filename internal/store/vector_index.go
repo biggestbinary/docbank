@@ -42,6 +42,11 @@ type VectorIndexSource struct {
 	VectorSpaceID    string
 	ManifestChecksum string
 	Members          []VectorIndexMember
+
+	// hasFaces marks a listing that read face vector sets. Face eligibility
+	// depends on photo_faces, which no membership revision tracks, so such a
+	// listing is never reused.
+	hasFaces bool
 }
 
 type VectorIndexBuildClaim struct {
@@ -127,6 +132,9 @@ func (s *Store) captureVectorIndexSourceRevisionTx(ctx context.Context, tx *sql.
 	source, err := s.listVectorIndexSourceTx(ctx, tx, space)
 	if err != nil {
 		return VectorIndexSource{}, 0, err
+	}
+	if source.hasFaces {
+		return source, revision, nil
 	}
 	s.vectorSourceMu.Lock()
 	defer s.vectorSourceMu.Unlock()
@@ -217,6 +225,7 @@ func (s *Store) listVectorIndexSourceTx(ctx context.Context, tx *sql.Tx, vectorS
 			source.Members = append(source.Members, member)
 		}
 	}
+	source.hasFaces = len(faceMembers) != 0
 	if len(source.Members) == 0 {
 		return VectorIndexSource{}, ErrNotFound
 	}

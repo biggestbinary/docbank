@@ -957,3 +957,36 @@ func checkDecidePersonCandidatePublishedFaceIndexPostgres(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "rejected", decided.State)
 }
+
+// A new face on an embedded photo makes its face vector set obsolete without
+// advancing the space's membership revision, so a reused listing would keep it.
+func TestCaptureVectorIndexSourceDropsFaceSetAfterNewFace(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := newTestStore(t)
+	seedDecidePersonCandidateWithPublishedFaceIndex(t, s, nil)
+	spaces, err := s.ListVectorIndexSpaces(ctx)
+	require.NoError(t, err)
+	var faceSpace string
+	var before VectorIndexSource
+	for _, space := range spaces {
+		source, err := s.CaptureVectorIndexSource(ctx, space)
+		if err == nil && source.hasFaces {
+			faceSpace, before = space, source
+		}
+	}
+	require.NotEmpty(t, faceSpace)
+	// Capture again so a reused listing would be served if faces were cached.
+	_, err = s.CaptureVectorIndexSource(ctx, faceSpace)
+	require.NoError(t, err)
+	var version string
+	require.NoError(t, s.db.QueryRowContext(ctx, `SELECT content_version_id FROM embedding_sets WHERE embedding_set_id=?`, before.Members[0].EmbeddingSetID).Scan(&version))
+	_, _, err = s.CreatePhotoFace(ctx, version, uuid.New().String(), document.FaceBox{X: .5, Y: .5, Width: .2, Height: .2}, "")
+	require.NoError(t, err)
+	after, err := s.CaptureVectorIndexSource(ctx, faceSpace)
+	if err == nil {
+		require.Less(t, len(after.Members), len(before.Members), "the obsolete face set must leave the membership")
+	} else {
+		require.ErrorIs(t, err, ErrNotFound)
+	}
+}
