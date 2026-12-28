@@ -100,10 +100,11 @@ identities: `docbank-local-text-rendition/v1`, `docbank-mhtml-rendition/v1`,
 
 ## CI on fork PRs
 
-Fork PR checks run `kenn-io/docbank/.github/workflows/ci.yml@main`
-(`.github/workflows/ci-pr.yml`), that is upstream's current workflow, against
-the fork's tree. A fork PR can therefore fail for reasons its diff did not
-cause. Triage a red PR against fork `main` before changing code: check out
+Fork PR checks run the fork's own `.github/workflows/ci.yml`, called from
+`.github/workflows/ci-pr.yml`. Until #65 they called upstream's
+`ci.yml@main`, so a PR could fail when upstream's workflow moved ahead of the
+fork's tree. Keep the local path when an upstream sync touches `ci-pr.yml`.
+Triage a red PR against fork `main` before changing code: check out
 `origin/main` in a scratch worktree and reproduce the failure there. Known
 baseline failures as of PR #29 (all reproduce on `origin/main` `827cb938`, none
 touch files in that PR):
@@ -186,8 +187,9 @@ Authoritative chronological ledger of every change on `biggestbinary/docbank` re
 | #59 (`88e8ded5`) | feature | `document/media` (`inspect.go`): with `InspectionPolicy.NativeOffice`, a DOCX, XLSX or PPTX is no longer refused as `external_reference` for attributes that only name a vocabulary: `a:graphicData@uri`, `ds:schemaRef@uri`, the namespace and schema-location attributes of an XSD `schema`/`import` in a `customXml/` part, and an internal `ppaction://hlinksldjump` or `hlinkshowjump?jump=` click action. Each is matched on element namespace and name. Real resources stay refused. No reader, policy version or fingerprint change, so no consent carry-forward. | A live-vault sample refused 8/40 DOCX, 10/40 XLSX and 26/40 PPTX as `external_reference`, mostly for chart and picture frames (kata `grer`, `xvg3`). Hyperlinks stay with upstream #2341 and fork #52. | upstream candidate (2b); not submitted |
 | #60 (`07ae4f1c`) | perf | `internal/store` (`search.go`, `search_validity.go`, `store.go`): a search with a large explicit fence no longer pays for it on every request. The check that a fence names each file once is remembered per store (keyed by a digest of the sorted IDs; at most 8 fences), and `SearchResultValidity` stops indexing the whole fence before it looks at the handful of result nodes (`+cv.version_id`, SQLite only). `internal/processing/search_fence_benchmark_test.go`: synthetic 27,466-version fenced search and coverage benchmark (`go test -tags fts5 ./internal/processing -run '^$' -bench FencedLexicalSearch`); `internal/store/search_fence_check_test.go`: a fence naming two versions of one file stays refused. No schema, protocol or result change. | A fenced keyword search took about 200 ms p50 / 330 ms p95 on a 27k fence in the benchmark; about 130 ms of that was the fence being re-checked and re-indexed (kata `810n`, `xvg3`). It now takes about 32 ms / 43 ms. | upstream (3c), only together with #17; not a standalone candidate |
 | #62 (`6a618dfb`) | docs | `FORK.md`: #60 goes upstream only with the retained-version fences of #17 (series 3c), not on its own; the measurements are in the series 3 notes. | Upstream does not have the slowdown that #60 fixes; #17 introduces it (kata `810n`, `tk8k`). | fork-only |
-| #63 | docs | `FORK.md`: `feat/3c-retained-version-fences` is now `79f6123e` and contains both halves of #60; 3c is ready again. Rows and notes that said "this PR" now name the commit or PR. | Keep the ledger true about what each branch holds (kata `tk8k`). | fork-only |
+| #63 (`550e164e`) | docs | `FORK.md`: `feat/3c-retained-version-fences` is now `79f6123e` and contains both halves of #60; 3c is ready again. Rows and notes that said "this PR" now name the commit or PR. | Keep the ledger true about what each branch holds (kata `tk8k`). | fork-only |
 | #64 (`75800d87`) | perf | `internal/store` (`vector_index.go`): the vector index coverage check and expected row counts look up each stamp by its full key (`+d.set_key`). Kit declares `doc_key` without a type, so SQLite could not use that part of the index and read every stamp for every document. A refresh of a synthetic 15,000-document index falls from 10.7 s to 0.32 s; the check ran twice per refresh while holding the only SQLite writer. No schema, protocol or result change. | — (performance) | upstream candidate, not in a series yet |
+| #65 | ci | `.github/workflows/ci-pr.yml`: PR checks call the fork's own `ci.yml` instead of `kenn-io/docbank`'s `ci.yml@main`. `FORK.md`: the CI section says so. | Upstream's workflow began to test `./internal/processingstore`, which the fork does not have yet, so the `FORK.md`-only #63 failed "PostgreSQL 18 without pgvector" (kata `nrh0`). | fork-only |
 
 Fork-only paths, excluded from every series: `FORK.md`, `scripts/fork-evals/`,
 the `eval` target in `Makefile`, the `docbank_eval` lines in `.golangci.yml`
