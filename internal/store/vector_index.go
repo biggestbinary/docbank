@@ -89,7 +89,9 @@ func (s *Store) CaptureVectorIndexSource(ctx context.Context, vectorSpaceID stri
 		return VectorIndexSource{}, err
 	}
 	var source VectorIndexSource
-	err := s.withStorageTx(ctx, func(tx *sql.Tx) error {
+	// A read snapshot keeps the listing off the single writer. Callers that act on
+	// the result (claim, publish, retire) recheck it inside their own write.
+	err := s.withReadTx(ctx, func(tx *sql.Tx) error {
 		var err error
 		source, err = s.captureVectorIndexSourceTx(ctx, tx, vectorSpaceID)
 		return err
@@ -97,7 +99,54 @@ func (s *Store) CaptureVectorIndexSource(ctx context.Context, vectorSpaceID stri
 	return source, err
 }
 
-func (s *Store) captureVectorIndexSourceTx(ctx context.Context, tx *sql.Tx, vectorSpaceID string) (_ VectorIndexSource, retErr error) {
+// captureVectorIndexSourceTx returns the membership of one space as the
+// consumer's snapshot sees it. The listing walks every member, so it is reused
+// until the space's membership revision changes; the revision is read first, in
+// the same snapshot, so a reused listing is never newer than its revision.
+func (s *Store) captureVectorIndexSourceTx(ctx context.Context, tx *sql.Tx, vectorSpaceID string) (VectorIndexSource, error) {
+	source, _, err := s.captureVectorIndexSourceRevisionTx(ctx, tx, vectorSpaceID)
+	return source, err
+}
+
+func (s *Store) captureVectorIndexSourceRevisionTx(ctx context.Context, tx *sql.Tx, space string) (VectorIndexSource, int64, error) {
+	// The space record is checked on every capture, as before; only the listing is reused.
+	if _, err := loadVectorSpaceTx(ctx, tx, space); err != nil {
+		return VectorIndexSource{}, 0, err
+	}
+	var revision int64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT revision FROM vector_membership_epochs WHERE vector_space_id=$1),0)`, space).Scan(&revision); err != nil {
+		return VectorIndexSource{}, 0, err
+	}
+	s.vectorSourceMu.Lock()
+	memo, ok := s.vectorSourceListings[space]
+	s.vectorSourceMu.Unlock()
+	if ok && memo.revision == revision {
+		return VectorIndexSource{VectorSpaceID: space, ManifestChecksum: memo.source.ManifestChecksum,
+			Members: slices.Clone(memo.source.Members)}, revision, nil
+	}
+	source, err := s.listVectorIndexSourceTx(ctx, tx, space)
+	if err != nil {
+		return VectorIndexSource{}, 0, err
+	}
+	s.vectorSourceMu.Lock()
+	defer s.vectorSourceMu.Unlock()
+	if s.vectorSourceListings == nil {
+		s.vectorSourceListings = make(map[string]vectorSourceListing)
+	}
+	if prior, ok := s.vectorSourceListings[space]; !ok || prior.revision <= revision {
+		if _, ok := s.vectorSourceListings[space]; !ok && len(s.vectorSourceListings) >= vectorSourceListingSpaces {
+			for key := range s.vectorSourceListings {
+				delete(s.vectorSourceListings, key)
+				break
+			}
+		}
+		s.vectorSourceListings[space] = vectorSourceListing{revision: revision,
+			source: VectorIndexSource{VectorSpaceID: space, ManifestChecksum: source.ManifestChecksum, Members: slices.Clone(source.Members)}}
+	}
+	return source, revision, nil
+}
+
+func (s *Store) listVectorIndexSourceTx(ctx context.Context, tx *sql.Tx, vectorSpaceID string) (_ VectorIndexSource, retErr error) {
 	if _, err := loadVectorSpaceTx(ctx, tx, vectorSpaceID); err != nil {
 		return VectorIndexSource{}, err
 	}
@@ -181,6 +230,15 @@ type vectorSourceMemo struct {
 	checksum string
 }
 
+// vectorSourceListing holds one space's full membership. A listing of a large
+// space is megabytes, so only a few spaces are kept.
+type vectorSourceListing struct {
+	revision int64
+	source   VectorIndexSource
+}
+
+const vectorSourceListingSpaces = 4
+
 // vectorIndexSourceChecksumTx reads the revision and membership in the consumer's snapshot.
 func (s *Store) vectorIndexSourceChecksumTx(ctx context.Context, tx *sql.Tx, space string) (string, error) {
 	var revision int64
@@ -193,7 +251,7 @@ func (s *Store) vectorIndexSourceChecksumTx(ctx context.Context, tx *sql.Tx, spa
 	if ok && memo.revision == revision {
 		return memo.checksum, nil
 	}
-	source, err := s.captureVectorIndexSourceTx(ctx, tx, space)
+	source, revision, err := s.captureVectorIndexSourceRevisionTx(ctx, tx, space)
 	if err != nil {
 		return "", err
 	}

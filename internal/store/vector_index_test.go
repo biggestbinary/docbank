@@ -725,7 +725,9 @@ func TestVectorIndexSourceMemoSurvivesUnrelatedWrites(t *testing.T) {
 	publishVectorIndexForTest(t, s, source.VectorSpaceID, time.Now().UTC(), vectorIndexPublish{})
 	captures := countVectorSourceCaptures(t, s)
 	require.Equal(t, source.ManifestChecksum, memoVectorSourceChecksum(t, s, source.VectorSpaceID))
-	require.EqualValues(t, 1, captures.Load())
+	// Publishing already listed the membership, so the first read may reuse it.
+	baseline := captures.Load()
+	require.LessOrEqual(t, baseline, int64(1))
 	var version string
 	require.NoError(t, s.db.QueryRowContext(t.Context(), `SELECT version_id FROM content_versions WHERE blob_hash=?`, catalogSourceHash).Scan(&version))
 	profile := embeddingCatalogProfile(t)
@@ -753,7 +755,7 @@ func TestVectorIndexSourceMemoSurvivesUnrelatedWrites(t *testing.T) {
 				require.NoError(t, err)
 			}
 			require.Equal(t, source.ManifestChecksum, memoVectorSourceChecksum(t, s, source.VectorSpaceID))
-			require.EqualValues(t, 1, captures.Load(), "unchanged membership must reuse the memo")
+			require.Equal(t, baseline, captures.Load(), "unchanged membership must reuse the memo")
 		})
 	}
 	t.Run("unrelated preview", func(t *testing.T) {
@@ -763,7 +765,7 @@ func TestVectorIndexSourceMemoSurvivesUnrelatedWrites(t *testing.T) {
 		preview, err := s.PublishVisualPreviewGeneration(t.Context(), image.ContentVersionID, canonical, &BlobPhysical{Encoding: looseEncodingRaw, StoredBytes: 9})
 		require.NoError(t, err)
 		require.Equal(t, source.ManifestChecksum, memoVectorSourceChecksum(t, s, source.VectorSpaceID))
-		require.EqualValues(t, 1, captures.Load(), "an unrelated preview must reuse the memo")
+		require.Equal(t, baseline, captures.Load(), "an unrelated preview must reuse the memo")
 		after, err := s.CaptureVectorIndexSource(t.Context(), source.VectorSpaceID)
 		require.NoError(t, err)
 		require.Equal(t, source.ManifestChecksum, after.ManifestChecksum)
@@ -872,4 +874,29 @@ func TestVectorIndexSourceMemoKeepsNewerSnapshot(t *testing.T) {
 		require.Zero(t, captures.Load(), "an older snapshot must not replace the newer memo")
 		return nil
 	}))
+}
+
+// Reusing a space's membership listing must never hide a change: each write that
+// alters the membership is visible to the next capture.
+func TestCaptureVectorIndexSourceSeesMembershipChanges(t *testing.T) {
+	t.Parallel()
+	s, first, source := newPublishedVectorIndexFixture(t)
+	again, err := s.CaptureVectorIndexSource(t.Context(), first.VectorSpace.ID)
+	require.NoError(t, err)
+	require.Equal(t, source.ManifestChecksum, again.ManifestChecksum)
+	require.Len(t, again.Members, 1)
+	// A caller may sort or edit its copy without touching the reused listing.
+	again.Members[0].PayloadBlobHash = "changed"
+	publishVectorIndexMembersForTest(t, s, first, 3)
+	grown, err := s.CaptureVectorIndexSource(t.Context(), first.VectorSpace.ID)
+	require.NoError(t, err)
+	require.Len(t, grown.Members, 3)
+	require.NotEqual(t, source.ManifestChecksum, grown.ManifestChecksum)
+	require.NotEqual(t, "changed", grown.Members[0].PayloadBlobHash)
+	var nodeID int64
+	require.NoError(t, s.db.QueryRowContext(t.Context(), `SELECT id FROM nodes WHERE current_version_id=?`, first.ContentVersionID).Scan(&nodeID))
+	mustTrash(t, s, nodeID, UnconditionalRev)
+	shrunk, err := s.CaptureVectorIndexSource(t.Context(), first.VectorSpace.ID)
+	require.NoError(t, err)
+	require.Len(t, shrunk.Members, 2)
 }

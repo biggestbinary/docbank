@@ -118,3 +118,30 @@ func BenchmarkVectorIndexSourceSearch(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkVectorIndexRefreshOneMember measures what one new document costs an
+// already indexed space: capture, claim, update and publish of a single added
+// member. Every step lists or checks the space's membership.
+func BenchmarkVectorIndexRefreshOneMember(b *testing.B) {
+	for _, members := range []int{4000, 16000} {
+		b.Run(fmt.Sprintf("members=%d", members), func(b *testing.B) {
+			s, first, _ := newPublishedVectorIndexFixture(b)
+			publishVectorIndexMembersForTest(b, s, first, members)
+			publishVectorIndexForTest(b, s, first.VectorSpace.ID, time.Now().UTC(), vectorIndexPublish{})
+			i := members
+			for b.Loop() {
+				b.StopTimer()
+				node := mustFile(b, s, s.RootID(), fmt.Sprintf("added-%06d.pdf", i), fmt.Sprintf("%064x", i), 20, "application/pdf")
+				i++
+				record := embeddingSetFixture(b.Context(), s, node.CurrentVersionID, first.ProcessingProfileFingerprint, first.InputKind, first.BindingID, "")
+				require.NoError(b, s.StageEmbeddingSet(b.Context(), record))
+				require.NoError(b, s.PublishEmbeddingHead(b.Context(), EmbeddingHeadRecord{
+					FencingToken: 1, Key: EmbeddingHeadKey{ContentVersionID: node.CurrentVersionID, BindingID: record.BindingID, InputKind: record.InputKind},
+					SetID: record.ID, VectorSpaceID: record.VectorSpace.ID, ProcessingProfileFingerprint: record.ProcessingProfileFingerprint, PublishedAt: embeddingCatalogTime,
+				}))
+				b.StartTimer()
+				publishVectorIndexForTest(b, s, first.VectorSpace.ID, time.Now().UTC(), vectorIndexPublish{})
+			}
+		})
+	}
+}

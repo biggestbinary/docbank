@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -509,7 +510,7 @@ func (worker *RenditionWorker) runClaim(ctx context.Context,
 		}
 		resumeRuntime, ok := worker.runtime.(RenditionResumeRuntime)
 		if !ok || renditionInterfaceNil(resumeRuntime) {
-			return true, worker.markSafeTransient(ctx, claim)
+			return true, worker.markSafeTransient(ctx, claim, "resume runtime missing", nil)
 		}
 		resumeWork, resumeSnapshot := renditionResumeRuntimeInputs(work, snapshot)
 		provider, err := resumeRuntime.ResumeProvider(ctx, resumeWork, resumeSnapshot)
@@ -547,7 +548,7 @@ func (worker *RenditionWorker) runClaim(ctx context.Context,
 			if !renditionInterfaceNil(execution.Upload) {
 				_ = execution.Upload.Close()
 			}
-			return true, worker.markSafeTransient(ctx, claim)
+			return true, worker.markSafeTransient(ctx, claim, "runtime returned no provider", nil)
 		}
 		workerOwnsUpload = true
 		defer func() {
@@ -571,7 +572,7 @@ func (worker *RenditionWorker) runClaim(ctx context.Context,
 				return true, worker.markFailed(
 					ctx, claim, store.RenditionFailureTerminal, worker.clock().UTC())
 			}
-			return true, worker.markSafeTransient(ctx, claim)
+			return true, worker.markSafeTransient(ctx, claim, "authorization interval expired", sealErr)
 		}
 		snapshot, err = renditionExecutionSnapshotForWork(work, sealedSnapshot)
 		if err != nil {
@@ -667,7 +668,7 @@ func (worker *RenditionWorker) runClaim(ctx context.Context,
 			return true, worker.markOperatorRequired(
 				ctx, claim, worker.clock().UTC())
 		}
-		return true, worker.markSafeTransient(ctx, claim)
+		return true, worker.markSafeTransient(ctx, claim, "artifact staging", err)
 	}
 	return true, worker.stageGenerationAndPublish(ctx, claim)
 }
@@ -889,7 +890,7 @@ func (worker *RenditionWorker) classifyProviderError(
 	// Expiry can precede the first issued-handle checkpoint. Only this exact
 	// durable protocol may reprepare current authority and reconcile its key.
 	if errors.Is(err, document.ErrRenditionAuthorizationExpired) && work.ExecutionIdentity.Authorization.ProviderID == document.WorkerProviderID {
-		return worker.markSafeTransient(ctx, claim)
+		return worker.markSafeTransient(ctx, claim, "authorization expired", err)
 	}
 	if document.IsRenditionAuthorizationPolicyMismatch(err) {
 		return worker.endProvider(ctx, claim, work, err, true)
@@ -897,7 +898,7 @@ func (worker *RenditionWorker) classifyProviderError(
 	providerError, classified := err.(*document.RenditionProviderError) //nolint:errorlint
 	if !classified {
 		if durableResume {
-			return worker.markSafeTransient(ctx, claim)
+			return worker.markSafeTransient(ctx, claim, "unclassified provider failure", err)
 		}
 		return worker.endProvider(ctx, claim, work, err, true)
 	}
@@ -927,10 +928,40 @@ func (worker *RenditionWorker) classifyProviderError(
 		if delay <= 0 {
 			delay = renditionProviderRetryDelay(providerAttempt)
 		}
+		var cause error = providerError
+		// Only in-process readers may put their own cause in the log; a hosted
+		// provider's text can carry document content.
+		if local := work.ExecutionIdentity.Authorization.ProviderID; (local == document.LocalTextProviderID || local == document.PDFTextProviderID) && errors.Unwrap(providerError) != nil {
+			cause = fmt.Errorf("%w: %w", providerError, errors.Unwrap(providerError))
+		}
+		worker.logRetry(claim, "provider "+work.ExecutionIdentity.Authorization.ProviderID, cause, providerAttempt, delay)
 		return worker.markRetry(
 			ctx, claim, store.RenditionFailureTransient, now, now.Add(delay))
 	}
 	return worker.endProvider(ctx, claim, work, err, false)
+}
+
+// logRetry records why a job waits to retry. The status API keeps only the
+// failure class, so without this line the cause of a repeating failure is lost.
+func (worker *RenditionWorker) logRetry(
+	claim store.RenditionJobClaim, stage string, cause error, attempt int, delay time.Duration,
+) {
+	if worker.logger == nil {
+		return
+	}
+	args := []any{"job", claim.JobID, "stage", stage, "attempt", attempt,
+		"class", string(store.RenditionFailureTransient), "retry_in", delay.String()}
+	if cause != nil {
+		args = append(args, "cause", truncateLogText(cause.Error(), 300))
+	}
+	worker.logger.Warn("rendition job will retry", args...)
+}
+
+func truncateLogText(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	return strings.ToValidUTF8(text[:limit], "") + "…"
 }
 
 // endProvider ends a job whose provider call cannot be retried. A photo
@@ -972,7 +1003,7 @@ func (worker *RenditionWorker) classifyPublicationError(
 		return nil
 	}
 	if errors.Is(err, store.ErrLexicalGenerationStale) {
-		return worker.markSafeTransient(ctx, claim)
+		return worker.markSafeTransient(ctx, claim, "publication", err)
 	}
 	if errors.Is(err, store.ErrInvalidPhotoDescriptionResult) || errors.Is(err, store.ErrPhotoFaceLimit) || errors.Is(err, store.ErrAuditMutationUnsupported) {
 		return worker.markFailed(ctx, claim, store.RenditionFailureTerminal, worker.clock().UTC())
@@ -1028,12 +1059,15 @@ func (worker *RenditionWorker) classifyRuntimeError(ctx context.Context, claim s
 		errors.Is(err, store.ErrProcessingConsentRevoked) {
 		return worker.classifyAuthorityError(ctx, claim, err)
 	}
-	return worker.markSafeTransient(ctx, claim)
+	return worker.markSafeTransient(ctx, claim, "runtime", err)
 }
 
+// markSafeTransient queues a retry in 30 seconds. The status API keeps only the
+// failure class, so the stage and cause go to the log.
 func (worker *RenditionWorker) markSafeTransient(
-	ctx context.Context, claim store.RenditionJobClaim,
+	ctx context.Context, claim store.RenditionJobClaim, stage string, cause error,
 ) error {
+	worker.logRetry(claim, stage, cause, claim.ProviderAttempts, 30*time.Second)
 	now := worker.clock().UTC()
 	return worker.markRetry(
 		ctx, claim, store.RenditionFailureTransient, now, now.Add(30*time.Second))
