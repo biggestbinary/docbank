@@ -554,7 +554,11 @@ func checkVectorIndexSourceCaptureMatchesPerMemberRule(t *testing.T, open func(*
 		}
 	}
 	check("mixed space with visible hidden and trashed photos", image.ID, originals[0].ID, chunk.ID)
-	mustExec(t, s.db, `DELETE FROM rendition_heads WHERE attachment_id=$1`, attachment.ID)
+	// PostgreSQL has no triggers; membership writes go through the helper that bumps the epoch.
+	require.NoError(t, s.withStorageTx(t.Context(), func(tx *sql.Tx) error {
+		_, err := deleteRenditionHeadsTx(t.Context(), tx, s.postgresSchema != "", `attachment_id=$1`, attachment.ID)
+		return err
+	}))
 	check("removed rendition head", image.ID, originals[0].ID)
 }
 

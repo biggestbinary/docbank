@@ -954,7 +954,7 @@ func (worker *RenditionWorker) logRetry(
 	if cause != nil {
 		args = append(args, "cause", truncateLogText(cause.Error(), 300))
 	}
-	worker.logger.Warn("rendition job will retry", args...)
+	worker.logger.Info("rendition job will retry", args...)
 }
 
 func truncateLogText(text string, limit int) string {
