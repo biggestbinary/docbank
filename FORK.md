@@ -467,6 +467,34 @@ heading. Anyone who cites or re-reads documents benefits. Risk: a new, versioned
 grammar. Changed or missing sections failing closed went from 35.9% to 100%,
 and 25 wrong-section reads to 0.
 
+### Series 3 split: r3 branches on `upstream/main` `436782dc` (kata `tk8k`)
+
+Status: ready, waiting for upstream to reopen PRs. Nothing has been sent to
+`kenn-io/docbank`. Each branch is one squashed commit on `upstream/main`
+`436782dc` (protocol `147`, last PostgreSQL migration `000011`, schema contract
+`000053`), pushed to `origin` only. Series 3d (receipt lookup route and its
+PostgreSQL migration) is held by the owner and not built.
+
+| Branch | Fork PRs | Commit | Protocol |
+| --- | --- | --- | --- |
+| `feat/3a-lane-scores` | #3, #12 | `41d7ef93` | 148 |
+| `feat/3b-section-anchors` | #22, #23, #24, #49 anchor fixes | `a5240cee` | 148 |
+| `feat/3c-retained-version-fences` | #17 after the #56 trim (4,096 fence cap kept; not #28) | `7f9546d7` | 148 |
+
+The branches are independent, so each claims the next protocol `148`; no branch
+changes the schema or adds a migration. Whichever goes upstream first keeps
+`148` and the others renumber (`daemonProtocolVersion` in
+`internal/daemonconn/runtime.go`, the protocol sentence in its docs page and the
+`ensure_test.go` expectation) and resolve small conflicts in `.golangci.yml`,
+`internal/mcp/tools_test.go` and `internal/retrieval/search*.go`. Each branch
+raises the `internal/processing` package-size ceiling (3a also `cmd/docbank`)
+because the code belongs there; this needs a decision at review. Windows was
+not run. Known failures also present on unmodified `upstream/main`: the
+Unix-socket sandbox tests (`providerutil/sandbox`, `renderpdf`, `trafilatura`),
+`TestConfiguredAutomaticPackingPacksAndKeepsDaemonAlive`,
+`TestConfiguredWatchIngestsFilesAndRemainsObservable`, `TestReportFamilyRecovery`
+and (3b, 3c, base) `TestDocumentInspectionLimitsAndStaleSelection`.
+
 ### Series 2b1: Office runtime and PDF page limits (needs 2a)
 
 **Office runtime and PDF page-limit retries (#21, #8).** A daemon built Office
