@@ -1137,14 +1137,8 @@ func (s *Store) resumablePartialGenerationTx(ctx context.Context, tx *sql.Tx, sp
 // vectorIndexSetCoverageTx maps each vector set of generationID to whether Kit
 // has stamped its rows in that generation.
 func vectorIndexSetCoverageTx(ctx context.Context, q metadataQuerier, postgres bool, generationID string) (map[string]bool, error) {
-	join := `LEFT JOIN vector_store_stamps st ON st.ordinal=k.ordinal AND st.doc_key=d.set_key`
-	if postgres {
-		join = `LEFT JOIN vector_store_stamps st ON st.generation_id=k.id AND st.doc_key=d.set_key`
-	}
 	coverage := make(map[string]bool)
-	err := queryRows(ctx, q, `SELECT d.vector_set_id, st.doc_key IS NOT NULL FROM vector_index_sets d
-		LEFT JOIN vector_store_generations k ON k.gen_key=d.generation_id `+join+`
-		WHERE d.generation_id=$1`, []any{generationID}, func(rows *sql.Rows) error {
+	err := queryRows(ctx, q, vectorIndexSetCoverageSQL(postgres), []any{generationID}, func(rows *sql.Rows) error {
 		var setID string
 		var stamped bool
 		if err := rows.Scan(&setID, &stamped); err != nil {
@@ -1154,6 +1148,19 @@ func vectorIndexSetCoverageTx(ctx context.Context, q metadataQuerier, postgres b
 		return nil
 	})
 	return coverage, err
+}
+
+// vectorIndexSetCoverageSQL compares doc_key with +set_key because Kit's
+// doc_key column has no type. Against a plain INTEGER column SQLite converts
+// every doc_key first, cannot seek its index, and reads all stamps per set.
+func vectorIndexSetCoverageSQL(postgres bool) string {
+	join := `LEFT JOIN vector_store_stamps st ON st.ordinal=k.ordinal AND st.doc_key=+d.set_key`
+	if postgres {
+		join = `LEFT JOIN vector_store_stamps st ON st.generation_id=k.id AND st.doc_key=d.set_key`
+	}
+	return `SELECT d.vector_set_id, st.doc_key IS NOT NULL FROM vector_index_sets d
+		LEFT JOIN vector_store_generations k ON k.gen_key=d.generation_id ` + join + `
+		WHERE d.generation_id=$1`
 }
 
 // execInChunks runs prefix followed by an IN list of at most
@@ -1467,7 +1474,7 @@ func vectorGenerationExpectedRowCountsTx(ctx context.Context, tx *sql.Tx, genera
 		query = `SELECT d.set_key, vs.row_count
 			FROM vector_index_sets d
 			JOIN embedding_vector_sets vs ON vs.vector_set_id=d.vector_set_id
-			JOIN vector_store_stamps st ON st.` + stampCol + `=$1 AND st.doc_key=d.set_key
+			JOIN vector_store_stamps st ON st.` + stampCol + `=$1 AND st.doc_key=+d.set_key
 			WHERE d.generation_id=$2`
 		args = []any{stampKey, generationID}
 	}
@@ -1490,7 +1497,7 @@ func vectorGenerationExpectedRowCountsTx(ctx context.Context, tx *sql.Tx, genera
 		var stamped int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(DISTINCT d.set_key)
 			FROM vector_index_sets d
-			JOIN vector_store_stamps st ON st.`+stampCol+`=$1 AND st.doc_key=d.set_key
+			JOIN vector_store_stamps st ON st.`+stampCol+`=$1 AND st.doc_key=+d.set_key
 			WHERE d.generation_id=$2`, stampKey, generationID).Scan(&stamped); err != nil {
 			return nil, 0, false, err
 		}

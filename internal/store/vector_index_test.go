@@ -79,6 +79,14 @@ func TestImageEmbeddingEligibilityUsesVersionIndex(t *testing.T) {
 	require.Contains(t, plan, "SEARCH n USING INTEGER PRIMARY KEY", plan)
 }
 
+func TestVectorIndexSetCoverageSeeksEachStamp(t *testing.T) {
+	t.Parallel()
+	s, first, _ := newPublishedVectorIndexFixture(t)
+	record := publishVectorIndexForTest(t, s, first.VectorSpace.ID, time.Now().UTC(), vectorIndexPublish{})
+	plan := explainQueryPlan(t, s, vectorIndexSetCoverageSQL(false), record.ID)
+	require.Contains(t, plan, "(ordinal=? AND doc_key=?)", plan)
+}
+
 func TestVectorIndexSourceRejectsFuturePreview(t *testing.T) {
 	t.Parallel()
 	f := newImageEmbeddingCatalogFixture(t)
