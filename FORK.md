@@ -182,7 +182,8 @@ Authoritative chronological ledger of every change on `biggestbinary/docbank` re
 | #57 (this PR) | stability | `frontend/src/uploadMediaType.test.ts`: drop the `notes.txt` Latin-1 expectation of `application/octet-stream` from the MHTML 8-bit case; the `.mhtml`/`.MHT` and binary-signature expectations stay. | Upstream's `detectMediaType` (#55) types non-UTF-8 text in a `.txt` file as `text/plain`; the fork's `.mhtml` rule is unchanged and still tested, and the dropped line asserted behavior the fork does not own. CI also needs the `v0.21.0` and `v0.22.0` tags that the fork lacked (pushed to `origin`, no file change). | fork-only |
 | #58 (this PR) | docs | `FORK.md`: record that series 2a was split into two local branches on `upstream/main` `0021aa88`: `feat/2a-web` (web archives; pushed to `origin`, the `kenn-io/docbank` PR could not be opened from this account, so the branch and PR text are in kata `j8dj`) and `feat/2a-office` (stacked on web, held until the_librarian has a Docbank daemon test that claims and extracts Office formats). Series 3 waits on kata `hc93`. Office hyperlinks are left to upstream `kenn-io/docbank#2341`. | Keep the ledger true about what has gone upstream and what is held. | fork-only |
 | #59 (this PR) | feature | `document/media` (`inspect.go`): with `InspectionPolicy.NativeOffice`, a DOCX, XLSX or PPTX is no longer refused as `external_reference` for attributes that only name a vocabulary: `a:graphicData@uri`, `ds:schemaRef@uri`, the namespace and schema-location attributes of an XSD `schema`/`import` in a `customXml/` part, and an internal `ppaction://hlinksldjump` or `hlinkshowjump?jump=` click action. Each is matched on element namespace and name. Real resources stay refused. No reader, policy version or fingerprint change, so no consent carry-forward. | A live-vault sample refused 8/40 DOCX, 10/40 XLSX and 26/40 PPTX as `external_reference`, mostly for chart and picture frames (kata `grer`, `xvg3`). Hyperlinks stay with upstream #2341 and fork #52. | upstream candidate (2b); not submitted |
-| #60 (this PR) | perf | `internal/store` (`search.go`, `search_validity.go`, `store.go`): a search with a large explicit fence no longer pays for it on every request. The check that a fence names each file once is remembered per store (keyed by a digest of the sorted IDs; at most 8 fences), and `SearchResultValidity` stops indexing the whole fence before it looks at the handful of result nodes (`+cv.version_id`, SQLite only). `internal/processing/search_fence_benchmark_test.go`: synthetic 27,466-version fenced search and coverage benchmark (`go test -tags fts5 ./internal/processing -run '^$' -bench FencedLexicalSearch`); `internal/store/search_fence_check_test.go`: a fence naming two versions of one file stays refused. No schema, protocol or result change. | A fenced keyword search took about 200 ms p50 / 330 ms p95 on a 27k fence in the benchmark; about 130 ms of that was the fence being re-checked and re-indexed (kata `810n`, `xvg3`). It now takes about 32 ms / 43 ms. | upstream candidate; not submitted |
+| #60 (this PR) | perf | `internal/store` (`search.go`, `search_validity.go`, `store.go`): a search with a large explicit fence no longer pays for it on every request. The check that a fence names each file once is remembered per store (keyed by a digest of the sorted IDs; at most 8 fences), and `SearchResultValidity` stops indexing the whole fence before it looks at the handful of result nodes (`+cv.version_id`, SQLite only). `internal/processing/search_fence_benchmark_test.go`: synthetic 27,466-version fenced search and coverage benchmark (`go test -tags fts5 ./internal/processing -run '^$' -bench FencedLexicalSearch`); `internal/store/search_fence_check_test.go`: a fence naming two versions of one file stays refused. No schema, protocol or result change. | A fenced keyword search took about 200 ms p50 / 330 ms p95 on a 27k fence in the benchmark; about 130 ms of that was the fence being re-checked and re-indexed (kata `810n`, `xvg3`). It now takes about 32 ms / 43 ms. | upstream (3c), only together with #17; not a standalone candidate |
+| #62 (this PR) | docs | `FORK.md`: #60 goes upstream only with the retained-version fences of #17 (series 3c), not on its own; the measurements are in the series 3 notes. | Upstream does not have the slowdown that #60 fixes; #17 introduces it (kata `810n`, `tk8k`). | fork-only |
 
 Fork-only paths, excluded from every series: `FORK.md`, `scripts/fork-evals/`,
 the `eval` target in `Makefile`, the `docbank_eval` lines in `.golangci.yml`
@@ -438,6 +439,23 @@ operations, unfenced search never named version 1, and fenced search p50/p95
 moved from 0.95/3.1 ms to 1.2/3.3 ms. Unit tests keep retained version 1 served
 after version 2 arrives, and two versions of one file refused.
 
+#60 belongs with this change. Upstream joins only the current version of a file,
+so SQLite looks that version up directly and a large fence costs little: adding
+`+cv.version_id` to unmodified `upstream/main` (`72cfe2a6`) changed neither the
+query plan nor the time. #17 adds the once-per-file check and lets the fence
+drive the join, which brings the slowdown in. Measured on
+`feat/3c-retained-version-fences` (`7f9546d7`) with SQLite, 27,466 synthetic
+documents and a fence at the 4,096 cap, alternating the variants in one process:
+
+| Variant | p50 | p95 |
+| --- | --- | --- |
+| 3c as built | 20 ms | 97 ms |
+| Probe the fence per row only | 17 ms | 67 ms |
+| Remember accepted fences only | 9 ms | 88 ms |
+| Both halves of #60 | 6 ms | 54 ms |
+
+`7f9546d7` does not contain #60. Add both halves before 3c is sent.
+
 **One search fence of up to 65,536 versions (#28).** Search refused a fence
 above 4,096 versions, so a caller with about 27,000 qualified versions had to
 shard it, and shard-local fused scores cannot be merged. The search fence limit
@@ -469,7 +487,8 @@ and 25 wrong-section reads to 0.
 
 ### Series 3 split: r3 branches on `upstream/main` `436782dc` (kata `tk8k`)
 
-Status: ready, waiting for upstream to reopen PRs. Nothing has been sent to
+Status: 3a and 3b are ready, waiting for upstream to reopen PRs. 3c first needs
+#60 (see the retained-version fences note above). Nothing has been sent to
 `kenn-io/docbank`. Each branch is one squashed commit on `upstream/main`
 `436782dc` (protocol `147`, last PostgreSQL migration `000011`, schema contract
 `000053`), pushed to `origin` only. Series 3d (receipt lookup route and its
@@ -479,7 +498,7 @@ PostgreSQL migration) is held by the owner and not built.
 | --- | --- | --- | --- |
 | `feat/3a-lane-scores` | #3, #12 | `41d7ef93` | 148 |
 | `feat/3b-section-anchors` | #22, #23, #24, #49 anchor fixes | `a5240cee` | 148 |
-| `feat/3c-retained-version-fences` | #17 after the #56 trim (4,096 fence cap kept; not #28) | `7f9546d7` | 148 |
+| `feat/3c-retained-version-fences` | #17 after the #56 trim (4,096 fence cap kept; not #28; #60 still to add) | `7f9546d7` | 148 |
 
 The branches are independent, so each claims the next protocol `148`; no branch
 changes the schema or adds a migration. Whichever goes upstream first keeps
