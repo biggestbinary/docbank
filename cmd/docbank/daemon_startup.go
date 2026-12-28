@@ -495,6 +495,7 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 	watchProfiles := watchProfileNames(cfg.Watches)
 	processingService, err := processing.NewService(sigCtx, processing.ServiceConfig{
 		Catalog: s, Blobs: blobs, Gate: operationGate, Profiles: processingProfiles,
+		Logger:            logger,
 		Clock:             processingServiceClock,
 		WatchProfiles:     watchProfiles,
 		RenditionRuntimes: runtimeRegistry,
@@ -561,7 +562,7 @@ func initializeDaemonVault(p daemonVaultParams) (_ *daemonVault, retErr error) {
 	}
 	newCandidateService := func(profiles map[string]processing.ProfileConfig) (*processing.Service, error) {
 		return processing.NewService(sigCtx, processing.ServiceConfig{
-			Catalog: s, Blobs: blobs, Gate: operationGate, Profiles: profiles,
+			Catalog: s, Blobs: blobs, Gate: operationGate, Profiles: profiles, Logger: logger,
 			EmbeddingHoldsFrom: processingService, MediaMaxBytes: cfg.Media.MaxSourceBytes,
 			Principal: "daemon:operator", Scope: "document-processing", SpoolDirectory: layout.BlobTmpDir(), Lifecycle: sigCtx,
 		})

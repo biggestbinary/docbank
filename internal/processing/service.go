@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"math"
 	"mime"
@@ -68,14 +69,17 @@ var (
 	ErrRemoteEmbeddingSelected   = errors.New("embedding server is selected; remove local-text.json and restart the daemon before setting up local text search")
 	ErrRenditionFailed           = store.ErrRenditionJobTerminal
 	ErrRenditionOperatorRequired = store.ErrRenditionJobOperatorRequired
-	ErrPDFPasswordIncorrect      = errors.New("incorrect PDF password")
-	ErrPDFPasswordsUnreadable    = errors.New("PDF passwords file can't be read; check media.pdf_passwords_file")
-	ErrPurgePlanChanged          = errors.New("derivative purge plan changed after preview")
-	ErrInvalidPurgeRequest       = errors.New("derivative purge request is invalid")
-	ErrInvalidConsentExpiry      = errors.New("processing consent expiry is invalid")
-	ErrRerankingUnavailable      = errors.New("reranking is not configured")
-	ErrPDFPasswordRequired       = errors.New("PDF password required")
-	ErrSourceIneligible          = errors.New("source is not eligible for the rendition profile")
+	// ErrRenditionRetryPending ends a lane run whose rendition job waits to retry.
+	// The job stays queued for retry, so the lane can move on to the next document.
+	ErrRenditionRetryPending  = errors.New("rendition provider failed temporarily; the job waits to retry")
+	ErrPDFPasswordIncorrect   = errors.New("incorrect PDF password")
+	ErrPDFPasswordsUnreadable = errors.New("PDF passwords file can't be read; check media.pdf_passwords_file")
+	ErrPurgePlanChanged       = errors.New("derivative purge plan changed after preview")
+	ErrInvalidPurgeRequest    = errors.New("derivative purge request is invalid")
+	ErrInvalidConsentExpiry   = errors.New("processing consent expiry is invalid")
+	ErrRerankingUnavailable   = errors.New("reranking is not configured")
+	ErrPDFPasswordRequired    = errors.New("PDF password required")
+	ErrSourceIneligible       = errors.New("source is not eligible for the rendition profile")
 )
 
 type ProfileConfig struct {
@@ -120,13 +124,15 @@ type ServiceConfig struct {
 	SpoolDirectory     string
 	Clock              func() time.Time
 	Lifecycle          context.Context
-	MediaMaxBytes      int64
-	MediaOrigins       map[string]MediaOriginPolicy
-	MediaOriginProbes  map[string]MediaOriginProbe
-	MediaTokenKey      [32]byte
-	WatchProfiles      []string
-	StartPhotoSetup    func(context.Context) string
-	PhotoSetupStatus   func() string
+	// Logger receives the cause of each temporary rendition failure. It may be nil.
+	Logger            *slog.Logger
+	MediaMaxBytes     int64
+	MediaOrigins      map[string]MediaOriginPolicy
+	MediaOriginProbes map[string]MediaOriginProbe
+	MediaTokenKey     [32]byte
+	WatchProfiles     []string
+	StartPhotoSetup   func(context.Context) string
+	PhotoSetupStatus  func() string
 }
 
 type configuredProfile struct {
@@ -156,25 +162,30 @@ func (profile configuredProfile) hasFaces() bool {
 }
 
 type Service struct {
-	building            atomic.Bool
-	navigationSlots     *semaphore.Weighted
-	placementSlots      *semaphore.Weighted
-	textParser          func() parser.Parser
-	catalog             *store.Store
-	blobs               *blob.Store
-	gate                processingOperationGate
-	profiles            map[string]configuredProfile
-	startPhotoSetup     func(context.Context) string
-	photoSetupStatus    func() string
-	principal           string
-	scope               string
-	spoolDirectory      string
-	clock               func() time.Time
-	lifecycle           context.Context
-	renditions          *RenditionRuntimeRegistry
-	embeddings          *EmbeddingRuntimeRegistry
-	embeddingEndpoints  map[string]string
-	mediaEvidence       *retrieval.MediaEvidenceResolver
+	building           atomic.Bool
+	navigationSlots    *semaphore.Weighted
+	placementSlots     *semaphore.Weighted
+	textParser         func() parser.Parser
+	catalog            *store.Store
+	blobs              *blob.Store
+	gate               processingOperationGate
+	profiles           map[string]configuredProfile
+	startPhotoSetup    func(context.Context) string
+	photoSetupStatus   func() string
+	principal          string
+	scope              string
+	spoolDirectory     string
+	clock              func() time.Time
+	lifecycle          context.Context
+	logger             *slog.Logger
+	renditions         *RenditionRuntimeRegistry
+	embeddings         *EmbeddingRuntimeRegistry
+	embeddingEndpoints map[string]string
+	mediaEvidence      *retrieval.MediaEvidenceResolver
+	vectorSyncMu       sync.Mutex
+	vectorSync         map[string]*vectorSpaceSync
+	// vectorBuild replaces buildVectorSpace in tests.
+	vectorBuild         func(context.Context, string) error
 	runsMu              sync.Mutex
 	runs                int
 	pdfPasswordsMu      sync.Mutex
@@ -306,7 +317,9 @@ type WatchEmbeddingConsentPlan struct {
 	Scope       string
 }
 
-type processingRunOptions struct{ retryUnavailable, deferIndex, directOnly, missingOnly, watchChunks bool }
+// yieldOnRetry ends a run with ErrRenditionRetryPending when its rendition job
+// waits to retry, instead of holding the caller until the job finishes.
+type processingRunOptions struct{ retryUnavailable, deferIndex, directOnly, missingOnly, watchChunks, yieldOnRetry bool }
 
 type pdfPasswordKey struct{}
 
@@ -491,7 +504,7 @@ func NewService(ctx context.Context, config ServiceConfig) (*Service, error) {
 	maps.Copy(mediaOrigins, config.MediaOrigins)
 	mediaOriginProbes := make(map[string]MediaOriginProbe, len(config.MediaOriginProbes))
 	maps.Copy(mediaOriginProbes, config.MediaOriginProbes)
-	service := &Service{navigationSlots: semaphore.NewWeighted(2), placementSlots: semaphore.NewWeighted(2), textParser: newTextSectionParser,
+	service := &Service{logger: config.Logger, navigationSlots: semaphore.NewWeighted(2), placementSlots: semaphore.NewWeighted(2), textParser: newTextSectionParser,
 		catalog: config.Catalog, blobs: config.Blobs, gate: config.Gate,
 		profiles:         make(map[string]configuredProfile, len(config.Profiles)),
 		startPhotoSetup:  config.StartPhotoSetup,
@@ -1101,7 +1114,7 @@ func (service *Service) StartWithProgress(ctx context.Context, request StartRequ
 	}
 	if profile.portable.Rendition != nil && !request.runOptions.directOnly {
 		var renditionRun renditionRun
-		renditionRun, err = service.runRendition(ctx, node, version, request.Selector.Profile, profile, principal, scope, prepared, renditionProgress)
+		renditionRun, err = service.runRendition(ctx, node, version, request.Selector.Profile, profile, principal, scope, prepared, renditionProgress, request.runOptions.yieldOnRetry)
 		if announced.ID != "" {
 			var cancel context.CancelFunc
 			ctx, cancel = service.continueRun(ctx)
@@ -1421,6 +1434,7 @@ type renditionRun struct{ jobID, waiterID, attachmentID, authorizationGrantID st
 
 func (service *Service) runRendition(ctx context.Context, node store.Node, version store.ContentVersion,
 	profileName string, profile configuredProfile, principal, scope string, prepared *preparedRendition, onEnqueued func(renditionRun),
+	yieldOnRetry bool,
 ) (renditionRun, error) {
 	if password, _ := ctx.Value(pdfPasswordKey{}).(string); password != "" {
 		service.pdfPasswordsMu.Lock()
@@ -1474,10 +1488,13 @@ func (service *Service) runRendition(ctx context.Context, node store.Node, versi
 		ctx, cancel = service.continueRun(ctx)
 		defer cancel()
 	}
-	return service.runRenditionJob(ctx, job.ID, waiter.ID)
+	return service.runRenditionJob(ctx, job.ID, waiter.ID, yieldOnRetry)
 }
 
-func (service *Service) runRenditionJob(ctx context.Context, jobID, waiterID string) (renditionRun, error) {
+// runRenditionJob runs one job until it finishes. With yieldOnRetry, a job that
+// waits to retry ends the call with ErrRenditionRetryPending; the job stays
+// durable and a later call, or the daemon's rendition worker, resumes it.
+func (service *Service) runRenditionJob(ctx context.Context, jobID, waiterID string, yieldOnRetry bool) (renditionRun, error) {
 	if current, statusErr := service.catalog.RenditionJobByID(ctx, jobID); statusErr == nil &&
 		current.State == store.RenditionJobCompleted {
 		return service.renditionResult(ctx, waiterID)
@@ -1488,7 +1505,7 @@ func (service *Service) runRenditionJob(ctx context.Context, jobID, waiterID str
 	}
 	worker, err := NewRenditionWorker(RenditionWorkerConfig{Catalog: service.catalog, Blobs: service.blobs,
 		Runtime: service.renditions, Gate: service.gate, Owner: "embedded-rendition-worker",
-		LeaseDuration: 5 * time.Minute, IdleDelay: time.Millisecond, Clock: service.clock})
+		LeaseDuration: 5 * time.Minute, IdleDelay: time.Millisecond, Clock: service.clock, Logger: service.logger})
 	if err != nil {
 		return renditionRun{}, err
 	}
@@ -1499,7 +1516,11 @@ func (service *Service) runRenditionJob(ctx context.Context, jobID, waiterID str
 			return renditionRun{}, errors.Join(err, statusErr)
 		}
 		switch current.State {
-		case store.RenditionJobQueued, store.RenditionJobRunning, store.RenditionJobRetryWait:
+		case store.RenditionJobRetryWait:
+			if yieldOnRetry && err == nil {
+				return renditionRun{}, fmt.Errorf("%w (%s, attempt %d)", ErrRenditionRetryPending, current.FailureCode, current.ProviderAttempts)
+			}
+		case store.RenditionJobQueued, store.RenditionJobRunning:
 		case store.RenditionJobCompleted:
 			return service.renditionResult(ctx, waiterID)
 		case store.RenditionJobFailed:
@@ -2426,32 +2447,117 @@ func (service *Service) newVectorIndexWorker(readVectorSet func(context.Context,
 		ReaderLease: 5 * time.Minute, IdleDelay: time.Millisecond, Clock: service.clock})
 }
 
+// vectorSpaceSync lets overlapping requests share vector index builds. Each
+// request takes a ticket and waits until a build that started after the ticket
+// was issued has finished, so one build covers every embedding published by the
+// requests waiting on it.
+type vectorSpaceSync struct {
+	mu        sync.Mutex
+	tickets   uint64 // issued
+	built     uint64 // tickets covered by a successful build
+	failed    uint64 // tickets covered by a failed build
+	failure   error
+	building  bool
+	buildDone chan struct{}
+}
+
 func (service *Service) rebuildVectorSpaces(ctx context.Context, vectorSpaces []string) error {
+	for _, vectorSpace := range sortedUnique(vectorSpaces) {
+		if err := service.syncVectorSpace(ctx, vectorSpace); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (service *Service) syncVectorSpace(ctx context.Context, vectorSpace string) error {
+	service.vectorSyncMu.Lock()
+	if service.vectorSync == nil {
+		service.vectorSync = make(map[string]*vectorSpaceSync)
+	}
+	state := service.vectorSync[vectorSpace]
+	if state == nil {
+		state = &vectorSpaceSync{}
+		service.vectorSync[vectorSpace] = state
+	}
+	service.vectorSyncMu.Unlock()
+
+	state.mu.Lock()
+	state.tickets++
+	ticket := state.tickets
+	for {
+		if state.built >= ticket {
+			state.mu.Unlock()
+			return nil
+		}
+		if state.failed >= ticket {
+			err := state.failure
+			state.mu.Unlock()
+			return err
+		}
+		if state.building {
+			done := state.buildDone
+			state.mu.Unlock()
+			select {
+			case <-done:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			state.mu.Lock()
+			continue
+		}
+		state.building, state.buildDone = true, make(chan struct{})
+		covers := state.tickets
+		state.mu.Unlock()
+
+		build := service.vectorBuild
+		if build == nil {
+			build = service.buildVectorSpace
+		}
+		err := build(ctx, vectorSpace)
+
+		state.mu.Lock()
+		state.building = false
+		close(state.buildDone)
+		switch {
+		case err == nil:
+			state.built = covers
+		case ctx.Err() != nil:
+			// This caller's own cancellation says nothing about the others' tickets.
+			state.mu.Unlock()
+			return err
+		default:
+			state.failed, state.failure = covers, err
+		}
+	}
+}
+
+// buildVectorSpace brings the published index of one space up to its current
+// membership. The embeddings are already durable, so losing the race for the
+// build to another worker does not fail the document: that worker, or the
+// daemon's index worker, publishes them.
+func (service *Service) buildVectorSpace(ctx context.Context, vectorSpace string) error {
 	indexer, err := service.newVectorIndexWorker(func(ctx context.Context, member store.VectorIndexMember) ([]byte, error) {
 		return service.catalog.ReadVectorIndexVectorSet(ctx, service.blobs, member)
 	})
 	if err != nil {
 		return err
 	}
-	for _, vectorSpace := range sortedUnique(vectorSpaces) {
-		for {
-			_, err := indexer.sync(ctx, vectorSpace)
-			if errors.Is(err, store.ErrVectorIndexBuildInProgress) || errors.Is(err, store.ErrVectorIndexBuildFenced) ||
-				errors.Is(err, store.ErrVectorIndexSourceStale) {
-				// Another request can publish embeddings while this index builds.
-				if err := jobs.Wait(ctx, 100*time.Millisecond); err != nil {
-					return err
-				}
-				continue
-			}
-			// Without pgvector, semantic search is off for this vault.
-			if err != nil && !errors.Is(err, store.ErrNotFound) && !errors.Is(err, store.ErrVectorIndexBackendUnavailable) {
+	for {
+		_, err := indexer.sync(ctx, vectorSpace)
+		if lostBuildRace(err) {
+			// Another request can publish embeddings while this index builds.
+			if err := jobs.Wait(ctx, 100*time.Millisecond); err != nil {
 				return err
 			}
-			break
+			continue
 		}
+		// Without pgvector, semantic search is off for this vault.
+		if err != nil && !errors.Is(err, store.ErrNotFound) && !errors.Is(err, store.ErrVectorIndexBackendUnavailable) {
+			return err
+		}
+		return nil
 	}
-	return nil
 }
 
 // readRenditionArtifact reads and verifies the declared bytes of a retained artifact.

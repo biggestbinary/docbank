@@ -97,6 +97,7 @@ type Store struct {
 	tagTrashMemos            map[string]tagTrashMemo
 	vectorSourceMu           sync.Mutex
 	vectorSourceMemos        map[string]vectorSourceMemo
+	vectorSourceListings     map[string]vectorSourceListing
 	vectorBackend            vectorStoreState
 	activeWriteTxs           sync.Map // *sql.Tx -> bool, whether the active write installed PDF content.
 	photoHiddenNow           func() time.Time

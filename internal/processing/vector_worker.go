@@ -209,6 +209,28 @@ func (worker *IndexWorker) runBuild(ctx context.Context, vectorSpaceID string, v
 	}
 }
 
+// abandonFailedError reports a build that failed and then could not release its
+// claim. The cleanup failure stays the only classifiable cause, as before;
+// lostBuildRace lets a caller see that the original failure was a lost race.
+type abandonFailedError struct{ cause, cleanup error }
+
+func (err *abandonFailedError) Error() string {
+	return fmt.Sprintf("abandoning failed vector index build (%v): %v", err.cause, err.cleanup)
+}
+
+func (err *abandonFailedError) Unwrap() error { return err.cleanup }
+
+// lostBuildRace reports a build that another worker or a newer source made
+// moot. The embeddings it would index are already saved, so it is not a failure
+// of the work that asked for it.
+func lostBuildRace(err error) bool {
+	if failed, ok := errors.AsType[*abandonFailedError](err); ok {
+		err = failed.cause
+	}
+	return errors.Is(err, store.ErrVectorIndexBuildInProgress) || errors.Is(err, store.ErrVectorIndexBuildFenced) ||
+		errors.Is(err, store.ErrVectorIndexSourceStale)
+}
+
 type unavailableVectorSourceError struct{ coverage UnavailableVectorCoverage }
 
 func (err *unavailableVectorSourceError) Error() string {
@@ -286,7 +308,7 @@ func (worker *IndexWorker) rebuild(ctx context.Context, vectorSpaceID string, ve
 				worker.pendingAbandons = append(worker.pendingAbandons, claim)
 				worker.mu.Unlock()
 				// Keep cleanup failure authoritative; lifecycle errors must not hide it.
-				retErr = fmt.Errorf("abandoning failed vector index build (%v): %w", retErr, cleanupErr) //nolint:errorlint // Only cleanup remains classifiable.
+				retErr = &abandonFailedError{cause: retErr, cleanup: cleanupErr}
 			}
 		}
 	}()
