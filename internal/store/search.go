@@ -2961,7 +2961,8 @@ func (s *Store) publishRenditionAttachmentsAndLexicalHeadsTx(
 // so doing it on every publication makes each one slower as the vault grows.
 // A generation that extends the current head on the head's stream shares the
 // builds the head was validated with. Only the builds after the head's cutoff
-// are read again, and current rendition heads are checked by membership.
+// are read again, and only builds after the generation's cutoff are checked for
+// current rendition heads.
 // validateRenditionPublicationTx has already checked the exact text of the
 // builds this publication makes current. Any other generation is validated
 // in full.
@@ -2997,18 +2998,24 @@ func validateLexicalPublicationTx(ctx context.Context, tx *sql.Tx, generationID 
 	return validateLexicalGenerationCoversCurrentHeadsTx(ctx, tx, generationID)
 }
 
-// validateLexicalStreamCoversCurrentHeadsTx proves that every current
-// rendition head's build is a member of generation, without reading text.
+// validateLexicalStreamCoversCurrentHeadsTx proves that no current rendition
+// head's build falls after generation's cutoff, without reading text. The
+// current lexical head covers every other build on the stream, so walking all
+// rendition heads here would only make each publication slower as the vault
+// grows.
 func validateLexicalStreamCoversCurrentHeadsTx(
 	ctx context.Context, tx *sql.Tx, generation LexicalGeneration, streamID string,
 ) error {
 	var missing string
 	err := tx.QueryRowContext(ctx, `
-		SELECT a.build_id FROM rendition_heads h
-		JOIN rendition_attachments a ON a.attachment_id=h.attachment_id
-		WHERE NOT EXISTS (SELECT 1 FROM rendition_lexical_stream_builds b
-		                  WHERE b.stream_id=$1 AND b.build_id=a.build_id AND b.ordinal<=$2)
-		ORDER BY a.build_id LIMIT 1`, streamID, generation.BuildCount).Scan(&missing)
+		SELECT b.build_id FROM rendition_lexical_stream_builds b
+		WHERE b.stream_id=$1 AND b.ordinal>$2
+		  AND EXISTS (SELECT 1 FROM rendition_attachments a
+		              JOIN rendition_heads h ON h.content_version_id=a.content_version_id
+		                AND h.profile_fingerprint=a.profile_fingerprint
+		                AND h.attachment_id=a.attachment_id
+		              WHERE a.build_id=b.build_id)
+		ORDER BY b.ordinal LIMIT 1`, streamID, generation.BuildCount).Scan(&missing)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}

@@ -2078,6 +2078,45 @@ func TestLexicalGenerationHeadFailureRollsBackAttachmentAndBothHeads(t *testing.
 	assert.Empty(t, hits)
 }
 
+func TestLexicalGenerationPublicationRejectsHeadPastExtendedCutoff(t *testing.T) {
+	t.Parallel()
+	s, versions := newRenditionCatalogFixture(t)
+	ctx := t.Context()
+	profile := catalogProcessingProfile(t, false)
+	publish := func(build RenditionBuildRecord, version, attachmentID, generationID string) error {
+		return s.PublishRenditionAndLexicalHeads(ctx, RenditionAttachmentRecord{
+			ID: attachmentID, VaultID: s.VaultID(), ContentVersionID: version,
+			BuildID: build.ID, Profile: profile, AttachedAt: "2026-08-22T10:00:00.000000000Z",
+		}, RenditionHeadRecord{
+			ContentVersionID: version, ProcessingProfileFingerprint: profile.Fingerprint,
+			AttachmentID: attachmentID, PublishedAt: "2026-08-22T10:01:00.000000000Z",
+		}, generationID)
+	}
+	firstBuild := lexicalSearchBuild(s, profile, fakeHash("b7"), "first mercury phrase")
+	require.NoError(t, s.StageRenditionBuild(ctx, firstBuild))
+	firstGeneration, err := s.StageLexicalGeneration(ctx, fakeHash("9d"))
+	require.NoError(t, err)
+	require.NoError(t, publish(firstBuild, versions[0], catalogAttachmentFirst, firstGeneration.ID))
+	lease, err := s.AcquireLexicalGeneration(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = lease.Release() })
+
+	laterBuild, laterVersion := lexicalSearchReplacementBuild(t, s, profile, fakeHash("b8"), "second venus phrase")
+	require.NoError(t, s.StageRenditionBuild(ctx, laterBuild))
+	var laterGeneration LexicalGeneration
+	require.NoError(t, s.withStorageTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		laterGeneration, err = appendLexicalGenerationTx(ctx, tx, []string{laterBuild.ID}, s.postgresSchema != "")
+		return err
+	}))
+	require.NoError(t, publish(laterBuild, laterVersion, catalogAttachmentSecond, laterGeneration.ID))
+	mustExec(t, s.db, `UPDATE rendition_lexical_heads SET generation_id=?`, firstGeneration.ID)
+
+	err = publish(firstBuild, versions[0], catalogAttachmentFirst, firstGeneration.ID)
+	require.ErrorIs(t, err, ErrLexicalGenerationStale)
+	require.NoError(t, publish(firstBuild, versions[0], catalogAttachmentFirst, laterGeneration.ID))
+}
+
 func TestLexicalGenerationPublicationRejectsForbiddenArtifacts(t *testing.T) {
 	t.Parallel()
 	s, versions := newRenditionCatalogFixture(t)
