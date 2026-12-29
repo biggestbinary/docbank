@@ -216,6 +216,19 @@ func TestLocalTextIndexesEveryLocalFormat(t *testing.T) {
 	require.Len(t, semantic.Results, len(cases), "semantic search reaches every format")
 }
 
+// A file made only of tags has no words to index, so the lane passes over it
+// without starting a job that can only fail.
+func TestLocalTextPassesOverTagsOnlyFile(t *testing.T) {
+	t.Parallel()
+	fixture, setup := localTextFormatsFixture(t)
+	node := storeFile(t, fixture.catalog, fixture.blobs, "module.xml", []byte(`<module name="cedar"><path name="oak.jar"/></module>`), "text/plain")
+	item := store.DocumentSummary{NodeID: node.ID, ContentVersionID: node.CurrentVersionID, Name: node.Name}
+	require.NoError(t, setup.process(t.Context(), item))
+	require.NotContains(t, versionIDs(mustTargets(t, setup, 10)), node.CurrentVersionID)
+	plan := mustPlan(t, setup.Service, Selector{Profile: config.LocalTextProfile, NodeID: node.ID, ContentVersionID: node.CurrentVersionID})
+	require.Equal(t, string(media.CapabilityReasonNoReadableText), plan.RenditionIneligibleReason)
+}
+
 // TestLocalTextDescriptorQualifiesTextCoverage checks the format-coverage/v1
 // states the local-text provider produces for the formats it executes. Office
 // formats stay unreported until a sandbox-qualified fixture binds their text.

@@ -64,6 +64,9 @@ const (
 	// CapabilityReasonEmptySource marks a zero-byte source. InspectCapability
 	// rejects such a policy outright; callers report this reason instead.
 	CapabilityReasonEmptySource CapabilityReason = "empty_source"
+	// CapabilityReasonNoReadableText marks a text source made only of tags,
+	// comments or white space, so there is nothing to index.
+	CapabilityReasonNoReadableText CapabilityReason = "no_readable_text"
 )
 
 // InspectionPolicy binds finite preflight limits and downstream authority to
@@ -465,6 +468,14 @@ func inspectText(data []byte, ext, mediaType string, policy InspectionPolicy) Ca
 		(policy.MaxRecords > 0 && record.Measurements.Records > policy.MaxRecords) {
 		record.Reason = CapabilityReasonSemanticUnits
 		return record
+	}
+	// Only markup and blank sources can be empty of text, so others skip the parse.
+	visible := bytes.TrimSpace(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")))
+	if len(visible) == 0 || visible[0] == '<' {
+		if readable, err := document.HasReadableText(string(visible)); err == nil && !readable {
+			record.Reason = CapabilityReasonNoReadableText
+			return record
+		}
 	}
 	record.Eligible, record.Reason = true, CapabilityReasonEligible
 	return record

@@ -43,6 +43,15 @@ func sanitizeRenditionMarkdown(markdown string, maxLinkChars, maxSourceBytes, ma
 	return text, sourceTruncated, renditionTruncated, nil
 }
 
+// HasReadableText reports whether a rendition of text keeps anything a reader
+// can see. Text made only of tags and comments keeps nothing, so
+// BuildRenditionV1 would refuse it.
+func HasReadableText(text string) (bool, error) {
+	const maxLinkChars = 4096
+	readable, _, _, err := sanitizeRenditionMarkdown(text, maxLinkChars, len(text)+1, len(text)+1)
+	return strings.TrimSpace(readable) != "", err
+}
+
 // renditionHTMLRenderer records parser-derived list tightness and hard
 // boundaries around every provider-controlled raw HTML node. Each bounded
 // fragment gets an independent tokenizer so raw-text state cannot escape the

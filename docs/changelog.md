@@ -50,6 +50,13 @@ later are within the
   (`--min-similarity` on the CLI) drops vector matches below a similarity, so
   semantic search can return nothing for a topic your vault lacks. A hybrid
   request that runs as keyword search now names the reason in `degradations`.
+
+### Bug fixes
+
+- Text and XML files made only of tags, comments or white space are now skipped
+  with the reason `no_readable_text`. Before, each one started a processing job
+  that always failed.
+
 ## [v0.22.0](https://github.com/kenn-io/docbank/releases/tag/v0.22.0) — 2026-12-23
 
 ### Upgrading
