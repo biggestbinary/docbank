@@ -2,10 +2,12 @@ package api_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"net/http"
 	"net/url"
 	"os"
@@ -433,6 +435,20 @@ func TestRenditionTextHTTPRejectsChangedNamedAndImplicitProfiles(t *testing.T) {
 	}
 }
 
+// rejectingTextProvider accepts a source and then fails to render it.
+type rejectingTextProvider struct{ *plaintext.Provider }
+
+func (rejectingTextProvider) Render(
+	context.Context, document.AuthorizedUpload, document.RenditionAuthorization,
+) (document.RenditionResult, error) {
+	failure, err := document.NewRenditionProviderError(
+		document.RenditionErrorMalformedEvidence, 0, errors.New("synthetic render failure"))
+	if err != nil {
+		return document.RenditionResult{}, err
+	}
+	return document.RenditionResult{}, failure
+}
+
 func TestRenditionTextHTTPReportsFailedLiveProcessing(t *testing.T) {
 	t.Parallel()
 	provider, err := plaintext.New(plaintext.Profile{MaxDocumentBytes: 1 << 20})
@@ -452,13 +468,12 @@ func TestRenditionTextHTTPReportsFailedLiveProcessing(t *testing.T) {
 			Catalog: d.Store, Blobs: d.Blobs, Gate: d.Gate,
 			SpoolDirectory: filepath.Join(d.VaultRoot, "blobs", "tmp"),
 			Profiles: map[string]processing.ProfileConfig{"archive": {
-				Profile: profile.Document, RenditionProvider: provider,
+				Profile: profile.Document, RenditionProvider: rejectingTextProvider{provider},
 			}},
 		})
 		require.NoError(t, err)
 	})
-	// Blank evidence is rejected by the real rendition worker.
-	node := createFileWithContent(t, ts, s, "/blank.txt", "   \n")
+	node := createFileWithContent(t, ts, s, "/notes.txt", "synthetic original text")
 	selector := map[string]any{"node_id": node.ID, "content_version_id": node.CurrentVersionID, "profile": "archive"}
 	resp, body := do(t, ts, http.MethodPost, "/api/v1/processing/plans", nil, map[string]any{"selector": selector})
 	plan := decodeReply[api.ProcessingPlan](t, http.StatusOK, resp, body)
