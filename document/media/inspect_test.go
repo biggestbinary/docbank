@@ -71,6 +71,30 @@ func TestInspectBindsFiniteTextToPolicyAndSource(t *testing.T) {
 	assert.False(t, local, "a portable record must not recreate local upload authority")
 }
 
+func TestInspectSkipsTextSourcesWithNothingToRead(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		file, mediaType, body string
+		eligible              bool
+	}{
+		"tags only":         {"module.txt", "text/plain", "\ufeff<?xml version=\"1.0\"?>\n<!-- note -->\n<module name=\"cedar\"><path name=\"oak.jar\"/></module>\n", false},
+		"tags only xml":     {"module.xml", "application/xml", "<module name=\"cedar\"><path name=\"oak.jar\"/></module>\n", false},
+		"white space":       {"blank.txt", "text/plain", " \n\t\n", false},
+		"tags around words": {"module.txt", "text/plain", "<module><name>cedar</name></module>\n", true},
+		"unclosed bracket":  {"note.txt", "text/plain", "<- see the cedar plan\n", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			data := []byte(test.body)
+			record := mustInspect(t, bytes.NewReader(data), inspectionPolicy(data, test.file, test.mediaType))
+			assert.Equal(t, test.eligible, record.Eligible)
+			if !test.eligible {
+				assert.Equal(t, media.CapabilityReasonNoReadableText, record.Reason)
+			}
+		})
+	}
+}
+
 func TestInspectRejectsDeclaredSourceMismatchAndExcessiveUnits(t *testing.T) {
 	t.Parallel()
 	data := []byte("alpha\nbeta\n")
@@ -1335,7 +1359,7 @@ func TestInspectClassifiesRootedPathsByContainer(t *testing.T) {
 	for _, tt := range standalone {
 		t.Run("standalone "+tt.reference, func(t *testing.T) {
 			t.Parallel()
-			data := []byte(`<doc><image href="` + tt.reference + `"/></doc>`)
+			data := []byte(`<doc>Cedar<image href="` + tt.reference + `"/></doc>`)
 			record := mustInspect(t, bytes.NewReader(data),
 				inspectionPolicy(data, "doc.xml", "application/xml"))
 			assert.Equal(t, tt.eligible, record.Eligible, record.Reason)
