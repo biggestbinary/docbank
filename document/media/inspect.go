@@ -977,7 +977,8 @@ func inspectXML(
 				inherited.home = entryHome
 			}
 			attributes := value.Attr
-			if depth == 0 && office.customXML && value.Name.Space == xsdNS && value.Name.Local == "schema" {
+			if depth == 0 && office.customXML && (value.Name.Space == xsdNS && value.Name.Local == "schema" ||
+				value.Name.Space == contentTypeNS && value.Name.Local == "contentTypeSchema") {
 				office.schema = true
 			}
 			if office.native {
@@ -1122,7 +1123,8 @@ type officeReading struct {
 	native bool
 	// customXML is set for a part under customXml/, where a schema may sit.
 	customXML bool
-	// schema is set once such a part turns out to be an XSD schema document.
+	// schema is set once such a part turns out to be an XSD schema document or
+	// SharePoint's wrapper around them.
 	schema bool
 }
 
@@ -1137,6 +1139,13 @@ func (container zipContainer) officeReading(name string) officeReading {
 const (
 	customXMLNS = "http://schemas.openxmlformats.org/officeDocument/2006/customXml"
 	xsdNS       = "http://www.w3.org/2001/XMLSchema"
+	// contentTypeNS wraps the schemas SharePoint stores in a customXml/ part.
+	contentTypeNS = "http://schemas.microsoft.com/office/2006/metadata/contentType"
+
+	officeSheetNS      = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+	officeAbsPathNS    = "http://schemas.microsoft.com/office/spreadsheetml/2010/11/ac"
+	officeDiagramNS    = "http://schemas.microsoft.com/office/drawing/2008/diagram"
+	threadedCommentsNS = "http://schemas.microsoft.com/office/spreadsheetml/2020/threadedcomments2"
 )
 
 // namesNoResource reports whether an attribute of an element in a native Office
@@ -1155,12 +1164,35 @@ func (office officeReading) namesNoResource(element xml.StartElement, attribute 
 		return space == "" && name == "uri"
 	case element.Name.Space == customXMLNS && element.Name.Local == "schemaRef":
 		return space == customXMLNS && name == "uri"
+	case element.Name.Space == officeAbsPathNS && element.Name.Local == "absPath":
+		// The folder the author last saved the workbook in.
+		return space == "" && name == "url"
+	case (element.Name.Local == "docPr" || element.Name.Local == "cNvPr") && officeNamespace(element.Name.Space):
+		return space == "" && (name == "descr" || name == "title" || name == "name")
+	case element.Name.Local == "ext" && officeNamespace(element.Name.Space):
+		return space == "" && name == "uri"
+	case element.Name.Space == officeDiagramNS && element.Name.Local == "dataModelExt":
+		return space == "" && name == "minVer"
+	case element.Name.Space == officeSheetNS && element.Name.Local == "hyperlink":
+		return space == "" && (name == "display" || name == "tooltip")
+	case element.Name.Space == officeSheetNS && element.Name.Local == "filter":
+		return space == "" && name == "val"
+	case element.Name.Space == threadedCommentsNS && element.Name.Local == "hyperlink":
+		// The reader does not read comments, so it never sees this link.
+		return space == "" && name == "url"
 	case office.schema && element.Name.Space == xsdNS && element.Name.Local == "schema":
 		return space == "" && name == "targetNamespace"
 	case office.schema && element.Name.Space == xsdNS && element.Name.Local == "import":
 		return space == "" && (name == "namespace" || name == "schemaLocation")
 	}
 	return false
+}
+
+// officeNamespace reports whether a namespace is one of the Office vocabularies.
+func officeNamespace(space string) bool {
+	return strings.HasPrefix(space, "http://schemas.openxmlformats.org/") ||
+		strings.HasPrefix(space, "http://purl.oclc.org/ooxml/") ||
+		strings.HasPrefix(space, "http://schemas.microsoft.com/office/")
 }
 
 func drawingNamespace(space string) bool {
