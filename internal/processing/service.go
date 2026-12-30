@@ -3032,6 +3032,14 @@ func prepareProviderExecution(ctx context.Context, catalog *store.Store, blobs *
 	if err != nil {
 		return providerExecution{}, err
 	}
+	// Inspection retypes a web archive saved as .doc. The worker later inspects
+	// the sealed type, so seal the record made under that same type.
+	if capability.Eligible && capability.MediaType == document.MHTMLMediaType && version.MimeType != capability.MediaType {
+		version.MimeType = capability.MediaType
+		if capability, err = inspectRenditionSource(ctx, blobs, node, version, profile, false); err != nil {
+			return providerExecution{}, err
+		}
+	}
 	if capability.Reason == media.CapabilityReasonPDFPasswordRequired {
 		if password, _ := ctx.Value(pdfPasswordKey{}).(string); password != "" {
 			return providerExecution{}, ErrPDFPasswordIncorrect

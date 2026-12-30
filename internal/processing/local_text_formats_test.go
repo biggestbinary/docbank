@@ -166,6 +166,7 @@ func TestLocalTextIndexesEveryLocalFormat(t *testing.T) {
 		{"note.md", "text/markdown", "plainterm", []byte("# Note\n\nsynthetic plainterm text"), []string{"degraded_provenance"}},
 		{"mail.eml", "message/rfc822", "quartz", []byte("From: Ada <ada@example.test>\r\nTo: Grace <grace@example.test>\r\nSubject: Synthetic notes\r\nDate: Tue, 2 Jan 2024 03:04:05 -0700\r\nContent-Type: text/plain\r\n\r\nsynthetic quartz reading\r\n"), nil},
 		{"page.mhtml", document.MHTMLMediaType, "lantern", []byte("MIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=B1\r\n\r\n--B1\r\nContent-Type: text/html\r\n\r\n<p>synthetic archive lantern</p>\r\n--B1--\r\n"), nil},
+		{"wiki-export.doc", "application/msword", "juniper", []byte("MIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=B1\r\n\r\n--B1\r\nContent-Type: text/html\r\n\r\n<p>synthetic wiki juniper</p>\r\n--B1--\r\n"), nil},
 		{"book.epub", "application/epub+zip", "marble", syntheticEPUB(t), nil},
 		{"report.pdf", "application/pdf", "cobalt", mediatest.PDFTextPages([]string{"synthetic pdf cobalt page"}, false), nil},
 		{"report.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "basalt", syntheticOfficeText(t, "docx", "synthetic docx basalt"), []string{"degraded_provenance"}},
