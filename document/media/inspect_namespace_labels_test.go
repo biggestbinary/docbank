@@ -73,6 +73,31 @@ func TestNamespaceLabelsDoNotRefuseAnOfficeFile(t *testing.T) {
 	}
 }
 
+const contentTypeSchema = `<ct:contentTypeSchema xmlns:ct="http://schemas.microsoft.com/office/2006/metadata/contentType">` + xsdOpen
+
+// Saved Office files carry these values. No reader opens any of them.
+func TestOfficeMetadataDoesNotRefuseAnOfficeFile(t *testing.T) {
+	t.Parallel()
+	const sheet = `<x xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`
+	for name, entry := range map[string]zipEntry{
+		"workbook save folder": {name: "xl/workbook.xml", body: sheet + `<a:absPath xmlns:a="http://schemas.microsoft.com/office/spreadsheetml/2010/11/ac" url="https://example.invalid/team/"/></x>`},
+		"shown link text":      {name: "xl/worksheets/sheet1.xml", body: sheet + `<hyperlink ref="A1" display="https://example.invalid/page"/></x>`},
+		"filter value":         {name: "xl/worksheets/sheet1.xml", body: sheet + `<filter val="https://example.invalid/page"/></x>`},
+		"comment link": {name: "xl/threadedComments/threadedComment1.xml", body: `<ThreadedComments xmlns="http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments" xmlns:t="http://schemas.microsoft.com/office/spreadsheetml/2020/threadedcomments2">` +
+			`<t:hyperlink startIndex="0" length="4" url="https://example.invalid/page"/></ThreadedComments>`},
+		"alt text": {name: "word/document.xml", body: `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">` +
+			`<wp:docPr id="1" name="Picture 1" descr="https://example.invalid/page"/></w:document>`},
+		"SharePoint schema wrapper": {name: "customXml/item1.xml", body: contentTypeSchema + `<xs:import namespace="http://example.invalid/ns" schemaLocation="http://example.invalid/ns.xsd"/></xs:schema></ct:contentTypeSchema>`},
+		"diagram version":           {name: "word/diagrams/data1.xml", body: `<d:dataModelExt xmlns:d="http://schemas.microsoft.com/office/drawing/2008/diagram" minVer="http://schemas.openxmlformats.org/drawingml/2006/diagram"/>`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			record := inspectPackage(t, "a.docx", docxMedia, labelDocx(entry))
+			assert.True(t, record.Eligible, "%+v", record)
+		})
+	}
+}
+
 func TestStrictDrawingMLLabelsDoNotRefuseAnOfficeFile(t *testing.T) {
 	t.Parallel()
 	const strictDrawing = "http://purl.oclc.org/ooxml/drawingml/main"
@@ -111,6 +136,12 @@ func TestNamespaceLabelAllowanceKeepsRealResourcesRefused(t *testing.T) {
 			body: xsdOpen + `<xs:include schemaLocation="` + url + `"/></xs:schema>`}},
 		"customXml data": {entry: zipEntry{name: "customXml/item1.xml",
 			body: `<data xmlns:xs="` + xsdNS + `"><xs:import schemaLocation="` + url + `"/></data>`}},
+		"save folder on another element": {entry: zipEntry{name: "xl/workbook.xml",
+			body: `<x xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><webPr url="` + url + `"/></x>`}},
+		"alt text look-alike": {entry: zipEntry{name: "word/document.xml",
+			body: `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:o="urn:example:other"><o:docPr descr="` + url + `"/></w:document>`}},
+		"SharePoint schema include": {entry: zipEntry{name: "customXml/item1.xml",
+			body: contentTypeSchema + `<xs:include schemaLocation="` + url + `"/></xs:schema></ct:contentTypeSchema>`}},
 		"launch a program": {pptx: true, entry: zipEntry{name: "ppt/slides/slide1.xml", body: slideWithAction("ppaction://program")}},
 		"open a file":      {pptx: true, entry: zipEntry{name: "ppt/slides/slide1.xml", body: slideWithAction("ppaction://hlinkfile")}},
 		"slide jump look-alike": {pptx: true, entry: zipEntry{name: "ppt/slides/slide1.xml",

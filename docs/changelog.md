@@ -53,6 +53,10 @@ later are within the
 
 ### Bug fixes
 
+- Word, Excel and PowerPoint files are no longer refused as `external_reference`
+  because of a saved folder name, alt text, shown link text, comment links,
+  filter values or SharePoint schema data. Files that load an external
+  template, workbook, picture or data connection stay refused.
 - Text and XML files made only of tags, comments or white space are now skipped
   with the reason `no_readable_text`. Before, each one started a processing job
   that always failed.
