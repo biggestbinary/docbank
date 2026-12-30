@@ -56,6 +56,10 @@ later are within the
 - Text and XML files made only of tags, comments or white space are now skipped
   with the reason `no_readable_text`. Before, each one started a processing job
   that always failed.
+- Confluence "Export to Word" `.doc` files that hold a web archive now get local
+  text. Before, processing stopped with "planned rendition execution differs
+  from executable runtime", and one such file kept hybrid search off for the
+  whole vault.
 
 ## [v0.22.0](https://github.com/kenn-io/docbank/releases/tag/v0.22.0) — 2026-12-23
 
